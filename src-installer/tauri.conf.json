@@ -13,7 +13,7 @@
         "title": "NeatSay 安装程序",
         "url": "installer.html",
         "width": 480,
-        "height": 324,
+        "height": 368,
         "decorations": false,
         "resizable": false,
         "center": true,

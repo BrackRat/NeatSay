@@ -1,6 +1,5 @@
 use super::HotkeyEvent;
 use crate::models::{HotkeyBinding, TriggerMode};
-use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -26,7 +25,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HOOK_REFRESH_MS: u32 = 3000;
 const PAUSE_MAX: Duration = Duration::from_secs(20);
 /// Covers Windows' max 1000 ms repeat delay while recovering quickly from missed key-ups.
@@ -1100,32 +1098,18 @@ fn key_input(vk: VIRTUAL_KEY, flags: u32) -> INPUT {
     }
 }
 
-fn autostart_command(exe: &std::path::Path) -> String {
-    format!("\"{}\" --autostart", exe.display())
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn is_autostart_enabled() -> bool {
+    crate::install_ops::is_autostart_enabled()
 }
 
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
-    let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("读取程序路径失败: {e}"))?;
-        let cmd = autostart_command(&exe);
-        let output = std::process::Command::new("reg")
-            .args([
-                "add", run_key, "/v", "NeatSay", "/t", "REG_SZ", "/d", &cmd, "/f",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("设置开机自启失败: {e}"))?;
-        if !output.status.success() {
-            return Err("写入开机自启注册表失败".to_string());
-        }
+        crate::install_ops::set_autostart_for_exe(&exe, true)
     } else {
-        let _ = std::process::Command::new("reg")
-            .args(["delete", run_key, "/v", "NeatSay", "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        crate::install_ops::set_autostart_for_exe(std::path::Path::new(""), false)
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1179,7 +1163,7 @@ mod tests {
 
     #[test]
     fn autostart_command_quotes_exe_and_appends_flag() {
-        let cmd = autostart_command(std::path::Path::new(r"C:\Program Files\NeatSay\neatsay.exe"));
+        let cmd = crate::install_ops::autostart_command(std::path::Path::new(r"C:\Program Files\NeatSay\neatsay.exe"));
         assert_eq!(cmd, "\"C:\\Program Files\\NeatSay\\neatsay.exe\" --autostart");
     }
 

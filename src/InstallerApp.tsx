@@ -117,6 +117,7 @@ export function InstallerApp() {
   );
   const [installDir, setInstallDir] = React.useState("");
   const [createDesktopShortcut, setCreateDesktopShortcut] = React.useState(true);
+  const [autostart, setAutostart] = React.useState(true);
   const [deleteUserData, setDeleteUserData] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [displayPercent, setDisplayPercent] = React.useState(0);
@@ -275,6 +276,7 @@ export function InstallerApp() {
       await invoke("start_install", {
         installDir: trimmed,
         createDesktopShortcut,
+        autostart,
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -395,12 +397,19 @@ export function InstallerApp() {
                   </div>
                 </div>
 
-                <div className="rounded-[12px] border border-line bg-mod px-3.5 py-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="divide-y divide-line rounded-[12px] border border-line bg-mod px-3.5">
+                  <div className="flex items-center justify-between py-2.5">
                     <span className="text-[13px] text-ink">创建桌面快捷方式</span>
                     <Toggle
                       checked={createDesktopShortcut}
                       onChange={setCreateDesktopShortcut}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-[13px] text-ink">开机自动启动</span>
+                    <Toggle
+                      checked={autostart}
+                      onChange={setAutostart}
                     />
                   </div>
                 </div>
