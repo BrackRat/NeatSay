@@ -252,6 +252,105 @@ unsafe fn foreground_is_own_process() -> bool {
     pid != 0 && pid == std::process::id()
 }
 
+/// Lowercase exe file name from a full image path; `None` unless it ends in `.exe`.
+pub fn exe_name_from_path(path: &str) -> Option<String> {
+    let name = path.rsplit(['\\', '/']).next()?.trim().to_lowercase();
+    (name.len() > 4 && name.ends_with(".exe")).then_some(name)
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe fn process_image_path(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if handle.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+    CloseHandle(handle);
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// The exe's FileDescription (e.g. "微信"), if it has version info.
+unsafe fn file_description(path: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    let wpath = wide(path);
+    let size = GetFileVersionInfoSizeW(wpath.as_ptr(), std::ptr::null_mut());
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    if GetFileVersionInfoW(wpath.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+        return None;
+    }
+    let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut len: u32 = 0;
+    let trans = wide(r"\VarFileInfo\Translation");
+    if VerQueryValueW(data.as_ptr().cast(), trans.as_ptr(), &mut ptr, &mut len) == 0 || len < 4 {
+        return None;
+    }
+    let lang = *(ptr as *const u16);
+    let codepage = *(ptr as *const u16).add(1);
+    let key = wide(&format!(r"\StringFileInfo\{lang:04x}{codepage:04x}\FileDescription"));
+    if VerQueryValueW(data.as_ptr().cast(), key.as_ptr(), &mut ptr, &mut len) == 0 || len == 0 {
+        return None;
+    }
+    let chars = std::slice::from_raw_parts(ptr as *const u16, len as usize);
+    let text = String::from_utf16_lossy(chars).trim_end_matches('\0').trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+unsafe extern "system" fn find_other_pid_child(hwnd: HWND, lparam: LPARAM) -> i32 {
+    let state = &mut *(lparam as *mut (u32, u32));
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid != 0 && pid != state.0 {
+        state.1 = pid;
+        return 0; // stop
+    }
+    1
+}
+
+/// The app in front right now, or `None` when unknown or NeatSay itself.
+pub fn foreground_app() -> Option<crate::style_select::AppIdentity> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::EnumChildWindows;
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let mut path = process_image_path(pid)?;
+        // UWP apps are hosted by ApplicationFrameHost; the real app owns a child window.
+        if exe_name_from_path(&path).as_deref() == Some("applicationframehost.exe") {
+            let mut state: (u32, u32) = (pid, 0);
+            EnumChildWindows(fg, Some(find_other_pid_child), &mut state as *mut _ as LPARAM);
+            if state.1 == 0 {
+                return None;
+            }
+            path = process_image_path(state.1)?;
+        }
+        let exe = exe_name_from_path(&path)?;
+        let display_name = file_description(&path)
+            .unwrap_or_else(|| exe.trim_end_matches(".exe").to_string());
+        Some(crate::style_select::AppIdentity { exe, display_name })
+    }
+}
+
 fn is_within_repeat_window(last_ms: u32, now_ms: u32) -> bool {
     now_ms.wrapping_sub(last_ms) <= SWALLOWED_REPEAT_WINDOW_MS
 }
@@ -930,6 +1029,16 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exe_name_from_path_lowercases_and_strips_dir() {
+        assert_eq!(
+            exe_name_from_path(r"C:\Program Files\Tencent\WeChat\WeChat.exe"),
+            Some("wechat.exe".to_string())
+        );
+        assert_eq!(exe_name_from_path(""), None);
+        assert_eq!(exe_name_from_path(r"C:\x\notes"), None);
+    }
 
     #[test]
     fn multi_key_chord_supports_right_ctrl_plus_right_shift() {
