@@ -575,7 +575,7 @@ export function OverlayApp() {
                 void rememberAppStyle().then(() => setRemembered(true));
               }}
               // The only orange control in the capsule, so it reads as something to click.
-              className="group inline-flex h-7 cursor-pointer items-center rounded-md border border-[#FF6A2B]/70 pl-2 pr-2.5 text-[11.5px] font-medium text-[#FF6A2B] transition-colors hover:border-[#FF6A2B] hover:bg-[#FF6A2B] hover:text-[#111113]"
+              className="group inline-flex h-7 cursor-default items-center rounded-md border border-[#FF6A2B]/70 pl-2 pr-2.5 text-[11.5px] font-medium text-[#FF6A2B] transition-colors hover:border-[#FF6A2B] hover:bg-[#FF6A2B] hover:text-[#111113]"
             >
               <PushPin size={13} weight="fill" className="mr-1.5 shrink-0" />
               {offer.before}

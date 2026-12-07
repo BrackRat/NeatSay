@@ -209,12 +209,13 @@ function SortableStyleCard({
       {...attributes}
       {...listeners}
       className={cn(
-        // Grab cursor and grip say "draggable"; hover only lifts the card, so its text stays crisp.
-        "group relative flex min-h-[112px] cursor-grab touch-none flex-col items-start rounded-xl border bg-mod p-2.5 text-left transition-[border-color,box-shadow]",
+        // The grip says "draggable"; the cursor stays the system arrow, as in a native app.
+        // Hover only lifts the card, so its text stays crisp.
+        "group relative flex min-h-[112px] cursor-default touch-none flex-col items-start rounded-xl border bg-mod p-2.5 text-left transition-[border-color,box-shadow]",
         isOpen
           ? "border-acc shadow-[inset_0_0_0_1px_var(--acc)]"
           : "border-line/90 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-line-2 hover:shadow-[0_3px_10px_rgba(0,0,0,0.08)]",
-        isDragging && "z-10 cursor-grabbing shadow-[0_10px_28px_rgba(0,0,0,0.2)]"
+        isDragging && "z-10 shadow-[0_10px_28px_rgba(0,0,0,0.2)]"
       )}
     >
       <span className="flex w-full items-center gap-1.5">
