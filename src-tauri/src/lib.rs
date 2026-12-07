@@ -1092,6 +1092,8 @@ async fn process_recorded_audio(
                             status: RecordStatus::Success,
                             audio_file: None,
                             error_message: None,
+                            app_exe: None,
+                            app_name: None,
                         };
                         history.insert(0, new_item.clone());
                         for audio in prune_history_by_retention(
@@ -1116,6 +1118,8 @@ async fn process_recorded_audio(
                         status: RecordStatus::Success,
                         audio_file: None,
                         error_message: None,
+                        app_exe: None,
+                        app_name: None,
                     };
                     history.insert(0, new_item.clone());
                     for audio in prune_history_by_retention(
@@ -1253,6 +1257,8 @@ async fn process_recorded_audio(
                             status: RecordStatus::Failed,
                             audio_file: saved_audio,
                             error_message: Some(failure.message.clone()),
+                            app_exe: None,
+                            app_name: None,
                         },
                     );
                 }
@@ -1316,6 +1322,8 @@ fn save_interrupted_dictation(
         status: RecordStatus::Failed,
         audio_file: None,
         error_message: Some("转写被中断，可点击重试".to_string()),
+        app_exe: None,
+        app_name: None,
     };
     match join_res {
         Ok(Ok(result)) => {

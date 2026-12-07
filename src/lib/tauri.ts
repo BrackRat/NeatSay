@@ -54,6 +54,8 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     onboarding_completed: typeof location === "undefined" || !new URLSearchParams(location.search).has("onboarding"),
     typing_cpm: null,
     history_retention_days: 30,
+    app_style_rules: [],
+    style_hotkeys_enabled: false,
   },
   default_prompts: {
     light:
