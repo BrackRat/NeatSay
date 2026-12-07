@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppConfig,
+  AppIdentity,
   BackupBundle,
   BootstrapState,
   ConnectionCheckResult,
@@ -428,6 +429,30 @@ export async function cancelDictation(): Promise<void> {
 export async function retryLastDictation(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("retry_last_dictation");
+}
+
+/** Change the style of the dictation being recorded. False once it is locked. */
+export async function selectDictationStyle(style: PolishStyle): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("select_dictation_style", { style });
+}
+
+/** Save the last dictation's style as its app's rule. */
+export async function rememberAppStyle(): Promise<AppConfig | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AppConfig>("remember_app_style");
+}
+
+/** Apps NeatSay has recently dictated into, newest first. */
+export async function listRecentApps(): Promise<AppIdentity[]> {
+  if (!isTauriRuntime()) {
+    return [
+      { exe: "wechat.exe", display_name: "微信" },
+      { exe: "winword.exe", display_name: "Microsoft Word" },
+      { exe: "code.exe", display_name: "Visual Studio Code" },
+    ];
+  }
+  return invoke<AppIdentity[]>("list_recent_apps");
 }
 
 export async function startManualDictation(): Promise<void> {

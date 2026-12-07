@@ -1,5 +1,5 @@
 use super::HotkeyEvent;
-use crate::models::{HotkeyBinding, PolishStyle, TriggerMode};
+use crate::models::{HotkeyBinding, TriggerMode};
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -1069,6 +1069,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::PolishStyle;
 
     #[test]
     fn exe_name_from_path_lowercases_and_strips_dir() {

@@ -1310,6 +1310,8 @@ async fn process_recorded_audio(
                 }
 
                 let preview = updated_item.polished_text.clone();
+                let offered_rule =
+                    !config.skip_polish && live.as_ref().is_some_and(|d| d.offer_rule());
                 let done_gen = show_overlay(
                     &app,
                     &state,
@@ -1321,17 +1323,18 @@ async fn process_recorded_audio(
                             ..Default::default()
                         };
                         overlay_style_fields(&shown, &config, &mut p);
-                        p.offer_rule = !config.skip_polish
-                            && live.as_ref().is_some_and(|d| d.offer_rule());
+                        p.offer_rule = offered_rule;
                         p
                     },
                     false,
                 );
 
+                // Leave time to click "以后在 X 里都这样" when it is offered.
+                let hide_ms = if offered_rule { 2600 } else { 780 };
                 let app_hide = app.clone();
                 let state_hide = state.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(780)).await;
+                    tokio::time::sleep(Duration::from_millis(hide_ms)).await;
                     if state_hide.overlay_gen.load(Ordering::SeqCst) == done_gen {
                         hide_overlay(&app_hide, &state_hide);
                     }
@@ -1532,7 +1535,11 @@ fn show_overlay(
 ) -> u64 {
     let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     payload.gen = gen;
-    let width_logical = if payload.state == OverlayState::Error {
+    // The style chip/picker and the "remember" button need room beside the capsule.
+    let width_logical = if payload.state == OverlayState::Error
+        || payload.style.is_some()
+        || payload.offer_rule
+    {
         640.0
     } else {
         360.0
