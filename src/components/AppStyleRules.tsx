@@ -4,6 +4,7 @@ import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
 import { listRecentApps } from "@/lib/tauri";
 import type { AppConfig, AppIdentity, PolishStyle } from "@/lib/types";
 import { Select } from "@/components/ui/select";
+import { AppIcon, useAppIcons } from "@/components/AppIcon";
 
 const FOLLOW_DEFAULT = "__default__";
 const ADD_PLACEHOLDER = "";
@@ -33,6 +34,7 @@ export function AppStyleRules({
     ...ALL_POLISH_STYLES.map((s) => ({ value: s, label: styleTitle(s, config.custom_style_name) })),
   ];
   const addable = recent.filter((a) => !rules.some((r) => r.exe === a.exe));
+  const icons = useAppIcons([...rules.map((r) => r.exe), ...recent.map((a) => a.exe)]);
 
   const save = (app: AppIdentity, style: PolishStyle | null) =>
     onSaveConfig({ ...config, app_style_rules: setAppRule(rules, app, style) });
@@ -48,8 +50,9 @@ export function AppStyleRules({
 
       {rules.map((rule) => (
         <div key={rule.exe} className="flex items-center justify-between gap-3">
-          <span className="truncate text-xs text-foreground" title={rule.exe}>
-            {rule.display_name}
+          <span className="flex min-w-0 items-center gap-2 text-xs text-foreground" title={rule.exe}>
+            <AppIcon src={icons[rule.exe]} name={rule.display_name} size={18} className="rounded" />
+            <span className="truncate">{rule.display_name}</span>
           </span>
           <Select
             className="w-36 shrink-0"

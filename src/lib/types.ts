@@ -118,6 +118,8 @@ export interface OverlayPayload {
   app_name?: string | null;
   style_locked?: boolean;
   offer_rule?: boolean;
+  /** PNG data URL of the app's icon, when known. */
+  app_icon?: string | null;
 }
 
 export interface BootstrapState {

@@ -449,6 +449,25 @@ export async function setOverlayHover(hovering: boolean): Promise<void> {
   return invoke("set_overlay_hover", { hovering });
 }
 
+const MOCK_ICON = (color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${color}"/></svg>`)}`;
+const MOCK_ICONS: Record<string, string> = {
+  "wechat.exe": MOCK_ICON("#07C160"),
+  "winword.exe": MOCK_ICON("#2B579A"),
+  "code.exe": MOCK_ICON("#0078D4"),
+};
+
+/** Cached app icons (PNG data URLs) by exe; exes without one are left out. */
+export async function getAppIcons(exes: string[]): Promise<Record<string, string>> {
+  if (!isTauriRuntime()) {
+    return Object.fromEntries(exes.filter((e) => MOCK_ICONS[e]).map((e) => [e, MOCK_ICONS[e]]));
+  }
+  return invoke<Record<string, string>>("get_app_icons", { exes });
+}
+
+/** Mock icon for the overlay's dev loop. */
+export const DEV_WECHAT_ICON = MOCK_ICONS["wechat.exe"];
+
 /** Apps NeatSay has recently dictated into, newest first. */
 export async function listRecentApps(): Promise<AppIdentity[]> {
   if (!isTauriRuntime()) {

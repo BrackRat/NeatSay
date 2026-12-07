@@ -2,12 +2,13 @@ import * as React from "react";
 import { ArrowClockwise, Copy, MicrophoneSlash, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
-import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover } from "@/lib/tauri";
+import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
 import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
 import { chipText, DIGIT_HINT_KEY, shouldShowDigitHint } from "@/lib/styleChip";
 import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { AppIcon } from "@/components/AppIcon";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -283,9 +284,9 @@ export function OverlayApp() {
     const base = { level: 0, duration_ms: 0, preview: null, raw_text: null, error: null };
     const steps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
-      [{ ...base, state: "listening", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信" }, 4200],
-      [{ ...base, state: "polishing", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", style_locked: true }, 2400],
-      [{ ...base, state: "done", preview: "下午三点半先过一下界面细节，重点看胶囊动效。", style: "concise", app_name: "微信", offer_rule: true }, 2600],
+      [{ ...base, state: "listening", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", app_icon: DEV_WECHAT_ICON }, 4200],
+      [{ ...base, state: "polishing", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", app_icon: DEV_WECHAT_ICON, style_locked: true }, 2400],
+      [{ ...base, state: "done", preview: "下午三点半先过一下界面细节，重点看胶囊动效。", style: "concise", app_name: "微信", app_icon: DEV_WECHAT_ICON, offer_rule: true }, 2600],
       [{ ...base, state: "hidden" }, 900],
       [{ ...base, state: "listening" }, 2600],
       [{ ...base, state: "polishing" }, 1400],
@@ -375,8 +376,13 @@ export function OverlayApp() {
   const customName = config?.custom_style_name ?? "";
   const styleShown = !!payload.style && (state === "listening" || state === "polishing");
   const locked = !!payload.style_locked || state !== "listening";
+  const styleName = payload.style ? payload.style_label ?? styleTitle(payload.style, customName) : "";
+  // An app rule picked the style: show the app's icon next to it (name as fallback).
+  const chipIcon = payload.style_source === "app" && payload.app_icon ? payload.app_icon : null;
   const chip = payload.style
-    ? chipText(payload.style_label ?? styleTitle(payload.style, customName), payload.style_source ?? "default", payload.app_name ?? null)
+    ? chipIcon
+      ? styleName
+      : chipText(styleName, payload.style_source ?? "default", payload.app_name ?? null)
     : "";
   const pickStyle = (style: PolishStyle) => {
     if (!isTauriRuntime()) {
@@ -554,6 +560,9 @@ export function OverlayApp() {
                 )}
               >
                 {chip}
+                {chipIcon ? (
+                  <AppIcon src={chipIcon} name={payload.app_name ?? ""} size={14} className="ml-1.5 rounded-[3px]" />
+                ) : null}
               </span>
             )}
             {showHint && state === "listening" && !pickerOpen ? (
@@ -573,7 +582,9 @@ export function OverlayApp() {
               }}
               className="inline-flex h-7 items-center rounded-md bg-[#222226] px-2.5 text-[11.5px] font-medium text-[#F2F2F0] transition-colors hover:bg-[#2C2C31]"
             >
-              以后在 {payload.app_name} 里都这样
+              以后在
+              <AppIcon src={payload.app_icon} name={payload.app_name ?? ""} size={14} className="mx-1 rounded-[3px]" />
+              {payload.app_name} 里都这样
             </button>
           )}
         </Slot>
