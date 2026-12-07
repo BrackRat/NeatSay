@@ -211,16 +211,20 @@ export function App() {
     };
   }, [Boolean(state), state?.config.hotkey, state?.config.trigger_mode]);
 
-  const handleSaveConfig = async (next: AppConfig) => {
+  const handleSaveConfig = async (
+    next: AppConfig
+  ): Promise<{ ok: boolean; ready: boolean }> => {
     const prevTheme = state?.config.theme;
     applyThemeClass(next.theme);
     try {
       const updated = await saveConfig(next);
       setState(updated);
       applyThemeClass(updated.config.theme);
+      return { ok: true, ready: updated.active_provider_ready };
     } catch (err) {
       if (prevTheme) applyThemeClass(prevTheme);
       toast.error(err instanceof Error ? err.message : String(err));
+      return { ok: false, ready: false };
     }
   };
 
@@ -332,7 +336,9 @@ export function App() {
             isReady={state.active_provider_ready}
             isRecording={isRecording}
             history={state.history}
-            onSaveConfig={handleSaveConfig}
+            onSaveConfig={async (next) => {
+              await handleSaveConfig(next);
+            }}
             onFinish={handleFinishOnboarding}
           />
           {toaster}
@@ -467,9 +473,9 @@ export function App() {
                       dailyStats={state.daily_stats}
                       history={state.history}
                       typingCpm={state.config.typing_cpm ?? null}
-                      onUpdateTypingCpm={(cpm) =>
-                        handleSaveConfig({ ...state.config, typing_cpm: cpm })
-                      }
+                      onUpdateTypingCpm={(cpm) => {
+                        void handleSaveConfig({ ...state.config, typing_cpm: cpm });
+                      }}
                       onOpenHistory={() => setTab("history")}
                     />
                   ) : tab === "dictionary" ? (
@@ -482,7 +488,9 @@ export function App() {
                     <StylesView
                       config={state.config}
                       defaultPrompts={state.default_prompts}
-                      onSaveConfig={handleSaveConfig}
+                      onSaveConfig={async (next) => {
+                        await handleSaveConfig(next);
+                      }}
                       onOpenSettings={() => setTab("settings")}
                     />
                   ) : (
