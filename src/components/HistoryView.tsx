@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from "@/components/ui/menu";
+import { SimpleTooltip } from "@/components/ui/tooltip";
 import {
   filterIndexedHistory,
   indexHistoryItems,
@@ -24,9 +25,10 @@ import {
   type HistoryFilterMode,
   type IndexedHistoryItem,
 } from "@/lib/historyFilter";
-import { ALL_POLISH_STYLES, ALL_PROVIDER_LABELS, styleTitle } from "@/lib/providers";
+import { ALL_PROVIDER_LABELS } from "@/lib/providers";
+import { styleName } from "@/lib/styleLibrary";
 import { copyText } from "@/lib/tauri";
-import type { AppConfig, HistoryItem, PolishStyle } from "@/lib/types";
+import type { AppConfig, HistoryItem, PolishStyle, StyleDef } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 40;
@@ -79,8 +81,8 @@ interface HistoryRowProps {
   onToggleDiff: (id: string) => void;
   onCopy: (text: string) => void;
   onRepolish: (id: string, style: PolishStyle) => void;
-  customStyleName: string;
-  /** App icons by exe, for "在 X 中". */
+  styles: StyleDef[];
+  /** App icons by exe. */
   appIcons: Record<string, string>;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
@@ -98,7 +100,7 @@ const HistoryRow = React.memo(function HistoryRow({
   onToggleDiff,
   onCopy,
   onRepolish,
-  customStyleName,
+  styles,
   appIcons,
   onRetry,
   onDelete,
@@ -177,17 +179,17 @@ const HistoryRow = React.memo(function HistoryRow({
             <ProviderIcon provider={item.provider} size={11} framed={false} />
             {ALL_PROVIDER_LABELS[item.provider]}
           </Badge>
-          {isFailed ? null : <Badge variant="neutral">{styleTitle(item.style, customStyleName)}</Badge>}
+          {isFailed ? null : <Badge variant="neutral">{item.style_name ?? styleName(styles, item.style)}</Badge>}
           {item.app_name ? (
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-              在
-              {item.app_exe && appIcons[item.app_exe] ? (
-                <AppIcon src={appIcons[item.app_exe]} name={item.app_name} size={13} className="rounded-[3px]" />
-              ) : (
-                item.app_name
-              )}
-              中
-            </span>
+            item.app_exe && appIcons[item.app_exe] ? (
+              <SimpleTooltip content={item.app_name}>
+                <span className="ml-0.5 inline-flex items-center">
+                  <AppIcon src={appIcons[item.app_exe]} name={item.app_name} size={13} className="rounded-[3px]" />
+                </span>
+              </SimpleTooltip>
+            ) : (
+              <span className="ml-0.5 text-[11px] text-muted-foreground">{item.app_name}</span>
+            )
           ) : null}
 
           <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
@@ -231,12 +233,12 @@ const HistoryRow = React.memo(function HistoryRow({
                     {isRepolishing ? "整理中" : "换风格"}
                   </MenuTrigger>
                   <MenuContent>
-                    {ALL_POLISH_STYLES.map((style) => (
+                    {styles.map(({ id: style }) => (
                       <MenuItem
                         key={style}
                         onClick={() => onRepolish(item.id, style)}
                       >
-                        {styleTitle(style, customStyleName)}
+                        {styleName(styles, style)}
                       </MenuItem>
                     ))}
                   </MenuContent>
@@ -378,14 +380,14 @@ export function HistoryView({
       setRepolishingId(id);
       try {
         await onRepolishItem(id, style);
-        toast.success(`已按「${styleTitle(style, config.custom_style_name)}」重新整理`);
+        toast.success(`已按「${styleName(config.styles, style)}」重新整理`);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err));
       } finally {
         setRepolishingId(null);
       }
     },
-    [onRepolishItem, config.custom_style_name]
+    [onRepolishItem, config.styles]
   );
 
   const handleRetry = React.useCallback(
@@ -547,7 +549,7 @@ export function HistoryView({
                     appIcons={appIcons}
                     onCopy={handleCopy}
                     onRepolish={handleRepolish}
-                    customStyleName={config.custom_style_name}
+                    styles={config.styles}
                     onRetry={handleRetry}
                     onDelete={handleDelete}
                   />

@@ -18,7 +18,8 @@ pub enum HotkeyEvent {
     /// Escape pressed while recording or polishing: abort the active dictation.
     Cancel,
     /// Key 1-4 pressed while listening: use this style for the current dictation.
-    SelectStyle(crate::models::PolishStyle),
+    /// Key 1-4 while listening: pick quick-switch slot 0-3.
+    SelectSlot(usize),
     /// Diagnostic line emitted by the hook thread for hotkey.log.
     Diag(String),
 }

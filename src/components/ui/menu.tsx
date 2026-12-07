@@ -16,10 +16,10 @@ export function MenuContent({
 }) {
   return (
     <BaseMenu.Portal>
-      <BaseMenu.Positioner sideOffset={6} align={align} className="z-50">
+      <BaseMenu.Positioner sideOffset={6} align={align} collisionPadding={12} className="z-50">
         <BaseMenu.Popup
           className={cn(
-            "min-w-44 rounded-xl border border-line-2/80 bg-mod p-1 text-ink shadow-[0_12px_32px_-8px_rgba(0,0,0,0.2),0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_16px_40px_-10px_rgba(0,0,0,0.65)] outline-none transition-[opacity,transform] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
+            "min-w-44 max-w-[var(--available-width)] max-h-[min(16rem,var(--available-height))] overflow-y-auto rounded-xl border border-line-2/80 bg-mod p-1 text-ink shadow-[0_12px_32px_-8px_rgba(0,0,0,0.2),0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_16px_40px_-10px_rgba(0,0,0,0.65)] outline-none transition-[opacity,transform] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
             className
           )}
         >

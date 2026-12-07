@@ -28,3 +28,5 @@ Thumbs.db
 
 # Claude Code: keep shared launch config, not per-user settings
 .claude/settings.local.json
+
+.superpowers/

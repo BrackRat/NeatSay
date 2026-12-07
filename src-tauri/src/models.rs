@@ -34,14 +34,39 @@ pub enum SpeedTier {
     Fast,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PolishStyle {
-    Light,
-    Natural,
-    Concise,
-    /// The single fully user-written style; its prompt is custom_style_prompts[Custom].
-    Custom,
+/// A polish style's id. Built-ins are "light", "natural" and "concise"; "custom"
+/// is the one user style from before the style library, and newer user styles
+/// get ids like "u-lq3k9z". Stored as a bare string, so old configs still read.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PolishStyle(pub std::borrow::Cow<'static, str>);
+
+#[allow(non_upper_case_globals)]
+impl PolishStyle {
+    pub const Light: PolishStyle = PolishStyle(std::borrow::Cow::Borrowed("light"));
+    pub const Natural: PolishStyle = PolishStyle(std::borrow::Cow::Borrowed("natural"));
+    pub const Concise: PolishStyle = PolishStyle(std::borrow::Cow::Borrowed("concise"));
+    /// The single user style from before the style library.
+    pub const Custom: PolishStyle = PolishStyle(std::borrow::Cow::Borrowed("custom"));
+
+    pub fn new(id: impl Into<String>) -> Self {
+        PolishStyle(std::borrow::Cow::Owned(id.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One entry of the style library. For a built-in, `name` is ignored and an
+/// empty `prompt` means its default prompt; for a user style both are the user's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StyleDef {
+    pub id: PolishStyle,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub prompt: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -168,6 +193,10 @@ fn default_history_retention_days() -> u32 {
     30
 }
 
+fn default_quick_count() -> usize {
+    crate::styles::QUICK_COUNT
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -191,13 +220,22 @@ pub struct AppConfig {
     pub polish_style: PolishStyle,
     #[serde(default)]
     pub thinking_mode: ThinkingMode,
-    #[serde(default)]
+    /// Before the style library: prompt overrides per style. Read once to
+    /// migrate into `styles`, never written back.
+    #[serde(default, skip_serializing)]
     pub custom_style_prompts: HashMap<PolishStyle, String>,
     #[serde(default)]
     pub custom_style_note: String,
-    /// Display name of the Custom style; blank means "自定义".
-    #[serde(default)]
+    /// Before the style library: name of the one user style. Migration only.
+    #[serde(default, skip_serializing)]
     pub custom_style_name: String,
+    /// The style library, in the user's order; the leading `quick_count`
+    /// (up to four) are the quick switch (capsule picker, keys 1-4, tray).
+    #[serde(default)]
+    pub styles: Vec<StyleDef>,
+    /// How many leading styles in `styles` appear in the quick switch (0..=4).
+    #[serde(default = "default_quick_count")]
+    pub quick_count: usize,
     #[serde(default)]
     pub microphone: Option<String>,
     pub theme: ThemeMode,
@@ -251,6 +289,8 @@ impl Default for AppConfig {
             custom_style_prompts: HashMap::new(),
             custom_style_note: String::new(),
             custom_style_name: String::new(),
+            styles: crate::styles::builtin_defs(),
+            quick_count: crate::styles::QUICK_COUNT,
             microphone: None,
             theme: ThemeMode::Light,
             sound_cue: true,
@@ -351,6 +391,10 @@ pub struct HistoryItem {
     pub app_exe: Option<String>,
     #[serde(default)]
     pub app_name: Option<String>,
+    /// The style's name when this was dictated, so the row still reads right
+    /// after the style is renamed or deleted.
+    #[serde(default)]
+    pub style_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +595,7 @@ mod tests {
                 error_message: None,
                 app_exe: None,
                 app_name: None,
+                style_name: None,
             }]),
             ..bundle_no_hist
         };
@@ -569,6 +614,7 @@ mod style_fields_tests {
         let cfg: AppConfig = serde_json::from_str("{}").expect("decode empty config");
         assert!(cfg.app_style_rules.is_empty());
         assert!(!cfg.style_hotkeys_enabled);
+        assert_eq!(cfg.quick_count, crate::styles::QUICK_COUNT);
     }
 
     #[test]

@@ -8,7 +8,15 @@ export type ProviderId =
   | "custom";
 
 export type SpeedTier = "balanced" | "fast";
-export type PolishStyle = "light" | "natural" | "concise" | "custom";
+/** A style id: "light" | "natural" | "concise" for the built-ins, anything else is the user's. */
+export type PolishStyle = string;
+
+/** One entry of the style library. Built-ins: name fixed, empty prompt = default prompt. */
+export interface StyleDef {
+  id: PolishStyle;
+  name: string;
+  prompt: string;
+}
 /** Where the current dictation's style came from. */
 export type StyleSource = "default" | "app" | "manual";
 
@@ -64,10 +72,11 @@ export interface AppConfig {
   live_preview_mode: LivePreviewMode;
   polish_style: PolishStyle;
   thinking_mode: ThinkingMode;
-  custom_style_prompts: Partial<Record<PolishStyle, string>>;
   custom_style_note: string;
-  /** Display name of the "custom" style; blank means "自定义". */
-  custom_style_name: string;
+  /** The style library in the user's order; the leading `quick_count` (up to 4) are the quick switch. */
+  styles: StyleDef[];
+  /** How many leading styles in `styles` appear in the quick switch (0..=4). */
+  quick_count: number;
   microphone: string | null;
   theme: ThemeMode;
   sound_cue: boolean;
@@ -92,6 +101,8 @@ export interface HistoryItem {
   error_message?: string | null;
   app_exe?: string | null;
   app_name?: string | null;
+  /** The style's name when this was dictated. */
+  style_name?: string | null;
 }
 
 export type OverlayState =

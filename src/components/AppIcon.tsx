@@ -37,7 +37,6 @@ export function AppIcon({
     <img
       src={src}
       alt={name}
-      title={name}
       width={size}
       height={size}
       draggable={false}

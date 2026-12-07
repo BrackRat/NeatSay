@@ -468,7 +468,7 @@ where
             && rt.listening.load(Ordering::Relaxed)
             && !key_belongs_to_chord(&keys, vk)
         {
-            if let Some(style) = crate::style_select::digit_vk_to_style(vk) {
+            if let Some(style) = crate::style_select::digit_vk_to_slot(vk) {
                 // A press we swallowed but whose release we missed goes stale
                 // after the repeat window; treat it as a fresh press then.
                 let repeat = rt.swallowed_keys.is_down(vk)
@@ -478,7 +478,7 @@ where
                         time_ms,
                     );
                 if !repeat {
-                    let _ = rt.tx.send(HotkeyEvent::SelectStyle(style));
+                    let _ = rt.tx.send(HotkeyEvent::SelectSlot(style));
                 }
                 if (vk as usize) < 256 {
                     rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
@@ -1131,7 +1131,6 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::PolishStyle;
 
     #[test]
     fn exe_name_from_path_lowercases_and_strips_dir() {
@@ -1227,7 +1226,7 @@ mod tests {
 
     fn style_events(rx: &mpsc::Receiver<HotkeyEvent>) -> Vec<HotkeyEvent> {
         rx.try_iter()
-            .filter(|e| matches!(e, HotkeyEvent::SelectStyle(_)))
+            .filter(|e| matches!(e, HotkeyEvent::SelectSlot(_)))
             .collect()
     }
 
@@ -1239,7 +1238,7 @@ mod tests {
         let rt = &ctrl.runtime;
         assert!(handle_key_event(rt, 0x33, true, false, 1000, |_| false));
         assert!(handle_key_event(rt, 0x33, false, true, 1050, |_| false));
-        assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectStyle(PolishStyle::Concise)]);
+        assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectSlot(2)]);
     }
 
     #[test]
@@ -1282,7 +1281,7 @@ mod tests {
             assert!(handle_key_event(rt, 0x32, true, false, t, |_| false));
         }
         assert!(handle_key_event(rt, 0x32, false, true, 1600, |_| false));
-        assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectStyle(PolishStyle::Natural)]);
+        assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectSlot(1)]);
     }
 
     #[test]
