@@ -348,7 +348,12 @@ where
                 let _ = rt.tx.send(HotkeyEvent::Stop);
             }
         }
-        if rt.swallowed_keys.clear_and_was_set(vk) {
+        // Only swallow the release if the system never saw the press. If any
+        // key-down slipped through (hook timed out under load, was mid re-install,
+        // or a NeatSay window was in front at press time), the system thinks the
+        // key is held: eating the release would leave it stuck down system-wide,
+        // e.g. a stuck Alt that turns every later keystroke into Alt+key.
+        if rt.swallowed_keys.clear_and_was_set(vk) && !async_is_down(vk) {
             return true;
         }
     }
@@ -956,6 +961,25 @@ mod tests {
 
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
+    }
+
+    #[test]
+    fn keyup_passes_through_when_system_already_saw_the_key_down() {
+        // Holding Right Alt (hold-to-talk). Our first press is swallowed.
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+        assert!(handle_key_event(rt, 0xA5, true, false, 1000, |_| false));
+        // One auto-repeat slips past the hook (LowLevelHooksTimeout under load, or
+        // the hook was being re-installed): the system now believes Right Alt is down.
+        let system_sees_down = |k: u32| k == 0xA5;
+        // The hook is back and keeps swallowing repeats inside the repeat window.
+        assert!(handle_key_event(rt, 0xA5, true, false, 1400, system_sees_down));
+        // The release must reach the system, otherwise Alt stays stuck down
+        // system-wide and every later keystroke turns into Alt+key.
+        assert!(!handle_key_event(rt, 0xA5, false, true, 1450, system_sees_down));
+
+        let events: Vec<HotkeyEvent> = rx.try_iter().collect();
+        assert_eq!(events, vec![HotkeyEvent::Start, HotkeyEvent::Stop]);
     }
 
     #[test]

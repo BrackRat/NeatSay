@@ -1028,6 +1028,11 @@ async fn process_recorded_audio(
             state.hotkey_ctrl.set_active(false);
         }
     } else {
+        // Superseded by a cancel or a new recording. Don't let the dictation
+        // vanish: keep a retryable record (with its audio) in history.
+        if existing_item_id.is_none() {
+            save_interrupted_dictation(&app, &state, &config, &wav_bytes, duration_ms, join_res);
+        }
         return Err("已取消".to_string());
     }
 
@@ -1249,6 +1254,69 @@ async fn process_recorded_audio(
 
             Err(failure.message)
         }
+    }
+}
+
+/// Records a dictation whose pipeline was cancelled or superseded, without
+/// touching the overlay or pasting. A finished result is kept as a success; an
+/// unfinished or failed one is kept as a failure with its audio, so it can be
+/// retried from history. Silent results are dropped as usual.
+fn save_interrupted_dictation(
+    app: &AppHandle,
+    state: &Arc<SharedState>,
+    config: &AppConfig,
+    wav_bytes: &[u8],
+    duration_ms: u64,
+    join_res: Result<
+        Result<pipeline::DictationSuccess, pipeline::PipelineFailure>,
+        tokio::task::JoinError,
+    >,
+) {
+    let id = Uuid::new_v4().to_string();
+    let mut item = HistoryItem {
+        id: id.clone(),
+        created_at: Utc::now().to_rfc3339(),
+        duration_ms,
+        provider: config.effective_asr_provider(),
+        style: config.polish_style,
+        raw_text: String::new(),
+        polished_text: String::new(),
+        status: RecordStatus::Failed,
+        audio_file: None,
+        error_message: Some("转写被中断，可点击重试".to_string()),
+    };
+    match join_res {
+        Ok(Ok(result)) => {
+            item.raw_text = result.raw_text;
+            item.polished_text = result.polished_text;
+            item.status = RecordStatus::Success;
+            item.error_message = None;
+        }
+        Ok(Err(failure)) if failure.is_silent => return,
+        Ok(Err(failure)) => {
+            item.raw_text = failure.raw_text.unwrap_or_default();
+            item.error_message = Some(failure.message);
+        }
+        Err(_) => {}
+    }
+    if item.status == RecordStatus::Failed {
+        item.audio_file = state.storage.save_recording(&id, wav_bytes).ok();
+    }
+    {
+        let mut history = state.history.lock().unwrap();
+        history.insert(0, item.clone());
+        for audio in
+            prune_history_by_retention(&mut history, config.history_retention_days, Utc::now())
+        {
+            state.storage.delete_recording(&audio);
+        }
+        let _ = state.storage.save_history(&history);
+        let _ = app.emit("history-updated", &*history);
+    }
+    if item.status == RecordStatus::Success {
+        record_stat_and_emit(app, state, &item);
+    } else {
+        *state.last_failed_item_id.lock().unwrap() = Some(id);
     }
 }
 
