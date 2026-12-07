@@ -16,7 +16,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Copy, Plus, Trash, X } from "@phosphor-icons/react";
+import { Copy, DotsSixVertical, Plus, Trash, X } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { AppStyleRules } from "@/components/AppStyleRules";
 import { Badge } from "@/components/ui/badge";
@@ -209,11 +209,12 @@ function SortableStyleCard({
       {...attributes}
       {...listeners}
       className={cn(
-        "relative flex min-h-[112px] cursor-default touch-none flex-col items-start rounded-xl border bg-mod p-2.5 text-left transition-[border-color,box-shadow,background-color]",
+        // Grab cursor and grip say "draggable"; hover only lifts the card, so its text stays crisp.
+        "group relative flex min-h-[112px] cursor-grab touch-none flex-col items-start rounded-xl border bg-mod p-2.5 text-left transition-[border-color,box-shadow]",
         isOpen
           ? "border-acc shadow-[inset_0_0_0_1px_var(--acc)]"
-          : "border-line/90 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:bg-mod-2/60",
-        isDragging && "z-10 cursor-grabbing shadow-[0_8px_24px_rgba(0,0,0,0.18)]"
+          : "border-line/90 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-line-2 hover:shadow-[0_3px_10px_rgba(0,0,0,0.08)]",
+        isDragging && "z-10 cursor-grabbing shadow-[0_10px_28px_rgba(0,0,0,0.2)]"
       )}
     >
       <span className="flex w-full items-center gap-1.5">
@@ -230,6 +231,15 @@ function SortableStyleCard({
             默认
           </Badge>
         ) : null}
+        <DotsSixVertical
+          size={14}
+          weight="bold"
+          aria-hidden
+          className={cn(
+            "-mr-1 shrink-0 transition-colors",
+            isDragging ? "text-ink-2" : "text-ink-4 group-hover:text-ink-2"
+          )}
+        />
       </span>
       <span className="mt-1 h-4 text-[10px] text-ink-3">
         {builtin ? (style.prompt.trim() ? "已修改" : "") : "自定义"}
