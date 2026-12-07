@@ -58,6 +58,10 @@ struct SharedState {
     dictation: std::sync::Mutex<DictationStyle>,
     /// Locked style and app of the last recording, for retry and "remember".
     last_dictation: std::sync::Mutex<Option<(PolishStyle, Option<AppIdentity>)>>,
+    /// Pointer is over the done capsule's "remember" offer; keeps it from hiding.
+    overlay_hover: AtomicBool,
+    /// monotonic_ms() when the pointer last left it; 0 = never entered.
+    overlay_hover_left_at: AtomicU64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -777,6 +781,26 @@ where
         .any(|arg| matches!(arg.as_ref(), "--autostart" | "--silent"))
 }
 
+/// After the pointer leaves the "remember" capsule, it stays this long before hiding.
+const DONE_HOVER_GRACE_MS: u64 = 1200;
+/// Safety cap: a lost mouse-leave can't keep the done capsule up longer than this.
+const DONE_HOVER_MAX_MS: u64 = 30_000;
+
+/// Whether the done capsule with the "remember" offer should hide now.
+/// `waited_ms` counts from when it was shown; the caller has already waited the normal delay.
+fn done_hide_due(hovering: bool, ms_since_leave: u64, waited_ms: u64) -> bool {
+    waited_ms >= DONE_HOVER_MAX_MS || (!hovering && ms_since_leave >= DONE_HOVER_GRACE_MS)
+}
+
+/// The overlay reports the pointer entering/leaving the done capsule.
+#[tauri::command]
+fn set_overlay_hover(state: State<'_, Arc<SharedState>>, hovering: bool) {
+    state.overlay_hover.store(hovering, Ordering::SeqCst);
+    if !hovering {
+        state.overlay_hover_left_at.store(monotonic_ms(), Ordering::SeqCst);
+    }
+}
+
 /// Tray menu ids for the "润色风格" submenu.
 fn tray_style_ids() -> [(&'static str, PolishStyle); 4] {
     [
@@ -1378,12 +1402,32 @@ async fn process_recorded_audio(
                     false,
                 );
 
-                // Leave time to click "以后在 X 里都这样" when it is offered.
+                // Leave time to click "以后在 X 里都这样" when it is offered, and
+                // don't hide while the pointer rests on the capsule.
                 let hide_ms = if offered_rule { 2600 } else { 780 };
+                if offered_rule {
+                    state.overlay_hover.store(false, Ordering::SeqCst);
+                    state.overlay_hover_left_at.store(0, Ordering::SeqCst);
+                }
                 let app_hide = app.clone();
                 let state_hide = state.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(hide_ms)).await;
+                    let mut waited = hide_ms;
+                    while offered_rule && state_hide.overlay_gen.load(Ordering::SeqCst) == done_gen {
+                        let left_at = state_hide.overlay_hover_left_at.load(Ordering::SeqCst);
+                        let since_leave = if left_at == 0 {
+                            u64::MAX
+                        } else {
+                            monotonic_ms().saturating_sub(left_at)
+                        };
+                        let hovering = state_hide.overlay_hover.load(Ordering::SeqCst);
+                        if done_hide_due(hovering, since_leave, waited) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        waited += 150;
+                    }
                     if state_hide.overlay_gen.load(Ordering::SeqCst) == done_gen {
                         hide_overlay(&app_hide, &state_hide);
                     }
@@ -1774,6 +1818,8 @@ pub fn run() {
                 last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
                 dictation: std::sync::Mutex::new(DictationStyle::default()),
                 last_dictation: std::sync::Mutex::new(None),
+                overlay_hover: AtomicBool::new(false),
+                overlay_hover_left_at: AtomicU64::new(0),
             });
 
             app.manage(shared.clone());
@@ -1962,6 +2008,7 @@ pub fn run() {
             retry_last_dictation,
             select_dictation_style,
             list_recent_apps,
+            set_overlay_hover,
             remember_app_style,
             start_manual_dictation,
             stop_manual_dictation,
@@ -2155,6 +2202,20 @@ mod uninstaller {
 mod tests {
     use super::is_silent_launch;
     use super::{config_for_style, overlay_style_fields, retry_context, style_label, tray_style_ids};
+
+    #[test]
+    fn done_offer_stays_while_hovered() {
+        use super::{done_hide_due, DONE_HOVER_GRACE_MS, DONE_HOVER_MAX_MS};
+        // Pointer on the capsule: never hide (until the safety cap).
+        assert!(!done_hide_due(true, u64::MAX, 5_000));
+        // Pointer just left: wait out the grace period first.
+        assert!(!done_hide_due(false, DONE_HOVER_GRACE_MS - 1, 5_000));
+        assert!(done_hide_due(false, DONE_HOVER_GRACE_MS, 5_000));
+        // Never hovered: hide as soon as the normal delay is over.
+        assert!(done_hide_due(false, u64::MAX, 2_600));
+        // A lost mouse-leave can't keep the capsule up forever.
+        assert!(done_hide_due(true, 0, DONE_HOVER_MAX_MS));
+    }
 
     #[test]
     fn tray_style_ids_round_trip() {

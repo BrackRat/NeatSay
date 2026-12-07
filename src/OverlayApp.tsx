@@ -2,7 +2,7 @@ import * as React from "react";
 import { ArrowClockwise, Copy, MicrophoneSlash, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
-import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle } from "@/lib/tauri";
+import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover } from "@/lib/tauri";
 import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
 import { chipText, DIGIT_HINT_KEY, shouldShowDigitHint } from "@/lib/styleChip";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
@@ -375,6 +375,17 @@ export function OverlayApp() {
     setPickerOpen(false);
   };
   const offerShown = state === "done" && !!payload.offer_rule && !!payload.app_name;
+  const hoverReported = React.useRef(false);
+  const reportHover = (hovering: boolean) => {
+    if (hoverReported.current === hovering) return;
+    hoverReported.current = hovering;
+    void setOverlayHover(hovering);
+  };
+  // The offer went away (hidden, or a new dictation) while the pointer was on it.
+  React.useEffect(() => {
+    if (!offerShown) reportHover(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerShown]);
   const lampOn = state === "listening" || state === "polishing";
 
   return (
@@ -382,6 +393,9 @@ export function OverlayApp() {
       <div
         ref={capsuleRef}
         aria-live="polite"
+        onMouseEnter={() => offerShown && reportHover(true)}
+        onMouseMove={() => offerShown && reportHover(true)}
+        onMouseLeave={() => reportHover(false)}
         className="flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]"
         style={{
           background: "#111113",

@@ -443,6 +443,12 @@ export async function rememberAppStyle(): Promise<AppConfig | null> {
   return invoke<AppConfig>("remember_app_style");
 }
 
+/** Pointer over the done capsule's "remember" offer: keep it from hiding. */
+export async function setOverlayHover(hovering: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("set_overlay_hover", { hovering });
+}
+
 /** Apps NeatSay has recently dictated into, newest first. */
 export async function listRecentApps(): Promise<AppIdentity[]> {
   if (!isTauriRuntime()) {
