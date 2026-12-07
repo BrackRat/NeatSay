@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "web", "runtimeExecutable": "pnpm", "runtimeArgs": ["exec", "vite", "--port", "5188", "--strictPort"], "port": 5188 }
+    { "name": "web", "runtimeExecutable": "pnpm", "runtimeArgs": ["exec", "vite", "--port", "5188", "--strictPort"], "port": 5188 },
+    { "name": "web-alt", "runtimeExecutable": "pnpm", "runtimeArgs": ["exec", "vite", "--port", "5189", "--strictPort", "--bypass-lock"], "port": 5189 }
   ]
 }

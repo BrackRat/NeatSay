@@ -15,6 +15,7 @@ import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { ThemeHeroStep } from "@/components/ThemeHeroStep";
 import { TitleBar } from "@/components/TitleBar";
+import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -440,6 +441,13 @@ function TryStep({
       </div>
 
       <div className="flex flex-col items-center gap-2">
+        <TriggerModeSwitch
+          value={config.trigger_mode}
+          onChange={async (mode) => {
+            await onSaveConfig({ ...config, trigger_mode: mode });
+            areaRef.current?.focus();
+          }}
+        />
         <div className="flex items-center justify-center gap-2 text-sm">
           <span className="text-muted-foreground">{toggleMode ? "按一下" : "按住"}</span>
           <button

@@ -603,6 +603,7 @@ fn copy_text(text: String) -> Result<(), String> {
 
 #[tauri::command]
 fn dismiss_overlay(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    log_hotkey(state.inner(), "ui dismiss_overlay");
     hide_overlay_now(&app, state.inner());
 }
 
@@ -633,6 +634,7 @@ fn ack_overlay_state(state: State<'_, Arc<SharedState>>, gen: u64) {
 
 #[tauri::command]
 fn cancel_dictation(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    log_hotkey(state.inner(), "ui cancel");
     cancel_active_dictation(&app, state.inner());
 }
 
@@ -641,6 +643,7 @@ async fn retry_last_dictation(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
 ) -> Result<(), String> {
+    log_hotkey(state.inner(), "ui retry_last");
     let saved = state.last_audio.lock().unwrap().clone();
     let existing_id = state.last_failed_item_id.lock().unwrap().clone();
     if let Some((wav_bytes, duration_ms)) = saved {
@@ -664,6 +667,7 @@ fn start_manual_dictation(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
 ) -> Result<(), String> {
+    log_hotkey(state.inner(), "ui start");
     begin_recording(&app, state.inner())
 }
 
@@ -672,6 +676,7 @@ async fn stop_manual_dictation(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
 ) -> Result<(), String> {
+    log_hotkey(state.inner(), "ui stop");
     finish_recording(app, state.inner().clone()).await;
     Ok(())
 }
@@ -758,6 +763,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
     }
 
     if state.is_processing.swap(false, Ordering::SeqCst) {
+        log_hotkey(state, "start interrupts in-flight transcription");
         state.pipeline_gen.fetch_add(1, Ordering::SeqCst);
         if let Some(handle) = state.active_pipeline.lock().unwrap().take() {
             handle.abort();
@@ -872,6 +878,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                 }
             }
             Err(_) => {
+                log_hotkey(&state_async, "start failed: mic init task crashed");
                 if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
                     && state_async.is_recording.swap(false, Ordering::SeqCst)
                 {
@@ -936,12 +943,14 @@ async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     }
 
     if recorded.duration_ms < 350 || recorded.wav_bytes.len() <= 44 {
+        log_hotkey(&state, &format!("recording too short ({} ms), dropped", recorded.duration_ms));
         state.hotkey_ctrl.set_active(false);
         hide_overlay(&app, &state);
         return;
     }
 
     if !recorded.has_speech {
+        log_hotkey(&state, &format!("no speech detected ({} ms), dropped", recorded.duration_ms));
         state.hotkey_ctrl.set_active(false);
         let gen = show_overlay(
             &app,
@@ -1028,6 +1037,12 @@ async fn process_recorded_audio(
             state.hotkey_ctrl.set_active(false);
         }
     } else {
+        // Superseded by a cancel or a new recording. Don't let the dictation
+        // vanish: keep a retryable record (with its audio) in history.
+        log_hotkey(&state, &format!("transcription interrupted ({duration_ms} ms audio), kept in history"));
+        if existing_item_id.is_none() {
+            save_interrupted_dictation(&app, &state, &config, &wav_bytes, duration_ms, join_res);
+        }
         return Err("已取消".to_string());
     }
 
@@ -1038,6 +1053,14 @@ async fn process_recorded_audio(
 
     match stream_res {
         Ok(result) => {
+            log_hotkey(
+                &state,
+                &format!(
+                    "transcription ok ({} ms audio, {} chars)",
+                    duration_ms,
+                    result.polished_text.chars().count()
+                ),
+            );
             *state.last_raw_text.lock().unwrap() = Some(result.raw_text.clone());
             *state.last_failed_item_id.lock().unwrap() = None;
 
@@ -1117,6 +1140,11 @@ async fn process_recorded_audio(
                 })
                 .await;
 
+                match &paste_res {
+                    Ok(Ok(report)) => log_hotkey(&state, report),
+                    Ok(Err(err)) => log_hotkey(&state, &format!("paste failed: {err}")),
+                    Err(_) => log_hotkey(&state, "paste failed: task crashed"),
+                }
                 if let Ok(Err(err)) = paste_res {
                     show_overlay(
                         &app,
@@ -1160,6 +1188,15 @@ async fn process_recorded_audio(
             Ok(updated_item)
         }
         Err(failure) => {
+            log_hotkey(
+                &state,
+                &format!(
+                    "transcription {} ({} ms audio): {}",
+                    if failure.is_silent { "silent" } else { "failed" },
+                    duration_ms,
+                    failure.message.chars().take(160).collect::<String>()
+                ),
+            );
             if failure.is_silent {
                 if auto_paste {
                     let silent_gen = show_overlay(
@@ -1249,6 +1286,69 @@ async fn process_recorded_audio(
 
             Err(failure.message)
         }
+    }
+}
+
+/// Records a dictation whose pipeline was cancelled or superseded, without
+/// touching the overlay or pasting. A finished result is kept as a success; an
+/// unfinished or failed one is kept as a failure with its audio, so it can be
+/// retried from history. Silent results are dropped as usual.
+fn save_interrupted_dictation(
+    app: &AppHandle,
+    state: &Arc<SharedState>,
+    config: &AppConfig,
+    wav_bytes: &[u8],
+    duration_ms: u64,
+    join_res: Result<
+        Result<pipeline::DictationSuccess, pipeline::PipelineFailure>,
+        tokio::task::JoinError,
+    >,
+) {
+    let id = Uuid::new_v4().to_string();
+    let mut item = HistoryItem {
+        id: id.clone(),
+        created_at: Utc::now().to_rfc3339(),
+        duration_ms,
+        provider: config.effective_asr_provider(),
+        style: config.polish_style,
+        raw_text: String::new(),
+        polished_text: String::new(),
+        status: RecordStatus::Failed,
+        audio_file: None,
+        error_message: Some("转写被中断，可点击重试".to_string()),
+    };
+    match join_res {
+        Ok(Ok(result)) => {
+            item.raw_text = result.raw_text;
+            item.polished_text = result.polished_text;
+            item.status = RecordStatus::Success;
+            item.error_message = None;
+        }
+        Ok(Err(failure)) if failure.is_silent => return,
+        Ok(Err(failure)) => {
+            item.raw_text = failure.raw_text.unwrap_or_default();
+            item.error_message = Some(failure.message);
+        }
+        Err(_) => {}
+    }
+    if item.status == RecordStatus::Failed {
+        item.audio_file = state.storage.save_recording(&id, wav_bytes).ok();
+    }
+    {
+        let mut history = state.history.lock().unwrap();
+        history.insert(0, item.clone());
+        for audio in
+            prune_history_by_retention(&mut history, config.history_retention_days, Utc::now())
+        {
+            state.storage.delete_recording(&audio);
+        }
+        let _ = state.storage.save_history(&history);
+        let _ = app.emit("history-updated", &*history);
+    }
+    if item.status == RecordStatus::Success {
+        record_stat_and_emit(app, state, &item);
+    } else {
+        *state.last_failed_item_id.lock().unwrap() = Some(id);
     }
 }
 
