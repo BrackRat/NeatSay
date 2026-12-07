@@ -444,7 +444,7 @@ export function App() {
         {/* Main Content Canvas */}
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
-          <main className="flex-1 overflow-y-auto px-5 pb-5">
+          <main className="flex-1 overflow-y-auto px-5 pb-5 [scrollbar-gutter:stable]">
             {state ? (
               <AnimatePresence mode="wait">
                 <motion.div

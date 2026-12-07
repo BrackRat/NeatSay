@@ -137,7 +137,7 @@ export function StylesView({ config, defaultPrompts, onSaveConfig, onOpenSetting
       <AnimatePresence initial={false}>
         {open ? (
           <motion.div
-            key={open.id}
+            key="editor"
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
@@ -308,7 +308,7 @@ function StyleEditor({
     <Card className="space-y-3 p-4">
       <div className="flex items-center gap-2">
         {builtin ? (
-          <div className="flex-1 text-sm font-semibold">{styleName(config.styles, style.id)}</div>
+          <div className="flex h-8 flex-1 items-center text-sm font-semibold">{styleName(config.styles, style.id)}</div>
         ) : (
           <Input
             ref={nameRef}
@@ -324,6 +324,21 @@ function StyleEditor({
           />
         )}
         <div className="ml-auto flex items-center gap-1.5">
+          {canReset ? (
+            <Button
+              variant="outline"
+              size="sm"
+              // Fire before the textarea's blur-save so the reset wins.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setPromptDraft(defaultPrompt);
+                void onSave({ ...config, styles: updateStyle(config.styles, style.id, { prompt: "" }) });
+                toast.success("已恢复默认提示词");
+              }}
+            >
+              恢复默认
+            </Button>
+          ) : null}
           <Button
             variant={isDefault ? "secondary" : "outline"}
             size="sm"
@@ -391,25 +406,8 @@ function StyleEditor({
         onBlur={savePrompt}
         placeholder={builtin ? "" : "描述你想要的整理方式，比如：整理成礼貌的邮件，称呼用“您”"}
         aria-label="风格提示词"
-        className={cn("leading-relaxed", builtin ? "min-h-[168px] font-mono text-[11.5px]" : "min-h-[120px] text-xs")}
+        className={cn("h-[200px] resize-none leading-relaxed", builtin ? "font-mono text-[11.5px]" : "text-xs")}
       />
-      {canReset ? (
-        <div className="flex justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              // Fire before the textarea's blur-save so the reset wins.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setPromptDraft(defaultPrompt);
-                void onSave({ ...config, styles: updateStyle(config.styles, style.id, { prompt: "" }) });
-                toast.success("已恢复默认提示词");
-              }}
-            >
-              恢复默认
-            </Button>
-        </div>
-      ) : null}
     </Card>
   );
 }
