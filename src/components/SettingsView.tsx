@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   CheckCircle,
   CircleNotch,
@@ -15,7 +16,6 @@ import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -49,7 +49,7 @@ interface SettingsViewProps {
   isReady: boolean;
   microphones: string[];
   historyCount: number;
-  onSaveConfig: (next: AppConfig) => Promise<void>;
+  onSaveConfig: (next: AppConfig) => Promise<{ ok: boolean; ready: boolean } | void>;
   onClearHistory: () => Promise<void>;
   onImportBackup: (json: string, includeHistory: boolean) => Promise<void>;
 }
@@ -329,11 +329,14 @@ function ProviderSlotPanel({
           <Input
             value={urlDraft}
             onChange={(e) => setUrlDraft(e.target.value)}
-            onBlur={() =>
-              onSaveCredential("custom", {
-                custom_base_url: urlDraft.trim() || null,
-              })
-            }
+            onBlur={() => {
+              const nextUrl = urlDraft.trim() || null;
+              if (nextUrl !== (cred.custom_base_url ?? null)) {
+                onSaveCredential("custom", {
+                  custom_base_url: nextUrl,
+                });
+              }
+            }}
             placeholder="https://api.example.com/v1"
             className="font-mono text-xs"
           />
@@ -349,14 +352,17 @@ function ProviderSlotPanel({
         defaultModel={defaultModel}
         models={cachedModels}
         onModelsFetched={(list) => onModelsFetched(selectedProvider, role, list)}
-        onChange={(nextModel) =>
+        onChange={(nextModel) => {
+          const nextVal = nextModel?.trim() || null;
+          const prevVal = modelValue?.trim() || null;
+          if (nextVal === prevVal) return;
           onSaveCredential(
             selectedProvider,
             role === "asr"
-              ? { custom_asr_model: nextModel }
-              : { custom_llm_model: nextModel }
-          )
-        }
+              ? { custom_asr_model: nextVal }
+              : { custom_llm_model: nextVal }
+          );
+        }}
       />
 
       {role === "llm" && onChangeThinking ? (
@@ -366,6 +372,84 @@ function ProviderSlotPanel({
         />
       ) : null}
     </div>
+  );
+}
+
+function AiServiceStatusBadge({
+  isReady,
+  savedSeq,
+  isSavedVisible,
+}: {
+  isReady: boolean;
+  savedSeq: number;
+  isSavedVisible: boolean;
+}) {
+  const reducedMotion = useReducedMotion();
+  const stateKey = isSavedVisible ? "saved" : isReady ? "ready" : "unready";
+
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className={cn(
+        "relative inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] font-medium leading-none tracking-tight select-none transition-[background-color,border-color,color] duration-200",
+        isSavedVisible
+          ? "border-acc/40 bg-brand-soft text-ink"
+          : isReady
+            ? "border-line/90 bg-mod-2 text-ink"
+            : "border-acc/25 bg-brand-soft text-acc"
+      )}
+    >
+      {isSavedVisible && !reducedMotion ? (
+        <motion.span
+          key={`ring-${savedSeq}`}
+          aria-hidden="true"
+          initial={{ opacity: 0.55, scale: 1 }}
+          animate={{ opacity: 0, scale: 1.12 }}
+          transition={{ duration: 0.42, ease: [0.2, 0, 0, 1] }}
+          className="pointer-events-none absolute -inset-px rounded-full border border-acc"
+        />
+      ) : null}
+
+      <span className="relative inline-flex h-full items-center overflow-hidden">
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.span
+            key={stateKey}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+            className="inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            {stateKey === "saved" ? (
+              <>
+                <motion.span
+                  key={`icon-${savedSeq}`}
+                  initial={reducedMotion ? false : { scale: 0.72, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ type: "spring", stiffness: 520, damping: 28 }}
+                  className="inline-flex shrink-0 text-acc"
+                >
+                  <CheckCircle size={12} weight="fill" />
+                </motion.span>
+                <span key={`print-${savedSeq}`} className="print">
+                  <span className="ink-in">已保存</span>
+                  <span className="head" />
+                </span>
+              </>
+            ) : stateKey === "ready" ? (
+              <>
+                <CheckCircle size={12} className="shrink-0" />
+                <span>当前已就绪</span>
+              </>
+            ) : (
+              <span>待配置 Key</span>
+            )}
+          </motion.span>
+        </AnimatePresence>
+      </span>
+    </span>
   );
 }
 
@@ -388,6 +472,74 @@ export function SettingsView({
     historyCount: number;
   } | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = React.useState(false);
+  const [aiSaveFeedback, setAiSaveFeedback] = React.useState<{
+    visible: boolean;
+    seq: number;
+  }>({ visible: false, seq: 0 });
+  const aiSaveFeedbackRef = React.useRef(aiSaveFeedback);
+  aiSaveFeedbackRef.current = aiSaveFeedback;
+  const aiDebounceTimerRef = React.useRef<number | null>(null);
+  const aiHideTimerRef = React.useRef<number | null>(null);
+
+  const clearAiTimers = React.useCallback(() => {
+    if (aiDebounceTimerRef.current !== null) {
+      window.clearTimeout(aiDebounceTimerRef.current);
+      aiDebounceTimerRef.current = null;
+    }
+    if (aiHideTimerRef.current !== null) {
+      window.clearTimeout(aiHideTimerRef.current);
+      aiHideTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => clearAiTimers, [clearAiTimers]);
+
+  React.useEffect(() => {
+    if (!isReady) {
+      clearAiTimers();
+      setAiSaveFeedback((prev) =>
+        prev.visible ? { ...prev, visible: false } : prev
+      );
+    }
+  }, [isReady, clearAiTimers]);
+
+  const scheduleSavedBadge = React.useCallback(() => {
+    clearAiTimers();
+    const showAndScheduleHide = () => {
+      setAiSaveFeedback((prev) => ({
+        visible: true,
+        seq: prev.visible ? prev.seq : prev.seq + 1,
+      }));
+      aiHideTimerRef.current = window.setTimeout(() => {
+        setAiSaveFeedback((prev) => ({ ...prev, visible: false }));
+        aiHideTimerRef.current = null;
+      }, 1600);
+    };
+
+    if (aiSaveFeedbackRef.current.visible) {
+      // Keep the pill steadily visible on follow-up edits without re-animating.
+      showAndScheduleHide();
+      return;
+    }
+
+    aiDebounceTimerRef.current = window.setTimeout(() => {
+      aiDebounceTimerRef.current = null;
+      showAndScheduleHide();
+    }, 260);
+  }, [clearAiTimers]);
+
+  const saveAiConfig = async (next: AppConfig) => {
+    const res = await onSaveConfig(next);
+    const savedReady = res ? res.ok && res.ready : isReady;
+    if (!savedReady) {
+      clearAiTimers();
+      setAiSaveFeedback((prev) =>
+        prev.visible ? { ...prev, visible: false } : prev
+      );
+      return;
+    }
+    scheduleSavedBadge();
+  };
 
   React.useEffect(() => {
     listMicrophones()
@@ -413,7 +565,7 @@ export function SettingsView({
     patch: Partial<ProviderCredential>
   ) => {
     const prevCred = config.credentials[provider] ?? { api_key: "" };
-    await onSaveConfig({
+    await saveAiConfig({
       ...config,
       credentials: {
         ...config.credentials,
@@ -436,18 +588,20 @@ export function SettingsView({
   const polishSwitch = (
     <Switch
       checked={!config.skip_polish}
-      onCheckedChange={(checked) => onSaveConfig({ ...config, skip_polish: !checked })}
+      onCheckedChange={(checked) => void saveAiConfig({ ...config, skip_polish: !checked })}
       aria-label="开启 AI 润色"
     />
   );
-  const saveProviders = (asr: ProviderId, llm: ProviderId) =>
-    onSaveConfig({
+  const saveProviders = (asr: ProviderId, llm: ProviderId) => {
+    if (asr === asrProvider && llm === llmProvider) return Promise.resolve();
+    return saveAiConfig({
       ...config,
       split_providers: true,
       active_provider: asr,
       asr_provider: asr,
       llm_provider: llm,
     });
+  };
 
   const micOptions = [
     { value: "__default__", label: "系统默认麦克风" },
@@ -530,14 +684,11 @@ export function SettingsView({
             <Sparkle size={16} className="text-ink-3" />
             <h2 className="text-sm font-semibold">AI 语音与润色服务</h2>
           </div>
-          {isReady ? (
-            <Badge variant="success">
-              <CheckCircle size={12} />
-              当前已就绪
-            </Badge>
-          ) : (
-            <Badge variant="warning">待配置 Key</Badge>
-          )}
+          <AiServiceStatusBadge
+            isReady={isReady}
+            savedSeq={aiSaveFeedback.seq}
+            isSavedVisible={aiSaveFeedback.visible}
+          />
         </div>
 
         <Card className="p-4 space-y-4">
@@ -569,7 +720,11 @@ export function SettingsView({
               onSelectProvider={(id) => saveProviders(asrProvider, id)}
               onSaveCredential={saveProviderCredential}
               onModelsFetched={handleModelsFetched}
-              onChangeThinking={(next) => onSaveConfig({ ...config, thinking_mode: next })}
+              onChangeThinking={(next) => {
+                if (next !== config.thinking_mode) {
+                  void saveAiConfig({ ...config, thinking_mode: next });
+                }
+              }}
               titleExtra={polishSwitch}
             />
           )}
