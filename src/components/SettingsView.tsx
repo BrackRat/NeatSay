@@ -15,6 +15,7 @@ import { ModelPicker } from "@/components/ModelPicker";
 import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -47,7 +48,6 @@ import type {
   ProviderId,
   ThemeMode,
   ThinkingMode,
-  TriggerMode,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -632,30 +632,12 @@ export function SettingsView({
                 说话模式
               </div>
             </div>
-            <div className="inline-flex gap-0.5 rounded-md bg-mod-2 p-0.5">
-              {(
-                [
-                  { id: "toggle", label: "按下切换" },
-                  { id: "hold", label: "按住说话" },
-                ] as { id: TriggerMode; label: string }[]
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() =>
-                    onSaveConfig({ ...config, trigger_mode: m.id })
-                  }
-                  className={cn(
-                    "cursor-default rounded-md px-3 py-1 text-xs font-medium transition-colors",
-                    config.trigger_mode === m.id
-                      ? "bg-mod text-ink shadow-[inset_0_0_0_1px_var(--line-2)]"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            <TriggerModeSwitch
+              value={config.trigger_mode}
+              onChange={(mode) =>
+                onSaveConfig({ ...config, trigger_mode: mode })
+              }
+            />
           </div>
 
           <div className="space-y-2">
