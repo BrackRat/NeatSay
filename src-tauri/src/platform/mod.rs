@@ -17,6 +17,8 @@ pub enum HotkeyEvent {
     Toggle,
     /// Escape pressed while recording or polishing: abort the active dictation.
     Cancel,
+    /// Key 1-4 pressed while listening: use this style for the current dictation.
+    SelectStyle(crate::models::PolishStyle),
     /// Diagnostic line emitted by the hook thread for hotkey.log.
     Diag(String),
 }
@@ -36,6 +38,8 @@ mod stub {
             false
         }
         pub fn set_active(&self, _active: bool) {}
+        pub fn set_style_keys_enabled(&self, _enabled: bool) {}
+        pub fn set_listening(&self, _listening: bool) {}
     }
 
     pub fn start_hotkey_listener(

@@ -1,5 +1,5 @@
 use super::HotkeyEvent;
-use crate::models::{HotkeyBinding, TriggerMode};
+use crate::models::{HotkeyBinding, PolishStyle, TriggerMode};
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -97,6 +97,10 @@ struct HookRuntime {
     pressed_keys: KeyBitset,
     swallowed_keys: KeyBitset,
     swallowed_down_ms: [AtomicU32; 256],
+    /// Setting: keys 1-4 switch the polish style while listening.
+    style_keys_enabled: AtomicBool,
+    /// A recording is in progress (not polishing), so style keys apply.
+    listening: AtomicBool,
     tx: mpsc::Sender<HotkeyEvent>,
 }
 
@@ -143,6 +147,14 @@ impl HotkeyController {
         self.runtime.active.store(active, Ordering::SeqCst);
     }
 
+    pub fn set_style_keys_enabled(&self, enabled: bool) {
+        self.runtime.style_keys_enabled.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn set_listening(&self, listening: bool) {
+        self.runtime.listening.store(listening, Ordering::SeqCst);
+    }
+
     fn reset_state(&self) {
         self.runtime.chord_active.store(false, Ordering::SeqCst);
         self.runtime.pressed_keys.clear_all();
@@ -165,6 +177,8 @@ pub fn start_hotkey_listener(
         pressed_keys: KeyBitset::new(),
         swallowed_keys: KeyBitset::new(),
         swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
+        style_keys_enabled: AtomicBool::new(false),
+        listening: AtomicBool::new(false),
         tx,
     });
     let _ = HOOK_RUNTIME.set(runtime.clone());
@@ -384,6 +398,32 @@ where
             }
             rt.swallowed_keys.set(vk);
             return true;
+        }
+
+        // Keys 1-4 pick the polish style while listening. Swallowed (press and
+        // release) so the app in front never sees them, e.g. no Alt+1 / Ctrl+1.
+        if rt.style_keys_enabled.load(Ordering::Relaxed)
+            && rt.listening.load(Ordering::Relaxed)
+            && !key_belongs_to_chord(&keys, vk)
+        {
+            if let Some(style) = crate::style_select::digit_vk_to_style(vk) {
+                // A press we swallowed but whose release we missed goes stale
+                // after the repeat window; treat it as a fresh press then.
+                let repeat = rt.swallowed_keys.is_down(vk)
+                    && (vk as usize) < 256
+                    && is_within_repeat_window(
+                        rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed),
+                        time_ms,
+                    );
+                if !repeat {
+                    let _ = rt.tx.send(HotkeyEvent::SelectStyle(style));
+                }
+                if (vk as usize) < 256 {
+                    rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+                }
+                rt.swallowed_keys.set(vk);
+                return true;
+            }
         }
 
         // Swallowed keys never update GetAsyncKeyState, so ignore OS auto-repeats
@@ -1115,9 +1155,71 @@ mod tests {
             pressed_keys: KeyBitset::new(),
             swallowed_keys: KeyBitset::new(),
             swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
+            style_keys_enabled: AtomicBool::new(false),
+            listening: AtomicBool::new(false),
             tx,
         });
         (HotkeyController { runtime }, rx)
+    }
+
+    fn style_events(rx: &mpsc::Receiver<HotkeyEvent>) -> Vec<HotkeyEvent> {
+        rx.try_iter()
+            .filter(|e| matches!(e, HotkeyEvent::SelectStyle(_)))
+            .collect()
+    }
+
+    #[test]
+    fn digit_selects_style_while_listening() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_style_keys_enabled(true);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        assert!(handle_key_event(rt, 0x33, true, false, 1000, |_| false));
+        assert!(handle_key_event(rt, 0x33, false, true, 1050, |_| false));
+        assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectStyle(PolishStyle::Concise)]);
+    }
+
+    #[test]
+    fn digits_pass_through_when_not_listening() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_style_keys_enabled(true);
+        let rt = &ctrl.runtime;
+        assert!(!handle_key_event(rt, 0x31, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0x31, false, true, 1050, |_| false));
+        assert!(style_events(&rx).is_empty());
+    }
+
+    #[test]
+    fn digits_pass_through_when_disabled() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        assert!(!handle_key_event(rt, 0x31, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0x31, false, true, 1050, |_| false));
+        assert!(style_events(&rx).is_empty());
+    }
+
+    #[test]
+    fn digit_in_chord_is_not_a_style_key() {
+        let (ctrl, rx) = test_runtime(vec![0xA2, 0x31], TriggerMode::Hold);
+        ctrl.set_style_keys_enabled(true);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        handle_key_event(rt, 0x31, true, false, 1000, |_| false);
+        assert!(style_events(&rx).is_empty());
+    }
+
+    #[test]
+    fn held_digit_autorepeat_selects_once() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_style_keys_enabled(true);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        for t in [1000, 1500, 1530, 1560] {
+            assert!(handle_key_event(rt, 0x32, true, false, t, |_| false));
+        }
+        assert!(handle_key_event(rt, 0x32, false, true, 1600, |_| false));
+        assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectStyle(PolishStyle::Natural)]);
     }
 
     #[test]

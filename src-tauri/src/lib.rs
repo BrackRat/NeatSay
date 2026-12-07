@@ -187,6 +187,9 @@ fn save_config(
     state
         .hotkey_ctrl
         .update_binding(config.hotkey.clone(), config.trigger_mode);
+    state
+        .hotkey_ctrl
+        .set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
     let next_retention = config.history_retention_days;
     *state.config.lock().unwrap() = config;
 
@@ -268,6 +271,9 @@ fn import_backup(
     state
         .hotkey_ctrl
         .update_binding(bundle.config.hotkey.clone(), bundle.config.trigger_mode);
+    state.hotkey_ctrl.set_style_keys_enabled(
+        bundle.config.style_hotkeys_enabled && !bundle.config.skip_polish,
+    );
     let retention_days = bundle.config.history_retention_days;
     *state.config.lock().unwrap() = bundle.config.clone();
 
@@ -576,6 +582,9 @@ fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, evt: HotkeyE
         HotkeyEvent::Cancel => {
             cancel_active_dictation(app, state);
         }
+        HotkeyEvent::SelectStyle(style) => {
+            apply_dictation_style(app, state, style);
+        }
         HotkeyEvent::Diag(_) => {}
     }
 }
@@ -745,6 +754,7 @@ fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>) {
     state.pipeline_gen.fetch_add(1, Ordering::SeqCst);
     cancel_pending_mic_init(state);
     if state.is_recording.swap(false, Ordering::SeqCst) {
+        state.hotkey_ctrl.set_listening(false);
         let _ = state.recorder.lock().unwrap().take();
         let _ = app.emit_to("main", "recording-state", false);
     }
@@ -880,6 +890,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
     let config = state.config.lock().unwrap().clone();
     if !config.is_active_provider_ready() {
         state.is_recording.store(false, Ordering::SeqCst);
+        state.hotkey_ctrl.set_listening(false);
         state.hotkey_ctrl.set_active(false);
         let _ = app.emit_to("main", "recording-state", false);
         if let Some(win) = app.get_webview_window("main") {
@@ -908,6 +919,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
         config.polish_style,
     );
     state.hotkey_ctrl.set_active(true);
+    state.hotkey_ctrl.set_listening(true);
     let _ = app.emit_to("main", "recording-state", true);
 
     show_overlay(app, state, listening_payload(state), true);
@@ -963,6 +975,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                 if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
                     && state_async.is_recording.swap(false, Ordering::SeqCst)
                 {
+                    state_async.hotkey_ctrl.set_listening(false);
                     log_hotkey(&state_async, &format!("start failed: {err}"));
                     state_async.hotkey_ctrl.set_active(false);
                     let _ = app_async.emit_to("main", "recording-state", false);
@@ -983,6 +996,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                 if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
                     && state_async.is_recording.swap(false, Ordering::SeqCst)
                 {
+                    state_async.hotkey_ctrl.set_listening(false);
                     state_async.hotkey_ctrl.set_active(false);
                     let _ = app_async.emit_to("main", "recording-state", false);
                     hide_overlay(&app_async, &state_async);
@@ -999,6 +1013,7 @@ async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     if !state.is_recording.swap(false, Ordering::SeqCst) {
         return;
     }
+    state.hotkey_ctrl.set_listening(false);
     let (locked_style, locked_app) = {
         let mut d = state.dictation.lock().unwrap();
         d.lock();
@@ -1678,6 +1693,7 @@ pub fn run() {
 
             let (hotkey_ctrl, hotkey_rx) =
                 start_hotkey_listener(config.hotkey.clone(), config.trigger_mode)?;
+            hotkey_ctrl.set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
 
             let shared = Arc::new(SharedState {
                 storage,
