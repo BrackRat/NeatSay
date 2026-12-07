@@ -335,8 +335,70 @@ unsafe extern "system" fn find_other_pid_child(hwnd: HWND, lparam: LPARAM) -> i3
     1
 }
 
-/// The app in front right now, or `None` when unknown or NeatSay itself.
-pub fn foreground_app() -> Option<crate::style_select::AppIdentity> {
+/// The exe's main icon, 32×32, as PNG. `None` if it has no icon.
+pub fn extract_exe_icon_png(path: &str) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, GetIconInfo, PrivateExtractIconsW, HICON, ICONINFO,
+    };
+    const SIZE: i32 = 32;
+    unsafe {
+        let wpath = wide(path);
+        let mut icon: HICON = std::ptr::null_mut();
+        let mut id = 0u32;
+        let n = PrivateExtractIconsW(wpath.as_ptr(), 0, SIZE, SIZE, &mut icon, &mut id, 1, 0);
+        if n == 0 || n == u32::MAX || icon.is_null() {
+            return None;
+        }
+        let mut info: ICONINFO = std::mem::zeroed();
+        let ok = GetIconInfo(icon, &mut info) != 0;
+        let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
+        let mut got = false;
+        if ok && !info.hbmColor.is_null() {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader = BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: SIZE,
+                biHeight: -SIZE, // top-down rows
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..std::mem::zeroed()
+            };
+            got = GetDIBits(
+                dc,
+                info.hbmColor,
+                0,
+                SIZE as u32,
+                pixels.as_mut_ptr().cast(),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            ) == SIZE;
+            DeleteDC(dc);
+        }
+        if ok {
+            if !info.hbmColor.is_null() {
+                DeleteObject(info.hbmColor);
+            }
+            if !info.hbmMask.is_null() {
+                DeleteObject(info.hbmMask);
+            }
+        }
+        DestroyIcon(icon);
+        if !got {
+            return None;
+        }
+        crate::app_icons::bgra_to_rgba(&mut pixels);
+        crate::app_icons::encode_png(SIZE as u32, SIZE as u32, &pixels).ok()
+    }
+}
+
+/// The app in front right now with its exe path, or `None` when unknown or NeatSay itself.
+pub fn foreground_app() -> Option<(crate::style_select::AppIdentity, String)> {
     use windows_sys::Win32::UI::WindowsAndMessaging::EnumChildWindows;
     unsafe {
         let fg = GetForegroundWindow();
@@ -361,7 +423,7 @@ pub fn foreground_app() -> Option<crate::style_select::AppIdentity> {
         let exe = exe_name_from_path(&path)?;
         let display_name = file_description(&path)
             .unwrap_or_else(|| exe.trim_end_matches(".exe").to_string());
-        Some(crate::style_select::AppIdentity { exe, display_name })
+        Some((crate::style_select::AppIdentity { exe, display_name }, path))
     }
 }
 

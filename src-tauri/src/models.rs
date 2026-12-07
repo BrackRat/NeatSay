@@ -391,6 +391,9 @@ pub struct OverlayPayload {
     pub style_locked: bool,
     #[serde(default)]
     pub offer_rule: bool,
+    /// The app's icon as a PNG data URL, when known.
+    #[serde(default)]
+    pub app_icon: Option<String>,
 }
 
 impl Default for OverlayPayload {
@@ -411,6 +414,7 @@ impl Default for OverlayPayload {
             app_name: None,
             style_locked: false,
             offer_rule: false,
+            app_icon: None,
         }
     }
 }

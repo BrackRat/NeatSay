@@ -1,3 +1,4 @@
+mod app_icons;
 mod audio;
 #[cfg(windows)]
 mod install_ops;
@@ -62,6 +63,7 @@ struct SharedState {
     overlay_hover: AtomicBool,
     /// monotonic_ms() when the pointer last left it; 0 = never entered.
     overlay_hover_left_at: AtomicU64,
+    icons: app_icons::IconCache,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -891,8 +893,25 @@ fn listening_payload(state: &SharedState) -> OverlayPayload {
         ..Default::default()
     };
     let config = state.config.lock().unwrap().clone();
-    overlay_style_fields(&state.dictation.lock().unwrap(), &config, &mut payload);
+    let dictation = state.dictation.lock().unwrap().clone();
+    overlay_style_fields(&dictation, &config, &mut payload);
+    attach_app_icon(state, dictation.app.as_ref(), &mut payload);
     payload
+}
+
+/// Put the app's cached icon on a payload that shows the style chip.
+fn attach_app_icon(state: &SharedState, app: Option<&AppIdentity>, payload: &mut OverlayPayload) {
+    if payload.app_name.is_some() {
+        payload.app_icon = app.and_then(|a| state.icons.get(&a.exe));
+    }
+}
+
+/// Cached icons for these exes (missing ones are left out), for settings and history.
+#[tauri::command]
+fn get_app_icons(state: State<'_, Arc<SharedState>>, exes: Vec<String>) -> HashMap<String, String> {
+    exes.into_iter()
+        .filter_map(|exe| state.icons.get(&exe).map(|url| (exe, url)))
+        .collect()
 }
 
 /// Manual style change for the dictation being recorded. False once locked.
@@ -986,9 +1005,13 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
         prev.store(true, Ordering::SeqCst);
     }
 
+    let foreground = platform::foreground_app();
+    if let Some((fg_app, fg_path)) = &foreground {
+        state.icons.get_or_extract(&fg_app.exe, fg_path);
+    }
     *state.dictation.lock().unwrap() = DictationStyle::begin(
         &config.app_style_rules,
-        platform::foreground_app(),
+        foreground.map(|(fg_app, _)| fg_app),
         config.polish_style,
     );
     state.hotkey_ctrl.set_active(true);
@@ -1225,6 +1248,7 @@ async fn process_recorded_audio(
                     ..Default::default()
                 };
                 overlay_style_fields(&shown, &state.config.lock().unwrap(), &mut p);
+                attach_app_icon(&state, shown.app.as_ref(), &mut p);
                 p
             },
             true,
@@ -1396,6 +1420,7 @@ async fn process_recorded_audio(
                             ..Default::default()
                         };
                         overlay_style_fields(&shown, &config, &mut p);
+                        attach_app_icon(&state, shown.app.as_ref(), &mut p);
                         p.offer_rule = offered_rule;
                         p
                     },
@@ -1791,6 +1816,11 @@ pub fn run() {
             }
             apply_history_retention(&storage, &mut history, config.history_retention_days);
 
+            let icons_dir = storage
+                .history_path()
+                .parent()
+                .map(|d| d.join("icons"))
+                .unwrap_or_else(|| std::env::temp_dir().join("neatsay-icons"));
             let (hotkey_ctrl, hotkey_rx) =
                 start_hotkey_listener(config.hotkey.clone(), config.trigger_mode)?;
             hotkey_ctrl.set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
@@ -1820,6 +1850,7 @@ pub fn run() {
                 last_dictation: std::sync::Mutex::new(None),
                 overlay_hover: AtomicBool::new(false),
                 overlay_hover_left_at: AtomicU64::new(0),
+                icons: app_icons::IconCache::new(icons_dir),
             });
 
             app.manage(shared.clone());
@@ -2009,6 +2040,7 @@ pub fn run() {
             select_dictation_style,
             list_recent_apps,
             set_overlay_hover,
+            get_app_icons,
             remember_app_style,
             start_manual_dictation,
             stop_manual_dictation,

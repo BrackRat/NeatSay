@@ -4,7 +4,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    foreground_app, paste_text_preserving_clipboard, set_autostart, start_hotkey_listener,
+    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart, start_hotkey_listener,
     HotkeyController,
 };
 
@@ -59,7 +59,11 @@ mod stub {
 
     pub fn ensure_overlay_topmost(_window: &tauri::WebviewWindow) {}
 
-    pub fn foreground_app() -> Option<crate::style_select::AppIdentity> {
+    pub fn foreground_app() -> Option<(crate::style_select::AppIdentity, String)> {
+        None
+    }
+
+    pub fn extract_exe_icon_png(_path: &str) -> Option<Vec<u8>> {
         None
     }
 
@@ -79,6 +83,6 @@ mod stub {
 #[cfg(not(windows))]
 pub use stub::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    foreground_app, paste_text_preserving_clipboard, set_autostart, start_hotkey_listener,
+    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart, start_hotkey_listener,
     HotkeyController,
 };
