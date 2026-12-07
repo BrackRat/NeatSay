@@ -1,0 +1,121 @@
+export type ProviderId =
+  | "gemini"
+  | "openai"
+  | "siliconflow"
+  | "dashscope"
+  | "deepseek"
+  | "groq"
+  | "custom";
+
+export type SpeedTier = "balanced" | "fast";
+export type PolishStyle = "light" | "natural" | "concise" | "custom";
+export type ThinkingMode = "off" | "auto" | "on";
+export type RecordStatus = "success" | "failed";
+export type LivePreviewMode = "asr" | "asr_and_polish" | "off";
+export type TriggerMode = "hold" | "toggle";
+export type ThemeMode = "light" | "dark" | "system";
+
+export interface DailyStat {
+  count: number;
+  chars: number;
+  duration_ms: number;
+}
+
+export interface HotkeyBinding {
+  keys: number[];
+  vk_code: number;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  label: string;
+}
+
+export interface ProviderCredential {
+  api_key: string;
+  custom_base_url?: string | null;
+  custom_asr_model?: string | null;
+  custom_llm_model?: string | null;
+}
+
+export interface AppConfig {
+  active_provider: ProviderId;
+  split_providers: boolean;
+  asr_provider: ProviderId | null;
+  llm_provider: ProviderId | null;
+  speed_tier: SpeedTier;
+  credentials: Partial<Record<ProviderId, ProviderCredential>>;
+  skip_polish: boolean;
+  hotkey: HotkeyBinding;
+  trigger_mode: TriggerMode;
+  live_preview_mode: LivePreviewMode;
+  polish_style: PolishStyle;
+  thinking_mode: ThinkingMode;
+  custom_style_prompts: Partial<Record<PolishStyle, string>>;
+  custom_style_note: string;
+  /** Display name of the "custom" style; blank means "自定义". */
+  custom_style_name: string;
+  microphone: string | null;
+  theme: ThemeMode;
+  sound_cue: boolean;
+  autostart: boolean;
+  onboarding_completed: boolean;
+  typing_cpm?: number | null;
+  history_retention_days: number;
+}
+
+export interface HistoryItem {
+  id: string;
+  created_at: string;
+  duration_ms: number;
+  provider: ProviderId;
+  style: PolishStyle;
+  raw_text: string;
+  polished_text: string;
+  status: RecordStatus;
+  audio_file?: string | null;
+  error_message?: string | null;
+}
+
+export type OverlayState =
+  | "hidden"
+  | "listening"
+  | "polishing"
+  | "done"
+  | "silent"
+  | "error";
+
+export interface OverlayPayload {
+  state: OverlayState;
+  level: number;
+  duration_ms: number;
+  preview: string | null;
+  raw_text: string | null;
+  error: string | null;
+  live_text?: string | null;
+  live_stage?: string | null;
+  gen?: number;
+}
+
+export interface BootstrapState {
+  config: AppConfig;
+  history: HistoryItem[];
+  dictionary: string[];
+  microphones: string[];
+  active_provider_ready: boolean;
+  default_prompts: Record<PolishStyle, string>;
+  daily_stats: Record<string, DailyStat>;
+}
+
+export interface ConnectionCheckResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface BackupBundle {
+  version: number;
+  exported_at: string;
+  config: AppConfig;
+  dictionary: string[];
+  history?: HistoryItem[] | null;
+  daily_stats?: Record<string, DailyStat> | null;
+}

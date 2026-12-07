@@ -1,0 +1,507 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderId {
+    Gemini,
+    Openai,
+    Siliconflow,
+    Dashscope,
+    Deepseek,
+    Groq,
+    Custom,
+}
+
+impl ProviderId {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::Gemini => "Google Gemini",
+            Self::Openai => "OpenAI",
+            Self::Siliconflow => "硅基流动",
+            Self::Dashscope => "阿里云百炼",
+            Self::Deepseek => "DeepSeek",
+            Self::Groq => "Groq",
+            Self::Custom => "自定义接口",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedTier {
+    Balanced,
+    Fast,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolishStyle {
+    Light,
+    Natural,
+    Concise,
+    /// The single fully user-written style; its prompt is custom_style_prompts[Custom].
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingMode {
+    #[default]
+    Off,
+    Auto,
+    On,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordStatus {
+    #[default]
+    Success,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LivePreviewMode {
+    #[default]
+    Asr,
+    AsrAndPolish,
+    Off,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DailyStat {
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub chars: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerMode {
+    Hold,
+    Toggle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotkeyBinding {
+    #[serde(default)]
+    pub keys: Vec<u32>,
+    #[serde(default)]
+    pub vk_code: u32,
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+    pub label: String,
+}
+
+impl Default for HotkeyBinding {
+    fn default() -> Self {
+        Self {
+            keys: vec![0xA5], // VK_RMENU (Right Alt)
+            vk_code: 0xA5,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            label: "右 Alt".to_string(),
+        }
+    }
+}
+
+impl HotkeyBinding {
+    /// Returns the active list of Windows virtual-key codes required for this chord.
+    /// Falls back to legacy single-key + modifier flags when `keys` is empty.
+    pub fn effective_keys(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        if !self.keys.is_empty() {
+            for &k in &self.keys {
+                if k != 0 && !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+            return out;
+        }
+        if self.ctrl {
+            out.push(0x11); // VK_CONTROL
+        }
+        if self.alt {
+            out.push(0x12); // VK_MENU
+        }
+        if self.shift {
+            out.push(0x10); // VK_SHIFT
+        }
+        if self.vk_code != 0 && !out.contains(&self.vk_code) {
+            out.push(self.vk_code);
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProviderCredential {
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub custom_base_url: Option<String>,
+    #[serde(default)]
+    pub custom_asr_model: Option<String>,
+    #[serde(default)]
+    pub custom_llm_model: Option<String>,
+}
+
+fn default_history_retention_days() -> u32 {
+    30
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub active_provider: ProviderId,
+    #[serde(default)]
+    pub split_providers: bool,
+    #[serde(default)]
+    pub asr_provider: Option<ProviderId>,
+    #[serde(default)]
+    pub llm_provider: Option<ProviderId>,
+    pub speed_tier: SpeedTier,
+    #[serde(default)]
+    pub credentials: HashMap<ProviderId, ProviderCredential>,
+    #[serde(default)]
+    pub skip_polish: bool,
+    #[serde(default)]
+    pub hotkey: HotkeyBinding,
+    pub trigger_mode: TriggerMode,
+    #[serde(default)]
+    pub live_preview_mode: LivePreviewMode,
+    pub polish_style: PolishStyle,
+    #[serde(default)]
+    pub thinking_mode: ThinkingMode,
+    #[serde(default)]
+    pub custom_style_prompts: HashMap<PolishStyle, String>,
+    #[serde(default)]
+    pub custom_style_note: String,
+    /// Display name of the Custom style; blank means "自定义".
+    #[serde(default)]
+    pub custom_style_name: String,
+    #[serde(default)]
+    pub microphone: Option<String>,
+    pub theme: ThemeMode,
+    pub sound_cue: bool,
+    pub autostart: bool,
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub typing_cpm: Option<u32>,
+    #[serde(default = "default_history_retention_days")]
+    pub history_retention_days: u32,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            active_provider: ProviderId::Gemini,
+            split_providers: false,
+            asr_provider: None,
+            llm_provider: None,
+            speed_tier: SpeedTier::Balanced,
+            credentials: HashMap::new(),
+            skip_polish: false,
+            hotkey: HotkeyBinding::default(),
+            trigger_mode: TriggerMode::Toggle,
+            live_preview_mode: LivePreviewMode::Asr,
+            polish_style: PolishStyle::Natural,
+            thinking_mode: ThinkingMode::Off,
+            custom_style_prompts: HashMap::new(),
+            custom_style_note: String::new(),
+            custom_style_name: String::new(),
+            microphone: None,
+            theme: ThemeMode::Light,
+            sound_cue: true,
+            autostart: false,
+            onboarding_completed: false,
+            typing_cpm: None,
+            history_retention_days: default_history_retention_days(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn effective_asr_provider(&self) -> ProviderId {
+        if self.split_providers {
+            self.asr_provider.unwrap_or(self.active_provider)
+        } else {
+            self.active_provider
+        }
+    }
+
+    pub fn effective_llm_provider(&self) -> ProviderId {
+        if self.split_providers {
+            self.llm_provider.unwrap_or(self.active_provider)
+        } else {
+            self.active_provider
+        }
+    }
+
+    pub fn credential_for(&self, provider: ProviderId) -> ProviderCredential {
+        self.credentials.get(&provider).cloned().unwrap_or_default()
+    }
+
+    pub fn is_provider_ready(&self, provider: ProviderId, for_asr: bool) -> bool {
+        if for_asr && provider == ProviderId::Deepseek {
+            return false;
+        }
+        let cred = self.credential_for(provider);
+        let has_key = !cred.api_key.trim().is_empty();
+        if provider == ProviderId::Custom {
+            let has_url = cred
+                .custom_base_url
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            let has_model = if for_asr {
+                cred.custom_asr_model
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            } else {
+                cred.custom_llm_model
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+            };
+            has_key && has_url && has_model
+        } else {
+            has_key
+        }
+    }
+
+    pub fn is_active_provider_ready(&self) -> bool {
+        if self.split_providers {
+            let asr = self.effective_asr_provider();
+            if !self.is_provider_ready(asr, true) {
+                return false;
+            }
+            if self.skip_polish {
+                return true;
+            }
+            let llm = self.effective_llm_provider();
+            self.is_provider_ready(llm, false)
+        } else {
+            self.is_provider_ready(self.active_provider, true)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub id: String,
+    pub created_at: String,
+    pub duration_ms: u64,
+    pub provider: ProviderId,
+    pub style: PolishStyle,
+    pub raw_text: String,
+    pub polished_text: String,
+    #[serde(default)]
+    pub status: RecordStatus,
+    #[serde(default)]
+    pub audio_file: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayState {
+    Hidden,
+    Listening,
+    Polishing,
+    Done,
+    /// Recording held no speech; nothing was sent or typed.
+    Silent,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverlayPayload {
+    pub state: OverlayState,
+    pub level: f32,
+    pub duration_ms: u64,
+    pub preview: Option<String>,
+    pub raw_text: Option<String>,
+    pub error: Option<String>,
+    #[serde(default)]
+    pub live_text: Option<String>,
+    #[serde(default)]
+    pub live_stage: Option<String>,
+    #[serde(default)]
+    pub gen: u64,
+}
+
+impl Default for OverlayPayload {
+    fn default() -> Self {
+        Self {
+            state: OverlayState::Hidden,
+            level: 0.0,
+            duration_ms: 0,
+            preview: None,
+            raw_text: None,
+            error: None,
+            live_text: None,
+            live_stage: None,
+            gen: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BootstrapState {
+    pub config: AppConfig,
+    pub history: Vec<HistoryItem>,
+    pub dictionary: Vec<String>,
+    pub microphones: Vec<String>,
+    pub active_provider_ready: bool,
+    pub default_prompts: HashMap<PolishStyle, String>,
+    pub daily_stats: HashMap<String, DailyStat>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupBundle {
+    pub version: u32,
+    pub exported_at: String,
+    pub config: AppConfig,
+    #[serde(default)]
+    pub dictionary: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<HistoryItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_stats: Option<HashMap<String, DailyStat>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_effective_keys_supports_legacy_and_multi_chord() {
+        let legacy = HotkeyBinding {
+            keys: vec![],
+            vk_code: 0x20,
+            ctrl: false,
+            alt: true,
+            shift: false,
+            label: "Alt + Space".to_string(),
+        };
+        assert_eq!(legacy.effective_keys(), vec![0x12, 0x20]);
+
+        let chord = HotkeyBinding {
+            keys: vec![0xA3, 0xA1],
+            vk_code: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            label: "右 Ctrl + 右 Shift".to_string(),
+        };
+        assert_eq!(chord.effective_keys(), vec![0xA3, 0xA1]);
+    }
+
+    #[test]
+    fn split_provider_readiness_checks_both_asr_and_llm() {
+        let mut cfg = AppConfig::default();
+        cfg.split_providers = true;
+        cfg.asr_provider = Some(ProviderId::Siliconflow);
+        cfg.llm_provider = Some(ProviderId::Deepseek);
+        cfg.credentials.insert(
+            ProviderId::Siliconflow,
+            ProviderCredential {
+                api_key: "sk-sf".to_string(),
+                ..Default::default()
+            },
+        );
+        assert!(!cfg.is_active_provider_ready());
+
+        cfg.credentials.insert(
+            ProviderId::Deepseek,
+            ProviderCredential {
+                api_key: "sk-ds".to_string(),
+                ..Default::default()
+            },
+        );
+        assert!(cfg.is_active_provider_ready());
+    }
+
+    #[test]
+    fn app_config_round_trips_optional_typing_cpm() {
+        let base_toml = toml::to_string(&AppConfig::default()).expect("serialize default");
+        let parsed_default: AppConfig = toml::from_str(&base_toml).expect("deserialize default");
+        assert_eq!(parsed_default.typing_cpm, None);
+
+        let absent_json: AppConfig = serde_json::from_str("{}").expect("deserialize empty json");
+        assert_eq!(absent_json.typing_cpm, None);
+
+        let mut custom = AppConfig::default();
+        custom.typing_cpm = Some(72);
+        let custom_toml = toml::to_string(&custom).expect("serialize custom");
+        let parsed_custom: AppConfig = toml::from_str(&custom_toml).expect("deserialize custom");
+        assert_eq!(parsed_custom.typing_cpm, Some(72));
+    }
+
+    #[test]
+    fn retention_days_defaults_to_30_and_backup_bundle_round_trips() {
+        let empty_cfg: AppConfig = serde_json::from_str("{}").expect("empty json config");
+        assert_eq!(empty_cfg.history_retention_days, 30);
+
+        let mut forever_cfg = AppConfig::default();
+        forever_cfg.history_retention_days = 0;
+        let toml_str = toml::to_string(&forever_cfg).expect("serialize forever");
+        let parsed: AppConfig = toml::from_str(&toml_str).expect("deserialize forever");
+        assert_eq!(parsed.history_retention_days, 0);
+
+        let bundle_no_hist = BackupBundle {
+            version: 1,
+            exported_at: "2026-12-07T00:00:00Z".to_string(),
+            config: forever_cfg.clone(),
+            dictionary: vec!["NeatSay".to_string()],
+            history: None,
+            daily_stats: None,
+        };
+        let raw_no_hist = serde_json::to_string(&bundle_no_hist).expect("serialize bundle");
+        assert!(!raw_no_hist.contains("\"history\""));
+        let decoded: BackupBundle = serde_json::from_str(&raw_no_hist).expect("decode bundle");
+        assert_eq!(decoded.version, 1);
+        assert_eq!(decoded.config.history_retention_days, 0);
+        assert!(decoded.history.is_none());
+
+        let bundle_with_hist = BackupBundle {
+            history: Some(vec![HistoryItem {
+                id: "1".to_string(),
+                created_at: "2026-12-07T00:00:00Z".to_string(),
+                duration_ms: 1000,
+                provider: ProviderId::Gemini,
+                style: PolishStyle::Natural,
+                raw_text: "raw".to_string(),
+                polished_text: "polished".to_string(),
+                status: RecordStatus::Success,
+                audio_file: None,
+                error_message: None,
+            }]),
+            ..bundle_no_hist
+        };
+        let raw_with = serde_json::to_string(&bundle_with_hist).expect("serialize with hist");
+        let decoded_with: BackupBundle = serde_json::from_str(&raw_with).expect("decode with hist");
+        assert_eq!(decoded_with.history.as_ref().map(|v| v.len()), Some(1));
+    }
+}

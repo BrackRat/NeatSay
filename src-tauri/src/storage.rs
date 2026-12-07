@@ -1,0 +1,710 @@
+use crate::models::{AppConfig, DailyStat, HistoryItem, ProviderId, RecordStatus};
+use chrono::{DateTime, Duration, Local, Utc};
+use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MAX_SAVED_RECORDINGS: usize = 30;
+const ENC_MAGIC: &[u8] = b"NSENC1";
+const ENTROPY_SECRETS: &[u8] = b"NeatSay.Secrets.v1";
+const ENTROPY_HISTORY: &[u8] = b"NeatSay.History.v1";
+const ENTROPY_DICTIONARY: &[u8] = b"NeatSay.Dictionary.v1";
+const ENTROPY_AUDIO: &[u8] = b"NeatSay.Audio.v1";
+
+#[derive(Debug, Clone)]
+pub struct Storage {
+    dir: PathBuf,
+}
+
+impl Storage {
+    pub fn new(dir: PathBuf) -> Result<Self, String> {
+        fs::create_dir_all(&dir).map_err(|e| format!("无法创建数据目录: {e}"))?;
+        Ok(Self { dir })
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.dir.join("config.toml")
+    }
+
+    pub fn secrets_path(&self) -> PathBuf {
+        self.dir.join("secrets.dat")
+    }
+
+    pub fn history_path(&self) -> PathBuf {
+        self.dir.join("history.dat")
+    }
+
+    pub fn dictionary_path(&self) -> PathBuf {
+        self.dir.join("dictionary.dat")
+    }
+
+    pub fn stats_path(&self) -> PathBuf {
+        self.dir.join("daily_stats.toml")
+    }
+
+    pub fn legacy_config_path(&self) -> PathBuf {
+        self.dir.join("config.json")
+    }
+
+    pub fn legacy_history_path(&self) -> PathBuf {
+        self.dir.join("history.json")
+    }
+
+    pub fn legacy_dictionary_path(&self) -> PathBuf {
+        self.dir.join("dictionary.json")
+    }
+
+    pub fn legacy_stats_path(&self) -> PathBuf {
+        self.dir.join("daily_stats.json")
+    }
+
+    pub fn recordings_dir(&self) -> PathBuf {
+        self.dir.join("recordings")
+    }
+
+    pub fn load_config(&self) -> AppConfig {
+        let toml_path = self.config_path();
+        if toml_path.exists() {
+            let mut cfg: AppConfig = read_toml_or_default(&toml_path);
+            let mut migrated_inline_key = false;
+            for cred in cfg.credentials.values_mut() {
+                if !cred.api_key.trim().is_empty() {
+                    migrated_inline_key = true;
+                }
+            }
+            if let Some(secrets) = self.load_secrets_map() {
+                for (provider, key) in secrets {
+                    if !key.trim().is_empty() {
+                        let entry = cfg.credentials.entry(provider).or_default();
+                        if entry.api_key.trim().is_empty() {
+                            entry.api_key = key;
+                        }
+                    }
+                }
+            }
+            if migrated_inline_key {
+                let _ = self.save_config(&cfg);
+            }
+            return cfg;
+        }
+
+        let legacy = self.legacy_config_path();
+        if legacy.exists() {
+            let cfg: AppConfig = read_json_or_default(&legacy);
+            if self.save_config(&cfg).is_ok() {
+                let _ = fs::remove_file(&legacy);
+            }
+            return cfg;
+        }
+
+        AppConfig::default()
+    }
+
+    pub fn save_config(&self, config: &AppConfig) -> Result<(), String> {
+        let mut secrets: HashMap<ProviderId, String> = HashMap::new();
+        let mut clean_cfg = config.clone();
+        for (&provider, cred) in &mut clean_cfg.credentials {
+            let key = cred.api_key.trim().to_string();
+            if !key.is_empty() {
+                secrets.insert(provider, key);
+            }
+            cred.api_key.clear();
+        }
+
+        self.save_secrets_map(&secrets)?;
+        write_toml_atomic(&self.config_path(), &clean_cfg)
+    }
+
+    fn load_secrets_map(&self) -> Option<HashMap<ProviderId, String>> {
+        read_encrypted_json(&self.secrets_path(), ENTROPY_SECRETS)
+    }
+
+    fn save_secrets_map(&self, secrets: &HashMap<ProviderId, String>) -> Result<(), String> {
+        write_encrypted_json_atomic(&self.secrets_path(), secrets, ENTROPY_SECRETS)
+    }
+
+    pub fn load_history(&self) -> Vec<HistoryItem> {
+        let enc_path = self.history_path();
+        if enc_path.exists() {
+            return read_encrypted_json(&enc_path, ENTROPY_HISTORY).unwrap_or_default();
+        }
+        let legacy = self.legacy_history_path();
+        if legacy.exists() {
+            let items: Vec<HistoryItem> = read_json_or_default(&legacy);
+            if self.save_history(&items).is_ok() {
+                let _ = fs::remove_file(&legacy);
+            }
+            return items;
+        }
+        Vec::new()
+    }
+
+    pub fn save_history(&self, items: &[HistoryItem]) -> Result<(), String> {
+        write_encrypted_json_atomic(&self.history_path(), items, ENTROPY_HISTORY)
+    }
+
+    pub fn load_dictionary(&self) -> Vec<String> {
+        let enc_path = self.dictionary_path();
+        if enc_path.exists() {
+            return read_encrypted_json(&enc_path, ENTROPY_DICTIONARY).unwrap_or_default();
+        }
+        let legacy = self.legacy_dictionary_path();
+        if legacy.exists() {
+            let words: Vec<String> = read_json_or_default(&legacy);
+            if self.save_dictionary(&words).is_ok() {
+                let _ = fs::remove_file(&legacy);
+            }
+            return words;
+        }
+        Vec::new()
+    }
+
+    pub fn save_dictionary(&self, words: &[String]) -> Result<(), String> {
+        write_encrypted_json_atomic(&self.dictionary_path(), words, ENTROPY_DICTIONARY)
+    }
+
+    pub fn load_daily_stats(&self) -> HashMap<String, DailyStat> {
+        let toml_path = self.stats_path();
+        if toml_path.exists() {
+            return read_toml_or_default(&toml_path);
+        }
+        let legacy = self.legacy_stats_path();
+        if legacy.exists() {
+            let stats: HashMap<String, DailyStat> = read_json_or_default(&legacy);
+            if self.save_daily_stats(&stats).is_ok() {
+                let _ = fs::remove_file(&legacy);
+            }
+            return stats;
+        }
+        HashMap::new()
+    }
+
+    pub fn save_daily_stats(&self, stats: &HashMap<String, DailyStat>) -> Result<(), String> {
+        write_toml_atomic(&self.stats_path(), stats)
+    }
+
+    pub fn save_recording(&self, id: &str, wav_bytes: &[u8]) -> Result<String, String> {
+        let safe_id: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if safe_id.is_empty() {
+            return Err("无效的录音文件名".to_string());
+        }
+        let rec_dir = self.recordings_dir();
+        fs::create_dir_all(&rec_dir).map_err(|e| format!("创建录音缓存目录失败: {e}"))?;
+        let filename = format!("{safe_id}.wav.enc");
+        let target = rec_dir.join(&filename);
+        let encrypted = protect_payload(wav_bytes, ENTROPY_AUDIO)?;
+        write_bytes_atomic(&target, &encrypted)?;
+        prune_old_recordings(&rec_dir, MAX_SAVED_RECORDINGS);
+        Ok(filename)
+    }
+
+    pub fn load_recording(&self, filename: &str) -> Result<Vec<u8>, String> {
+        validate_recording_filename(filename)?;
+        let path = self.recordings_dir().join(filename);
+        let raw = fs::read(&path).map_err(|e| format!("读取本地录音失败: {e}"))?;
+        if raw.starts_with(ENC_MAGIC) {
+            unprotect_payload(&raw, ENTROPY_AUDIO)
+        } else {
+            Ok(raw)
+        }
+    }
+
+    pub fn delete_recording(&self, filename: &str) {
+        if validate_recording_filename(filename).is_ok() {
+            let _ = fs::remove_file(self.recordings_dir().join(filename));
+        }
+    }
+}
+
+fn validate_recording_filename(filename: &str) -> Result<(), String> {
+    if filename.is_empty()
+        || filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+    {
+        return Err("非法录音路径".to_string());
+    }
+    Ok(())
+}
+
+fn prune_old_recordings(dir: &Path, max_files: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, std::time::SystemTime)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            let ext = path.extension().and_then(|s| s.to_str());
+            if ext != Some("enc") && ext != Some("wav") {
+                return None;
+            }
+            let modified = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((path, modified))
+        })
+        .collect();
+
+    if files.len() <= max_files {
+        return;
+    }
+    files.sort_by_key(|(_, ts)| *ts);
+    let to_remove = files.len() - max_files;
+    for (path, _) in files.into_iter().take(to_remove) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+pub fn prune_history_by_retention(
+    items: &mut Vec<HistoryItem>,
+    retention_days: u32,
+    now: DateTime<Utc>,
+) -> Vec<String> {
+    if retention_days == 0 {
+        return Vec::new();
+    }
+    let cutoff = now - Duration::days(retention_days as i64);
+    let mut removed_audio = Vec::new();
+    items.retain(|item| {
+        let keep = DateTime::parse_from_rfc3339(&item.created_at)
+            .map(|dt| dt.with_timezone(&Utc) >= cutoff)
+            .unwrap_or(true);
+        if !keep {
+            if let Some(ref audio) = item.audio_file {
+                removed_audio.push(audio.clone());
+            }
+        }
+        keep
+    });
+    removed_audio
+}
+
+pub fn record_daily_stat(
+    stats: &mut HashMap<String, DailyStat>,
+    date_key: &str,
+    chars: u64,
+    duration_ms: u64,
+) {
+    let entry = stats.entry(date_key.to_string()).or_default();
+    entry.count = entry.count.saturating_add(1);
+    entry.chars = entry.chars.saturating_add(chars);
+    entry.duration_ms = entry.duration_ms.saturating_add(duration_ms);
+}
+
+pub fn backfill_stats_from_history(history: &[HistoryItem]) -> HashMap<String, DailyStat> {
+    let mut stats = HashMap::new();
+    for item in history {
+        if item.status != RecordStatus::Success {
+            continue;
+        }
+        let Ok(dt) = DateTime::parse_from_rfc3339(&item.created_at) else {
+            continue;
+        };
+        let date_key = dt.with_timezone(&Local).format("%Y-%m-%d").to_string();
+        let chars = item.polished_text.chars().count() as u64;
+        record_daily_stat(&mut stats, &date_key, chars, item.duration_ms);
+    }
+    stats
+}
+
+fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
+    match fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Err(_) => T::default(),
+    }
+}
+
+fn read_toml_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
+    match fs::read_to_string(path) {
+        Ok(raw) => toml::from_str(&raw).unwrap_or_default(),
+        Err(_) => T::default(),
+    }
+}
+
+fn write_toml_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
+    let content = toml::to_string_pretty(value).map_err(|e| format!("TOML 序列化失败: {e}"))?;
+    write_bytes_atomic(path, content.as_bytes())
+}
+
+fn read_encrypted_json<T: DeserializeOwned>(path: &Path, entropy: &[u8]) -> Option<T> {
+    let raw = fs::read(path).ok()?;
+    let plain = unprotect_payload(&raw, entropy).ok()?;
+    serde_json::from_slice(&plain).ok()
+}
+
+fn write_encrypted_json_atomic<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    entropy: &[u8],
+) -> Result<(), String> {
+    let plain = serde_json::to_vec(value).map_err(|e| format!("序列化失败: {e}"))?;
+    let cipher = protect_payload(&plain, entropy)?;
+    write_bytes_atomic(path, &cipher)
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    }
+    let tmp_name = format!(
+        "{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("data")
+    );
+    let tmp = path.with_file_name(tmp_name);
+    fs::write(&tmp, bytes).map_err(|e| format!("写入临时文件失败: {e}"))?;
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    fs::rename(&tmp, path).map_err(|e| format!("替换数据文件失败: {e}"))?;
+    Ok(())
+}
+
+fn protect_payload(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+    let encrypted = dpapi_protect(plain, entropy)?;
+    let mut out = Vec::with_capacity(ENC_MAGIC.len() + encrypted.len());
+    out.extend_from_slice(ENC_MAGIC);
+    out.extend_from_slice(&encrypted);
+    Ok(out)
+}
+
+fn unprotect_payload(data: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+    let Some(cipher) = data.strip_prefix(ENC_MAGIC) else {
+        return Err("无效的加密文件格式".to_string());
+    };
+    dpapi_unprotect(cipher, entropy)
+}
+
+#[cfg(windows)]
+fn dpapi_protect(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    let mut in_buf = plain.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(in_buf.len()).map_err(|_| "数据过大".to_string())?,
+        pbData: if in_buf.is_empty() {
+            null_mut()
+        } else {
+            in_buf.as_mut_ptr()
+        },
+    };
+    let mut ent_buf = entropy.to_vec();
+    let ent_blob = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(ent_buf.len()).unwrap_or(0),
+        pbData: ent_buf.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: null_mut(),
+    };
+
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            std::ptr::null(),
+            &ent_blob,
+            null_mut(),
+            null_mut(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 || out_blob.pbData.is_null() {
+        return Err("DPAPI 加密失败".to_string());
+    }
+    let out = unsafe {
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let vec = slice.to_vec();
+        LocalFree(out_blob.pbData as _);
+        vec
+    };
+    Ok(out)
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(cipher: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    let mut in_buf = cipher.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(in_buf.len()).map_err(|_| "密文过大".to_string())?,
+        pbData: if in_buf.is_empty() {
+            null_mut()
+        } else {
+            in_buf.as_mut_ptr()
+        },
+    };
+    let mut ent_buf = entropy.to_vec();
+    let ent_blob = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(ent_buf.len()).unwrap_or(0),
+        pbData: ent_buf.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: null_mut(),
+    };
+
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            null_mut(),
+            &ent_blob,
+            null_mut(),
+            null_mut(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 || out_blob.pbData.is_null() {
+        return Err("DPAPI 解密失败".to_string());
+    }
+    let out = unsafe {
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let vec = slice.to_vec();
+        LocalFree(out_blob.pbData as _);
+        vec
+    };
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+fn dpapi_protect(plain: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+fn dpapi_unprotect(cipher: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(cipher.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{PolishStyle, ProviderCredential, ProviderId};
+
+    #[test]
+    fn atomic_storage_toml_and_encrypted_round_trip() {
+        let dir = std::env::temp_dir().join(format!("neatsay_test_{}", uuid::Uuid::new_v4()));
+        let storage = Storage::new(dir.clone()).expect("create temp storage");
+
+        let mut cfg = AppConfig::default();
+        cfg.active_provider = ProviderId::Siliconflow;
+        cfg.credentials.insert(
+            ProviderId::Siliconflow,
+            ProviderCredential {
+                api_key: "sk-super-secret-token-12345".to_string(),
+                custom_base_url: None,
+                custom_asr_model: None,
+                custom_llm_model: None,
+            },
+        );
+        storage.save_config(&cfg).expect("save config");
+
+        let raw_toml = fs::read_to_string(storage.config_path()).expect("read config.toml");
+        assert!(!raw_toml.contains("sk-super-secret-token-12345"));
+        let raw_secrets = fs::read(storage.secrets_path()).expect("read secrets.dat");
+        assert!(raw_secrets.starts_with(ENC_MAGIC));
+        assert!(!raw_secrets
+            .windows("sk-super-secret-token-12345".len())
+            .any(|w| w == b"sk-super-secret-token-12345"));
+
+        let loaded_cfg = storage.load_config();
+        assert_eq!(loaded_cfg.active_provider, ProviderId::Siliconflow);
+        assert_eq!(
+            loaded_cfg.credential_for(ProviderId::Siliconflow).api_key,
+            "sk-super-secret-token-12345"
+        );
+
+        let dict = vec!["NeatSay".to_string(), "SecretProject".to_string()];
+        storage.save_dictionary(&dict).expect("save dictionary");
+        let raw_dict = fs::read(storage.dictionary_path()).expect("read dictionary.dat");
+        assert!(raw_dict.starts_with(ENC_MAGIC));
+        assert!(!raw_dict
+            .windows("SecretProject".len())
+            .any(|w| w == b"SecretProject"));
+        assert_eq!(storage.load_dictionary(), dict);
+
+        let items: Vec<HistoryItem> = (0..520)
+            .map(|idx| HistoryItem {
+                id: idx.to_string(),
+                created_at: "2026-12-06T12:00:00Z".to_string(),
+                duration_ms: 1200,
+                provider: ProviderId::Gemini,
+                style: PolishStyle::Natural,
+                raw_text: format!("sensitive raw {idx}"),
+                polished_text: format!("sensitive polished {idx}"),
+                status: RecordStatus::Success,
+                audio_file: None,
+                error_message: None,
+            })
+            .collect();
+        storage.save_history(&items).expect("save history");
+        let raw_hist = fs::read(storage.history_path()).expect("read history.dat");
+        assert!(raw_hist.starts_with(ENC_MAGIC));
+        assert!(!raw_hist
+            .windows("sensitive polished 0".len())
+            .any(|w| w == b"sensitive polished 0"));
+
+        let loaded_history = storage.load_history();
+        assert_eq!(loaded_history.len(), 520);
+        assert_eq!(loaded_history[0].id, "0");
+        assert_eq!(loaded_history[0].polished_text, "sensitive polished 0");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_retention_prunes_old_items_and_respects_forever() {
+        let now = DateTime::parse_from_rfc3339("2026-12-07T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mk = |id: &str, created_at: &str, audio: Option<&str>| HistoryItem {
+            id: id.to_string(),
+            created_at: created_at.to_string(),
+            duration_ms: 1000,
+            provider: ProviderId::Gemini,
+            style: PolishStyle::Natural,
+            raw_text: "raw".to_string(),
+            polished_text: "polished".to_string(),
+            status: RecordStatus::Success,
+            audio_file: audio.map(|s| s.to_string()),
+            error_message: None,
+        };
+
+        let original = vec![
+            mk("recent", "2026-12-01T12:00:00Z", None),
+            mk("edge", "2026-11-07T12:00:00Z", None),
+            mk("old", "2026-10-01T12:00:00Z", Some("old.wav.enc")),
+            mk("bad-ts", "not-a-date", None),
+        ];
+
+        let mut forever = original.clone();
+        assert!(prune_history_by_retention(&mut forever, 0, now).is_empty());
+        assert_eq!(forever.len(), 4);
+
+        let mut thirty = original;
+        let orphaned = prune_history_by_retention(&mut thirty, 30, now);
+        assert_eq!(orphaned, vec!["old.wav.enc".to_string()]);
+        let ids: Vec<&str> = thirty.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["recent", "edge", "bad-ts"]);
+    }
+
+    #[test]
+    fn legacy_json_migration_and_encrypted_recordings() {
+        let dir = std::env::temp_dir().join(format!("neatsay_mig_{}", uuid::Uuid::new_v4()));
+        let storage = Storage::new(dir.clone()).expect("create temp storage");
+
+        // Seed legacy plaintext JSON files
+        let mut legacy_cfg = AppConfig::default();
+        legacy_cfg.active_provider = ProviderId::Openai;
+        legacy_cfg.credentials.insert(
+            ProviderId::Openai,
+            ProviderCredential {
+                api_key: "sk-legacy-key".to_string(),
+                ..Default::default()
+            },
+        );
+        fs::write(
+            storage.legacy_config_path(),
+            serde_json::to_string_pretty(&legacy_cfg).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            storage.legacy_dictionary_path(),
+            serde_json::to_string(&vec!["AlphaTerm"]).unwrap(),
+        )
+        .unwrap();
+
+        let items = vec![
+            HistoryItem {
+                id: "ok-1".to_string(),
+                created_at: "2026-12-06T08:00:00+08:00".to_string(),
+                duration_ms: 2500,
+                provider: ProviderId::Siliconflow,
+                style: PolishStyle::Natural,
+                raw_text: "呃你好世界".to_string(),
+                polished_text: "你好世界".to_string(),
+                status: RecordStatus::Success,
+                audio_file: None,
+                error_message: None,
+            },
+            HistoryItem {
+                id: "fail-1".to_string(),
+                created_at: "2026-12-06T09:00:00+08:00".to_string(),
+                duration_ms: 1500,
+                provider: ProviderId::Siliconflow,
+                style: PolishStyle::Natural,
+                raw_text: String::new(),
+                polished_text: String::new(),
+                status: RecordStatus::Failed,
+                audio_file: Some("fail-1.wav.enc".to_string()),
+                error_message: Some("timeout".to_string()),
+            },
+        ];
+        fs::write(
+            storage.legacy_history_path(),
+            serde_json::to_string(&items).unwrap(),
+        )
+        .unwrap();
+
+        let stats = backfill_stats_from_history(&items);
+        fs::write(
+            storage.legacy_stats_path(),
+            serde_json::to_string(&stats).unwrap(),
+        )
+        .unwrap();
+
+        // Loading migrates to TOML + encrypted .dat and deletes legacy .json files
+        let migrated_cfg = storage.load_config();
+        assert_eq!(migrated_cfg.active_provider, ProviderId::Openai);
+        assert_eq!(
+            migrated_cfg.credential_for(ProviderId::Openai).api_key,
+            "sk-legacy-key"
+        );
+        assert!(!storage.legacy_config_path().exists());
+        assert!(storage.config_path().exists());
+
+        assert_eq!(storage.load_dictionary(), vec!["AlphaTerm".to_string()]);
+        assert!(!storage.legacy_dictionary_path().exists());
+
+        let migrated_history = storage.load_history();
+        assert_eq!(migrated_history.len(), 2);
+        assert!(!storage.legacy_history_path().exists());
+
+        let loaded_stats = storage.load_daily_stats();
+        assert_eq!(loaded_stats.len(), 1);
+        assert!(!storage.legacy_stats_path().exists());
+        assert!(storage.stats_path().exists());
+
+        // Encrypted recordings save / load / path guard / delete
+        let fname = storage
+            .save_recording("item_123", b"RIFFtestaudio")
+            .expect("save recording");
+        assert_eq!(fname, "item_123.wav.enc");
+        let raw_rec = fs::read(storage.recordings_dir().join(&fname)).unwrap();
+        assert!(raw_rec.starts_with(ENC_MAGIC));
+        assert!(!raw_rec.windows(4).any(|w| w == b"RIFF"));
+        assert_eq!(storage.load_recording(&fname).unwrap(), b"RIFFtestaudio");
+        assert!(storage.load_recording("../evil.wav").is_err());
+        storage.delete_recording(&fname);
+        assert!(storage.load_recording(&fname).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

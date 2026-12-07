@@ -1,0 +1,335 @@
+/* Scan only the app sources (the repo has no .gitignore for Tailwind to follow). */
+@import "tailwindcss" source(none);
+@source "../";
+@source not "../assets";
+@source "../../index.html";
+@source "../../overlay.html";
+
+/*
+ * NeatSay art direction "印版 · 仪表" (see design/art-bible.html).
+ * Grayscale structure + one signal orange. Radius by layer: window 14,
+ * module 12, control 4–6, pixels 0. Separation by 8px gaps and 1px lines only.
+ */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Fonts: HarmonyOS Sans (SC) for every word, JetBrains Mono for readouts. */
+@font-face { font-family: "NS Sans"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans SC"), local("HarmonyOS_Sans_SC_Regular"), url("../assets/fonts/HarmonyOS_Sans_SC_Regular.ttf") format("truetype"); }
+@font-face { font-family: "NS Sans"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans SC Medium"), local("HarmonyOS_Sans_SC_Medium"), url("../assets/fonts/HarmonyOS_Sans_SC_Medium.ttf") format("truetype"); }
+@font-face { font-family: "NS Sans"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans SC Bold"), local("HarmonyOS_Sans_SC_Bold"), url("../assets/fonts/HarmonyOS_Sans_SC_Bold.ttf") format("truetype"); }
+/* Latin face first so digits and letters use HarmonyOS Sans' Latin cut. */
+@font-face { font-family: "NS Latin"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans"), local("HarmonyOS_Sans_Regular"), url("../assets/fonts/HarmonyOS_Sans_Regular.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Latin"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans Medium"), local("HarmonyOS_Sans_Medium"), url("../assets/fonts/HarmonyOS_Sans_Medium.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Latin"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans Bold"), local("HarmonyOS_Sans_Bold"), url("../assets/fonts/HarmonyOS_Sans_Bold.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Mono"; font-weight: 100 800; font-display: swap; src: url("../assets/fonts/JetBrainsMono-Variable.ttf") format("truetype"); }
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--mod);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--mod-2);
+  --color-popover-foreground: var(--ink);
+  --color-sidebar: var(--bg);
+  --color-sidebar-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--bg);
+  --color-secondary: var(--mod-2);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--mod-2);
+  --color-muted-foreground: var(--ink-3);
+  --color-accent: var(--mod-2);
+  --color-accent-foreground: var(--ink);
+  --color-brand: var(--acc);
+  --color-brand-foreground: var(--on-acc);
+  --color-brand-soft: var(--acc-soft);
+  --color-success: var(--ink-2);
+  --color-success-soft: var(--mod-2);
+  --color-warning: var(--acc);
+  --color-warning-soft: var(--acc-soft);
+  --color-destructive: var(--err);
+  --color-destructive-foreground: var(--bg);
+  --color-border: var(--line);
+  --color-input: var(--line-2);
+  --color-ring: var(--acc);
+
+  /* Bible names, for new code. */
+  --color-bg: var(--bg);
+  --color-mod: var(--mod);
+  --color-mod-2: var(--mod-2);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+  --color-acc: var(--acc);
+  --color-on-acc: var(--on-acc);
+  --color-err: var(--err);
+  --color-l1: var(--l1);
+  --color-l2: var(--l2);
+  --color-l3: var(--l3);
+  --color-l4: var(--l4);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+
+  --font-sans: "NS Latin", "NS Sans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "NS Mono", "JetBrains Mono", "Cascadia Mono", Consolas, "NS Sans", "HarmonyOS Sans SC", "Microsoft YaHei UI", ui-monospace, monospace;
+
+  --ease-out-quint: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Pure neutral (light) */
+:root,
+.ns-surface-light {
+  color-scheme: light;
+  --bg: #F3F4F6;
+  --mod: #FFFFFF;
+  --mod-2: #F1F2F4;
+  --line: #E2E4E8;
+  --line-2: #CFD3DA;
+  --ink: #141517;
+  --ink-2: #3F4248;
+  --ink-3: #6E737D;
+  --ink-4: #A8ADB8;
+  --l1: #E5E7EB;
+  --l2: #C4C8D0;
+  --l3: #7A808C;
+  --l4: #141517;
+  --acc: #FF5A1F;
+  --acc-soft: color-mix(in srgb, #FF5A1F 12%, transparent);
+  --on-acc: #141517;
+  --err: #D93036;
+}
+
+/* Carbon (dark, default) */
+.dark,
+.ns-surface-dark {
+  color-scheme: dark;
+  --bg: #0A0A0B;
+  --mod: #161618;
+  --mod-2: #1E1E21;
+  --line: #262629;
+  --line-2: #3A3A3F;
+  --ink: #F2F2F0;
+  --ink-2: #B4B4B8;
+  --ink-3: #8A8A90;
+  --ink-4: #4A4A50;
+  --l1: #2A2A2E;
+  --l2: #4E4E55;
+  --l3: #8E8E95;
+  --l4: #F2F2F0;
+  --acc: #FF6A2B;
+  --acc-soft: color-mix(in srgb, #FF6A2B 16%, transparent);
+  --on-acc: #0A0A0B;
+  --err: #FF5A5F;
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+
+  html,
+  body {
+    height: 100%;
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum";
+    -webkit-font-smoothing: antialiased;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    overflow: hidden;
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input:not(:disabled):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"]),
+  textarea:not(:disabled),
+  [contenteditable="true"],
+  [contenteditable=""] {
+    cursor: text;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--acc) 32%, transparent);
+    color: var(--ink);
+  }
+
+  button,
+  [role="button"],
+  [role="switch"],
+  [role="menuitem"],
+  [role="option"] {
+    cursor: default;
+  }
+
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Instrument readout: mono, grouped, never zero-padded. */
+  .rd {
+    font: 500 34px/1 var(--font-mono);
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+  .rd-xl { font-size: 56px; letter-spacing: -0.04em; }
+  .rd-s { font-size: 24px; }
+  .rd .u {
+    font: 500 13px var(--font-sans);
+    letter-spacing: 0;
+    color: var(--ink-3);
+    margin-left: 6px;
+  }
+
+  /* Formula line: symbols & digits mono, words sans (rule C6). */
+  .fx {
+    display: flex;
+    align-items: baseline;
+    gap: 4px 5px;
+    flex-wrap: wrap;
+    font: 500 11px/1.5 var(--font-mono);
+    color: var(--ink-3);
+  }
+  .fx .w { font: 500 11.5px var(--font-sans); color: var(--ink-2); }
+  .fx .s { color: var(--ink-3); }
+  .fx .r { color: var(--ink); }
+  .fx .op { color: var(--ink-3); }
+
+  /* On an orange module everything reads in on-acc. */
+  [data-accent] .rd .u { color: var(--on-acc); opacity: 0.7; }
+  [data-accent] .fx, [data-accent] .fx * { color: var(--on-acc) !important; }
+
+  /* Machine meta line: mono caps. */
+  .meta {
+    font: 500 10.5px/1.4 var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  /* Keycap. */
+  .keycap {
+    font: 600 11px/1 var(--font-mono);
+    letter-spacing: 0.03em;
+    height: 24px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 5px;
+    border: 1px solid var(--line-2);
+    background: var(--bg);
+    box-shadow: 0 1.5px 0 var(--line-2), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .dark .keycap {
+    background: var(--mod-2);
+    box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  /* KaTeX math formula readout */
+  .ns-math { display: inline-flex; align-items: center; color: inherit; font-size: 12px; line-height: 1.25; }
+  .ns-math .katex { font-size: 1em; line-height: 1.25; }
+  .ns-math .katex .text { font-family: var(--font-sans); font-size: 0.92em; }
+  .ns-math .katex .mfrac .frac-line { border-bottom-width: 0.055em; }
+  [data-accent] .ns-math, [data-accent] .ns-math * { color: var(--on-acc) !important; }
+
+  /* Print: an orange head wipes the text in (340ms). */
+  .print { position: relative; display: inline-flex; align-items: center; max-width: 100%; overflow: hidden; white-space: nowrap; line-height: 1.2; }
+  .print .ink-in { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; clip-path: inset(0 100% 0 0); animation: ns-wipe 0.34s var(--ease-out-quint) forwards; }
+  .print .head { position: absolute; top: 12%; bottom: 12%; width: 2px; background: var(--acc); left: 0; opacity: 0; animation: ns-head 0.34s var(--ease-out-quint) forwards; }
+
+  /* Odometer digit column. */
+  .odo {
+    --odo-h: 16px;
+    display: inline-flex;
+    align-items: center;
+    height: var(--odo-h);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .odo .d {
+    display: inline-block;
+    height: var(--odo-h);
+    overflow: hidden;
+  }
+  .odo .d i {
+    display: block;
+    font-style: normal;
+    will-change: transform;
+  }
+  .odo .d i b {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--odo-h);
+    line-height: 1;
+    font-weight: inherit;
+  }
+  .odo .sep {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--odo-h);
+    line-height: 1;
+  }
+}
+
+@keyframes ns-wipe { to { clip-path: inset(0 0 0 0); } }
+@keyframes ns-head { 0% { left: 0; opacity: 1; } 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+@keyframes ns-blink { 50% { opacity: 0; } }
+@keyframes ns-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.75); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes ns-ellip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0.25; } }
+
+.ellip { display: inline-flex; gap: 3px; margin-left: 4px; }
+.ellip i { width: 3px; height: 3px; background: currentColor; opacity: 0.25; animation: ns-ellip 1.2s steps(1) infinite; }
+.ellip i:nth-child(2) { animation-delay: 0.3s; }
+.ellip i:nth-child(3) { animation-delay: 0.6s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .print .ink-in { animation: none; clip-path: none; }
+  .print .head { display: none; }
+  .odo .d i { transition: none; }
+  .ellip i { animation: none; opacity: 1; }
+}
+
+html.overlay-root,
+body.overlay-root {
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
+dialog.ns-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.ns-dialog::backdrop {
+  background: rgba(10, 10, 11, 0.45);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.dark dialog.ns-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.68);
+}
+
+.ns-history-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 96px;
+}

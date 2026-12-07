@@ -1,0 +1,74 @@
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::{
+    apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
+    paste_text_preserving_clipboard, set_autostart, start_hotkey_listener, HotkeyController,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyEvent {
+    Start,
+    Stop,
+    /// Toggle mode: start if idle, stop if recording. The app decides, because
+    /// only it knows whether a recording is really running.
+    Toggle,
+    /// Escape pressed while recording or polishing: abort the active dictation.
+    Cancel,
+    /// Diagnostic line emitted by the hook thread for hotkey.log.
+    Diag(String),
+}
+
+#[cfg(not(windows))]
+mod stub {
+    use super::HotkeyEvent;
+    use crate::models::{HotkeyBinding, TriggerMode};
+    use std::sync::mpsc;
+
+    pub struct HotkeyController;
+
+    impl HotkeyController {
+        pub fn update_binding(&self, _binding: HotkeyBinding, _mode: TriggerMode) {}
+        pub fn set_paused(&self, _paused: bool) {}
+        pub fn is_paused(&self) -> bool {
+            false
+        }
+        pub fn set_active(&self, _active: bool) {}
+    }
+
+    pub fn start_hotkey_listener(
+        _binding: HotkeyBinding,
+        _mode: TriggerMode,
+    ) -> Result<(HotkeyController, mpsc::Receiver<HotkeyEvent>), String> {
+        let (_tx, rx) = mpsc::channel();
+        Ok((HotkeyController, rx))
+    }
+
+    pub fn apply_overlay_style_and_position(
+        _window: &tauri::WebviewWindow,
+        _width_logical: f64,
+        _clickable: bool,
+    ) {
+    }
+
+    pub fn ensure_overlay_topmost(_window: &tauri::WebviewWindow) {}
+
+    pub fn hide_overlay_window(window: &tauri::WebviewWindow) {
+        let _ = window.hide();
+    }
+
+    pub fn paste_text_preserving_clipboard(_text: &str) -> Result<(), String> {
+        Err("当前仅在 Windows 平台支持自动粘贴".to_string())
+    }
+
+    pub fn set_autostart(_enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub use stub::{
+    apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
+    paste_text_preserving_clipboard, set_autostart, start_hotkey_listener, HotkeyController,
+};

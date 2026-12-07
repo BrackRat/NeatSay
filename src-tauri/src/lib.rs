@@ -1,0 +1,1819 @@
+mod audio;
+#[cfg(windows)]
+mod install_ops;
+mod models;
+mod pipeline;
+mod platform;
+mod storage;
+
+use audio::{list_input_devices, AudioRecorder};
+use chrono::{Local, Utc};
+use models::{
+    AppConfig, BackupBundle, BootstrapState, DailyStat, HistoryItem, OverlayPayload, OverlayState,
+    PolishStyle, ProviderId, RecordStatus,
+};
+use pipeline::ConnectionCheckResult;
+use platform::{
+    apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
+    paste_text_preserving_clipboard, set_autostart, start_hotkey_listener, HotkeyController,
+    HotkeyEvent,
+};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use storage::{
+    backfill_stats_from_history, prune_history_by_retention, record_daily_stat, Storage,
+};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use uuid::Uuid;
+
+struct SharedState {
+    storage: Storage,
+    config: std::sync::Mutex<AppConfig>,
+    history: std::sync::Mutex<Vec<HistoryItem>>,
+    dictionary: std::sync::Mutex<Vec<String>>,
+    daily_stats: std::sync::Mutex<HashMap<String, DailyStat>>,
+    recorder: std::sync::Mutex<Option<AudioRecorder>>,
+    last_audio: std::sync::Mutex<Option<(Vec<u8>, u64)>>,
+    last_raw_text: std::sync::Mutex<Option<String>>,
+    last_failed_item_id: std::sync::Mutex<Option<String>>,
+    hotkey_ctrl: HotkeyController,
+    is_recording: AtomicBool,
+    is_processing: AtomicBool,
+    recording_gen: AtomicU64,
+    init_abort: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+    pipeline_gen: AtomicU64,
+    active_pipeline: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
+    overlay_gen: AtomicU64,
+    overlay_acked_gen: AtomicU64,
+    overlay_payload: std::sync::Mutex<OverlayPayload>,
+    /// (time, source) of the last start/toggle trigger; see `claim_trigger`.
+    last_trigger: std::sync::Mutex<(u64, TriggerSource)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TriggerSource {
+    Hook,
+    Webview,
+}
+
+/// Inside a NeatSay window one key press reaches us twice: from the global hook
+/// and from the window's own listener. Returns false for the second of the two
+/// (the other source fired within 250 ms), so a press toggles exactly once.
+/// Start/Toggle/Stop must run once per press: a second Stop would bump the
+/// recording generation and silently drop the first Stop's audio. Cancel is
+/// idempotent and needs no de-duplication.
+fn needs_claim(evt: &HotkeyEvent) -> bool {
+    matches!(evt, HotkeyEvent::Toggle | HotkeyEvent::Start | HotkeyEvent::Stop)
+}
+
+fn claim_trigger(state: &SharedState, src: TriggerSource) -> bool {
+    let now = monotonic_ms();
+    let mut last = state.last_trigger.lock().unwrap();
+    if is_duplicate_trigger(*last, now, src) {
+        return false;
+    }
+    *last = (now, src);
+    true
+}
+
+fn is_duplicate_trigger(last: (u64, TriggerSource), now: u64, src: TriggerSource) -> bool {
+    last.1 != src && last.0 > 0 && now.saturating_sub(last.0) < 250
+}
+
+#[cfg(test)]
+mod trigger_dedup_tests {
+    use super::{is_duplicate_trigger, TriggerSource::*};
+
+    #[test]
+    fn same_press_from_other_source_is_dropped() {
+        assert!(is_duplicate_trigger((1000, Hook), 1040, Webview));
+        assert!(is_duplicate_trigger((1000, Webview), 1040, Hook));
+    }
+
+    #[test]
+    fn same_source_and_later_presses_pass() {
+        assert!(!is_duplicate_trigger((1000, Hook), 1100, Hook));
+        assert!(!is_duplicate_trigger((1000, Hook), 1300, Webview));
+        assert!(!is_duplicate_trigger((0, Hook), 10, Webview));
+    }
+}
+
+fn monotonic_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+#[tauri::command]
+fn get_bootstrap_state(state: State<'_, Arc<SharedState>>) -> BootstrapState {
+    let config = state.config.lock().unwrap().clone();
+    let history = state.history.lock().unwrap().clone();
+    let dictionary = state.dictionary.lock().unwrap().clone();
+    let daily_stats = state.daily_stats.lock().unwrap().clone();
+    let active_provider_ready = config.is_active_provider_ready();
+    BootstrapState {
+        config,
+        history,
+        dictionary,
+        microphones: Vec::new(),
+        active_provider_ready,
+        default_prompts: pipeline::default_prompts_map(),
+        daily_stats,
+    }
+}
+
+#[tauri::command]
+async fn list_microphones() -> Vec<String> {
+    match tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::task::spawn_blocking(list_input_devices),
+    )
+    .await
+    {
+        Ok(Ok(devs)) => devs,
+        _ => Vec::new(),
+    }
+}
+
+fn apply_history_retention(
+    storage: &Storage,
+    history: &mut Vec<HistoryItem>,
+    retention_days: u32,
+) -> bool {
+    let before = history.len();
+    let removed_audio = prune_history_by_retention(history, retention_days, Utc::now());
+    let changed = history.len() != before;
+    if changed {
+        let _ = storage.save_history(history);
+        for audio in removed_audio {
+            storage.delete_recording(&audio);
+        }
+    }
+    changed
+}
+
+#[tauri::command]
+fn save_config(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    config: AppConfig,
+) -> Result<BootstrapState, String> {
+    let (prev_autostart, prev_retention) = {
+        let guard = state.config.lock().unwrap();
+        (guard.autostart, guard.history_retention_days)
+    };
+    if prev_autostart != config.autostart {
+        set_autostart(config.autostart)?;
+    }
+    state.storage.save_config(&config)?;
+    log_hotkey(
+        state.inner(),
+        &format!(
+            "save_config keys={:?} mode={:?} onboarding_completed={}",
+            config.hotkey.effective_keys(),
+            config.trigger_mode,
+            config.onboarding_completed
+        ),
+    );
+    state
+        .hotkey_ctrl
+        .update_binding(config.hotkey.clone(), config.trigger_mode);
+    let next_retention = config.history_retention_days;
+    *state.config.lock().unwrap() = config;
+
+    if next_retention > 0 && next_retention != prev_retention {
+        let pruned_snapshot = {
+            let mut history = state.history.lock().unwrap();
+            if apply_history_retention(&state.storage, &mut history, next_retention) {
+                Some(history.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(snapshot) = pruned_snapshot {
+            let _ = app.emit("history-updated", &snapshot);
+        }
+    }
+
+    let res = get_bootstrap_state(state);
+    let _ = app.emit("config-updated", &res.config);
+    Ok(res)
+}
+
+#[tauri::command]
+fn export_backup(
+    state: State<'_, Arc<SharedState>>,
+    include_history: bool,
+) -> Result<String, String> {
+    let config = state.config.lock().unwrap().clone();
+    let dictionary = state.dictionary.lock().unwrap().clone();
+    let (history, daily_stats) = if include_history {
+        let hist: Vec<HistoryItem> = state
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(|mut item| {
+                item.audio_file = None;
+                item
+            })
+            .collect();
+        let stats = state.daily_stats.lock().unwrap().clone();
+        (Some(hist), Some(stats))
+    } else {
+        (None, None)
+    };
+
+    let bundle = BackupBundle {
+        version: 1,
+        exported_at: Utc::now().to_rfc3339(),
+        config,
+        dictionary,
+        history,
+        daily_stats,
+    };
+
+    serde_json::to_string_pretty(&bundle).map_err(|e| format!("导出备份失败: {e}"))
+}
+
+#[tauri::command]
+fn import_backup(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    json: String,
+    include_history: bool,
+) -> Result<BootstrapState, String> {
+    let bundle: BackupBundle =
+        serde_json::from_str(&json).map_err(|e| format!("备份文件格式无效: {e}"))?;
+    if bundle.version < 1 {
+        return Err("不支持的备份文件版本".to_string());
+    }
+
+    let prev_autostart = state.config.lock().unwrap().autostart;
+    if prev_autostart != bundle.config.autostart {
+        set_autostart(bundle.config.autostart)?;
+    }
+
+    state.storage.save_config(&bundle.config)?;
+    state
+        .hotkey_ctrl
+        .update_binding(bundle.config.hotkey.clone(), bundle.config.trigger_mode);
+    let retention_days = bundle.config.history_retention_days;
+    *state.config.lock().unwrap() = bundle.config.clone();
+
+    let mut clean_dict = Vec::with_capacity(bundle.dictionary.len());
+    for raw in bundle.dictionary {
+        let word = raw.trim().to_string();
+        if !word.is_empty() && !clean_dict.iter().any(|w| w == &word) {
+            clean_dict.push(word);
+        }
+    }
+    state.storage.save_dictionary(&clean_dict)?;
+    *state.dictionary.lock().unwrap() = clean_dict;
+
+    if include_history {
+        if let Some(mut imported_history) = bundle.history {
+            for item in &mut imported_history {
+                item.audio_file = None;
+            }
+            prune_history_by_retention(&mut imported_history, retention_days, Utc::now());
+            state.storage.save_history(&imported_history)?;
+            let old_files: Vec<String> = {
+                let mut history = state.history.lock().unwrap();
+                let files = history
+                    .iter()
+                    .filter_map(|i| i.audio_file.clone())
+                    .collect();
+                *history = imported_history.clone();
+                files
+            };
+            for f in old_files {
+                state.storage.delete_recording(&f);
+            }
+            let _ = app.emit("history-updated", &imported_history);
+        }
+        if let Some(imported_stats) = bundle.daily_stats {
+            state.storage.save_daily_stats(&imported_stats)?;
+            *state.daily_stats.lock().unwrap() = imported_stats.clone();
+            let _ = app.emit("stats-updated", &imported_stats);
+        }
+    } else if retention_days > 0 {
+        let pruned_snapshot = {
+            let mut history = state.history.lock().unwrap();
+            if apply_history_retention(&state.storage, &mut history, retention_days) {
+                Some(history.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(snapshot) = pruned_snapshot {
+            let _ = app.emit("history-updated", &snapshot);
+        }
+    }
+
+    let res = get_bootstrap_state(state);
+    let _ = app.emit("config-updated", &res.config);
+    Ok(res)
+}
+
+#[tauri::command]
+async fn test_provider_connection(
+    config: AppConfig,
+    provider: Option<ProviderId>,
+) -> ConnectionCheckResult {
+    match pipeline::test_connection(&config, provider).await {
+        Ok(message) => ConnectionCheckResult { ok: true, message },
+        Err(message) => ConnectionCheckResult { ok: false, message },
+    }
+}
+
+#[tauri::command]
+async fn fetch_provider_models(
+    config: AppConfig,
+    provider: ProviderId,
+    role: String,
+) -> Result<Vec<String>, String> {
+    pipeline::fetch_provider_models(&config, provider, &role).await
+}
+
+#[tauri::command]
+fn add_dictionary_word(
+    state: State<'_, Arc<SharedState>>,
+    words: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut dict = state.dictionary.lock().unwrap();
+    for raw in words {
+        let word = raw.trim().to_string();
+        if !word.is_empty() && !dict.iter().any(|existing| existing == &word) {
+            dict.insert(0, word);
+        }
+    }
+    state.storage.save_dictionary(&dict)?;
+    Ok(dict.clone())
+}
+
+#[tauri::command]
+fn remove_dictionary_word(
+    state: State<'_, Arc<SharedState>>,
+    word: String,
+) -> Result<Vec<String>, String> {
+    let mut dict = state.dictionary.lock().unwrap();
+    dict.retain(|w| w != &word);
+    state.storage.save_dictionary(&dict)?;
+    Ok(dict.clone())
+}
+
+#[tauri::command]
+fn delete_history_item(
+    state: State<'_, Arc<SharedState>>,
+    id: String,
+) -> Result<Vec<HistoryItem>, String> {
+    let mut history = state.history.lock().unwrap();
+    let files_to_delete: Vec<String> = history
+        .iter()
+        .filter(|item| item.id == id)
+        .filter_map(|item| item.audio_file.clone())
+        .collect();
+    history.retain(|item| item.id != id);
+    state.storage.save_history(&history)?;
+    for f in files_to_delete {
+        state.storage.delete_recording(&f);
+    }
+    Ok(history.clone())
+}
+
+#[tauri::command]
+fn clear_history(state: State<'_, Arc<SharedState>>) -> Result<(), String> {
+    let mut history = state.history.lock().unwrap();
+    let files_to_delete: Vec<String> = history
+        .iter()
+        .filter_map(|item| item.audio_file.clone())
+        .collect();
+    history.clear();
+    state.storage.save_history(&history)?;
+    for f in files_to_delete {
+        state.storage.delete_recording(&f);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn repolish_history_item(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    id: String,
+    style: PolishStyle,
+) -> Result<HistoryItem, String> {
+    let (config, dictionary, target_item) = {
+        let cfg = state.config.lock().unwrap().clone();
+        let dict = state.dictionary.lock().unwrap().clone();
+        let history = state.history.lock().unwrap();
+        let item = history
+            .iter()
+            .find(|i| i.id == id)
+            .cloned()
+            .ok_or_else(|| "未找到该记录".to_string())?;
+        (cfg, dict, item)
+    };
+
+    let source = if !target_item.raw_text.trim().is_empty() {
+        target_item.raw_text.clone()
+    } else {
+        target_item.polished_text.clone()
+    };
+
+    let new_text = pipeline::repolish_text(&config, &dictionary, &source, style).await?;
+
+    let updated = {
+        let mut history = state.history.lock().unwrap();
+        let Some(item) = history.iter_mut().find(|i| i.id == id) else {
+            return Err("未找到该记录".to_string());
+        };
+        if item.raw_text.trim().is_empty() {
+            item.raw_text = item.polished_text.clone();
+        }
+        item.polished_text = new_text;
+        item.style = style;
+        let cloned = item.clone();
+        state.storage.save_history(&history)?;
+        cloned
+    };
+
+    let _ = app.emit("history-updated", &*state.history.lock().unwrap());
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn retry_history_item(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    id: String,
+) -> Result<HistoryItem, String> {
+    let (item, config, dictionary) = {
+        let history = state.history.lock().unwrap();
+        let found = history
+            .iter()
+            .find(|i| i.id == id)
+            .cloned()
+            .ok_or_else(|| "未找到该记录".to_string())?;
+        let cfg = state.config.lock().unwrap().clone();
+        let dict = state.dictionary.lock().unwrap().clone();
+        (found, cfg, dict)
+    };
+
+    if let Some(ref audio_file) = item.audio_file {
+        if let Ok(wav_bytes) = state.storage.load_recording(audio_file) {
+            return process_recorded_audio(
+                app,
+                state.inner().clone(),
+                wav_bytes,
+                item.duration_ms,
+                Some(id),
+                false,
+            )
+            .await;
+        }
+    }
+
+    // Fallback when WAV file was pruned/missing but ASR raw_text exists
+    if !item.raw_text.trim().is_empty() {
+        let new_text =
+            pipeline::repolish_text(&config, &dictionary, &item.raw_text, config.polish_style)
+                .await?;
+        let updated = {
+            let mut history = state.history.lock().unwrap();
+            let Some(entry) = history.iter_mut().find(|i| i.id == id) else {
+                return Err("未找到该记录".to_string());
+            };
+            entry.polished_text = new_text.clone();
+            entry.status = RecordStatus::Success;
+            entry.error_message = None;
+            entry.audio_file = None;
+            let cloned = entry.clone();
+            state.storage.save_history(&history)?;
+            cloned
+        };
+        record_stat_and_emit(&app, state.inner(), &updated);
+        let _ = copy_text(updated.polished_text.clone());
+        let _ = app.emit("history-updated", &*state.history.lock().unwrap());
+        return Ok(updated);
+    }
+
+    Err("本地缓存的失败录音已不存在，无法重试".to_string())
+}
+
+#[tauri::command]
+fn set_hotkey_capture_mode(state: State<'_, Arc<SharedState>>, capturing: bool) {
+    log_hotkey(state.inner(), &format!("capture_mode={capturing}"));
+    state.hotkey_ctrl.set_paused(capturing);
+}
+
+#[tauri::command]
+fn trigger_webview_hotkey(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    action: String,
+) {
+    if state.hotkey_ctrl.is_paused() {
+        log_hotkey(state.inner(), &format!("webview {action} ignored (paused)"));
+        return;
+    }
+    let evt = match action.as_str() {
+        "toggle" => HotkeyEvent::Toggle,
+        "start" => HotkeyEvent::Start,
+        "stop" => HotkeyEvent::Stop,
+        "cancel" => HotkeyEvent::Cancel,
+        _ => return,
+    };
+    if needs_claim(&evt) && !claim_trigger(state.inner(), TriggerSource::Webview) {
+        log_hotkey(state.inner(), &format!("webview {action} dup"));
+        return;
+    }
+    log_hotkey(state.inner(), &format!("webview {action}"));
+    dispatch_hotkey_event(&app, state.inner(), evt);
+}
+
+fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, evt: HotkeyEvent) {
+    match evt {
+        HotkeyEvent::Start => {
+            if let Err(err) = begin_recording(app, state) {
+                log_hotkey(state, &format!("start failed: {err}"));
+            }
+        }
+        HotkeyEvent::Toggle => {
+            if state.is_recording.load(Ordering::SeqCst) {
+                let app_for_stop = app.clone();
+                let st_for_stop = state.clone();
+                tauri::async_runtime::spawn(async move {
+                    finish_recording(app_for_stop, st_for_stop).await;
+                });
+            } else if state.is_processing.load(Ordering::SeqCst) {
+                cancel_active_dictation(app, state);
+            } else if let Err(err) = begin_recording(app, state) {
+                log_hotkey(state, &format!("start failed: {err}"));
+            }
+        }
+        HotkeyEvent::Stop => {
+            let app_for_stop = app.clone();
+            let st_for_stop = state.clone();
+            tauri::async_runtime::spawn(async move {
+                finish_recording(app_for_stop, st_for_stop).await;
+            });
+        }
+        HotkeyEvent::Cancel => {
+            cancel_active_dictation(app, state);
+        }
+        HotkeyEvent::Diag(_) => {}
+    }
+}
+
+/// Opens an http(s) link in the user's default browser. The webview itself
+/// ignores `target="_blank"`, so external links go through here.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("仅支持打开网页链接".to_string());
+    }
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+    result
+        .map(|_| ())
+        .map_err(|e| format!("无法打开浏览器: {e}"))
+}
+
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| format!("访问剪贴板失败: {e}"))?;
+    cb.set_text(text).map_err(|e| format!("复制失败: {e}"))
+}
+
+#[tauri::command]
+fn dismiss_overlay(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    hide_overlay_now(&app, state.inner());
+}
+
+#[tauri::command]
+fn get_overlay_state(app: AppHandle, state: State<'_, Arc<SharedState>>) -> OverlayPayload {
+    let payload = state.overlay_payload.lock().unwrap().clone();
+    if payload.state == OverlayState::Hidden {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            if overlay.is_visible().unwrap_or(false) {
+                let overlay_for_main = overlay.clone();
+                let state_for_main = state.inner().clone();
+                let gen = state.overlay_gen.load(Ordering::SeqCst);
+                let _ = overlay.run_on_main_thread(move || {
+                    if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                        hide_overlay_window(&overlay_for_main);
+                    }
+                });
+            }
+        }
+    }
+    payload
+}
+
+#[tauri::command]
+fn ack_overlay_state(state: State<'_, Arc<SharedState>>, gen: u64) {
+    state.overlay_acked_gen.fetch_max(gen, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn cancel_dictation(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    cancel_active_dictation(&app, state.inner());
+}
+
+#[tauri::command]
+async fn retry_last_dictation(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    let saved = state.last_audio.lock().unwrap().clone();
+    let existing_id = state.last_failed_item_id.lock().unwrap().clone();
+    if let Some((wav_bytes, duration_ms)) = saved {
+        let _ = process_recorded_audio(
+            app,
+            state.inner().clone(),
+            wav_bytes,
+            duration_ms,
+            existing_id,
+            true,
+        )
+        .await;
+    } else {
+        hide_overlay(&app, state.inner());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn start_manual_dictation(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    begin_recording(&app, state.inner())
+}
+
+#[tauri::command]
+async fn stop_manual_dictation(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    finish_recording(app, state.inner().clone()).await;
+    Ok(())
+}
+
+/// Appends one line per hotkey event to hotkey.log in the data folder, so a
+/// hotkey that "does nothing" leaves evidence of whether it fired at all.
+fn log_hotkey(state: &SharedState, what: &str) {
+    use std::io::Write;
+    let Some(dir) = state
+        .storage
+        .history_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+    else {
+        return;
+    };
+    let path = dir.join("hotkey.log");
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 64 * 1024)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(
+            f,
+            "{} {} recording={}",
+            chrono::Local::now().format("%m-%d %H:%M:%S%.3f"),
+            what,
+            state.is_recording.load(Ordering::SeqCst)
+        );
+    }
+}
+
+fn cancel_pending_mic_init(state: &SharedState) -> u64 {
+    let next_gen = state.recording_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(flag) = state.init_abort.lock().unwrap().take() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    next_gen
+}
+
+fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>) {
+    state.pipeline_gen.fetch_add(1, Ordering::SeqCst);
+    cancel_pending_mic_init(state);
+    if state.is_recording.swap(false, Ordering::SeqCst) {
+        let _ = state.recorder.lock().unwrap().take();
+        let _ = app.emit_to("main", "recording-state", false);
+    }
+    if let Some(handle) = state.active_pipeline.lock().unwrap().take() {
+        handle.abort();
+    }
+    state.is_processing.store(false, Ordering::SeqCst);
+    state.hotkey_ctrl.set_active(false);
+    hide_overlay_now(app, state);
+}
+
+fn is_silent_launch<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|arg| matches!(arg.as_ref(), "--autostart" | "--silent"))
+}
+
+fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), String> {
+    if state.is_recording.swap(true, Ordering::SeqCst) {
+        // Re-surface the capsule in case an AV/OS prompt covered it or an earlier key-up was missed.
+        show_overlay(
+            app,
+            state,
+            OverlayPayload {
+                state: OverlayState::Listening,
+                ..Default::default()
+            },
+            true,
+        );
+        return Ok(());
+    }
+
+    if state.is_processing.swap(false, Ordering::SeqCst) {
+        state.pipeline_gen.fetch_add(1, Ordering::SeqCst);
+        if let Some(handle) = state.active_pipeline.lock().unwrap().take() {
+            handle.abort();
+        }
+    }
+
+    let config = state.config.lock().unwrap().clone();
+    if !config.is_active_provider_ready() {
+        state.is_recording.store(false, Ordering::SeqCst);
+        state.hotkey_ctrl.set_active(false);
+        let _ = app.emit_to("main", "recording-state", false);
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        let _ = app.emit("toast-warning", "请先选择服务商并配置 API Key");
+        return Err("请先配置 API Key".to_string());
+    }
+
+    let rec_gen = state.recording_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let abort_flag = Arc::new(AtomicBool::new(false));
+    if let Some(prev) = state
+        .init_abort
+        .lock()
+        .unwrap()
+        .replace(abort_flag.clone())
+    {
+        prev.store(true, Ordering::SeqCst);
+    }
+
+    state.hotkey_ctrl.set_active(true);
+    let _ = app.emit_to("main", "recording-state", true);
+
+    show_overlay(
+        app,
+        state,
+        OverlayPayload {
+            state: OverlayState::Listening,
+            ..Default::default()
+        },
+        true,
+    );
+
+    let app_async = app.clone();
+    let state_async = state.clone();
+    let mic = config.microphone.clone();
+    tauri::async_runtime::spawn(async move {
+        let app_for_level = app_async.clone();
+        let state_for_level = state_async.clone();
+        let abort_for_start = abort_flag.clone();
+        let started = tokio::task::spawn_blocking(move || {
+            AudioRecorder::start(mic, abort_for_start, move |level, duration_ms| {
+                if state_for_level.recording_gen.load(Ordering::SeqCst) != rec_gen
+                    || !state_for_level.is_recording.load(Ordering::SeqCst)
+                {
+                    return;
+                }
+                let _ = app_for_level.emit_to(
+                    "overlay",
+                    "overlay-level",
+                    serde_json::json!({ "level": level, "duration_ms": duration_ms }),
+                );
+            })
+        })
+        .await;
+
+        match started {
+            Ok(Ok(recorder)) => {
+                let active = {
+                    let mut guard = state_async.recorder.lock().unwrap();
+                    if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
+                        && state_async.is_recording.load(Ordering::SeqCst)
+                    {
+                        *guard = Some(recorder);
+                        true
+                    } else {
+                        drop(recorder);
+                        false
+                    }
+                };
+                if active {
+                    // Re-raise the overlay after mic initialization (e.g. once an AV/OS prompt closes).
+                    show_overlay(
+                        &app_async,
+                        &state_async,
+                        OverlayPayload {
+                            state: OverlayState::Listening,
+                            ..Default::default()
+                        },
+                        true,
+                    );
+                }
+            }
+            Ok(Err(err)) => {
+                if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
+                    && state_async.is_recording.swap(false, Ordering::SeqCst)
+                {
+                    log_hotkey(&state_async, &format!("start failed: {err}"));
+                    state_async.hotkey_ctrl.set_active(false);
+                    let _ = app_async.emit_to("main", "recording-state", false);
+                    show_overlay(
+                        &app_async,
+                        &state_async,
+                        OverlayPayload {
+                            state: OverlayState::Error,
+                            error: Some(err),
+                            ..Default::default()
+                        },
+                        true,
+                    );
+                }
+            }
+            Err(_) => {
+                if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
+                    && state_async.is_recording.swap(false, Ordering::SeqCst)
+                {
+                    state_async.hotkey_ctrl.set_active(false);
+                    let _ = app_async.emit_to("main", "recording-state", false);
+                    hide_overlay(&app_async, &state_async);
+                }
+            }
+        }
+    });
+
+    Ok(())
+}
+
+async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
+    let finish_gen = cancel_pending_mic_init(&state);
+    if !state.is_recording.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let _ = app.emit_to("main", "recording-state", false);
+
+    let recorder = state.recorder.lock().unwrap().take();
+    let Some(rec) = recorder else {
+        if state.recording_gen.load(Ordering::SeqCst) == finish_gen {
+            state.hotkey_ctrl.set_active(false);
+            hide_overlay(&app, &state);
+        }
+        return;
+    };
+
+    let recorded = match tokio::task::spawn_blocking(move || rec.stop()).await {
+        Ok(Ok(data)) => data,
+        Ok(Err(err)) => {
+            if state.recording_gen.load(Ordering::SeqCst) != finish_gen {
+                return;
+            }
+            state.hotkey_ctrl.set_active(false);
+            show_overlay(
+                &app,
+                &state,
+                OverlayPayload {
+                    state: OverlayState::Error,
+                    error: Some(err),
+                    ..Default::default()
+                },
+                true,
+            );
+            return;
+        }
+        Err(_) => {
+            if state.recording_gen.load(Ordering::SeqCst) != finish_gen {
+                return;
+            }
+            state.hotkey_ctrl.set_active(false);
+            hide_overlay(&app, &state);
+            return;
+        }
+    };
+
+    if state.recording_gen.load(Ordering::SeqCst) != finish_gen {
+        return;
+    }
+
+    if recorded.duration_ms < 350 || recorded.wav_bytes.len() <= 44 {
+        state.hotkey_ctrl.set_active(false);
+        hide_overlay(&app, &state);
+        return;
+    }
+
+    if !recorded.has_speech {
+        state.hotkey_ctrl.set_active(false);
+        let gen = show_overlay(
+            &app,
+            &state,
+            OverlayPayload {
+                state: OverlayState::Silent,
+                duration_ms: recorded.duration_ms,
+                ..Default::default()
+            },
+            false,
+        );
+        let app_hide = app.clone();
+        let state_hide = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            if state_hide.overlay_gen.load(Ordering::SeqCst) == gen {
+                hide_overlay(&app_hide, &state_hide);
+            }
+        });
+        return;
+    }
+
+    *state.last_audio.lock().unwrap() = Some((recorded.wav_bytes.clone(), recorded.duration_ms));
+    *state.last_failed_item_id.lock().unwrap() = None;
+
+    let _ = process_recorded_audio(
+        app,
+        state,
+        recorded.wav_bytes,
+        recorded.duration_ms,
+        None,
+        true,
+    )
+    .await;
+}
+
+async fn process_recorded_audio(
+    app: AppHandle,
+    state: Arc<SharedState>,
+    wav_bytes: Vec<u8>,
+    duration_ms: u64,
+    existing_item_id: Option<String>,
+    auto_paste: bool,
+) -> Result<HistoryItem, String> {
+    let my_gen = state.pipeline_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(prev) = state.active_pipeline.lock().unwrap().take() {
+        prev.abort();
+    }
+    state.is_processing.store(true, Ordering::SeqCst);
+
+    if auto_paste {
+        state.hotkey_ctrl.set_active(true);
+        show_overlay(
+            &app,
+            &state,
+            OverlayPayload {
+                state: OverlayState::Polishing,
+                duration_ms,
+                ..Default::default()
+            },
+            true,
+        );
+    }
+
+    let (config, dictionary) = {
+        let c = state.config.lock().unwrap().clone();
+        let d = state.dictionary.lock().unwrap().clone();
+        (c, d)
+    };
+
+    let wav_for_task = wav_bytes.clone();
+    let cfg_for_task = config.clone();
+    let dict_for_task = dictionary.clone();
+    let task = tokio::spawn(async move {
+        pipeline::dictate_streaming(&cfg_for_task, &dict_for_task, &wav_for_task, |_, _| {}).await
+    });
+    *state.active_pipeline.lock().unwrap() = Some(task.abort_handle());
+
+    let join_res = task.await;
+    if state.pipeline_gen.load(Ordering::SeqCst) == my_gen {
+        let _ = state.active_pipeline.lock().unwrap().take();
+        state.is_processing.store(false, Ordering::SeqCst);
+        if auto_paste {
+            state.hotkey_ctrl.set_active(false);
+        }
+    } else {
+        return Err("已取消".to_string());
+    }
+
+    let stream_res = match join_res {
+        Ok(res) => res,
+        Err(_) => return Err("已取消".to_string()),
+    };
+
+    match stream_res {
+        Ok(result) => {
+            *state.last_raw_text.lock().unwrap() = Some(result.raw_text.clone());
+            *state.last_failed_item_id.lock().unwrap() = None;
+
+            let updated_item = {
+                let mut history = state.history.lock().unwrap();
+                if let Some(ref target_id) = existing_item_id {
+                    if let Some(existing) = history.iter_mut().find(|i| &i.id == target_id) {
+                        if let Some(old_file) = existing.audio_file.take() {
+                            state.storage.delete_recording(&old_file);
+                        }
+                        existing.provider = config.effective_asr_provider();
+                        existing.style = config.polish_style;
+                        existing.raw_text = result.raw_text;
+                        existing.polished_text = result.polished_text.clone();
+                        existing.status = RecordStatus::Success;
+                        existing.error_message = None;
+                        let cloned = existing.clone();
+                        let _ = state.storage.save_history(&history);
+                        cloned
+                    } else {
+                        let new_item = HistoryItem {
+                            id: Uuid::new_v4().to_string(),
+                            created_at: Utc::now().to_rfc3339(),
+                            duration_ms,
+                            provider: config.effective_asr_provider(),
+                            style: config.polish_style,
+                            raw_text: result.raw_text,
+                            polished_text: result.polished_text.clone(),
+                            status: RecordStatus::Success,
+                            audio_file: None,
+                            error_message: None,
+                        };
+                        history.insert(0, new_item.clone());
+                        for audio in prune_history_by_retention(
+                            &mut history,
+                            config.history_retention_days,
+                            Utc::now(),
+                        ) {
+                            state.storage.delete_recording(&audio);
+                        }
+                        let _ = state.storage.save_history(&history);
+                        new_item
+                    }
+                } else {
+                    let new_item = HistoryItem {
+                        id: Uuid::new_v4().to_string(),
+                        created_at: Utc::now().to_rfc3339(),
+                        duration_ms,
+                        provider: config.effective_asr_provider(),
+                        style: config.polish_style,
+                        raw_text: result.raw_text,
+                        polished_text: result.polished_text.clone(),
+                        status: RecordStatus::Success,
+                        audio_file: None,
+                        error_message: None,
+                    };
+                    history.insert(0, new_item.clone());
+                    for audio in prune_history_by_retention(
+                        &mut history,
+                        config.history_retention_days,
+                        Utc::now(),
+                    ) {
+                        state.storage.delete_recording(&audio);
+                    }
+                    let _ = state.storage.save_history(&history);
+                    new_item
+                }
+            };
+
+            record_stat_and_emit(&app, &state, &updated_item);
+            let _ = app.emit("history-updated", &*state.history.lock().unwrap());
+
+            if auto_paste {
+                let text_to_paste = updated_item.polished_text.clone();
+                let paste_res = tokio::task::spawn_blocking(move || {
+                    paste_text_preserving_clipboard(&text_to_paste)
+                })
+                .await;
+
+                if let Ok(Err(err)) = paste_res {
+                    show_overlay(
+                        &app,
+                        &state,
+                        OverlayPayload {
+                            state: OverlayState::Error,
+                            raw_text: Some(updated_item.polished_text.clone()),
+                            error: Some(format!("文字已生成但自动粘贴失败: {err}")),
+                            ..Default::default()
+                        },
+                        true,
+                    );
+                    return Ok(updated_item);
+                }
+
+                let preview = updated_item.polished_text.clone();
+                let done_gen = show_overlay(
+                    &app,
+                    &state,
+                    OverlayPayload {
+                        state: OverlayState::Done,
+                        duration_ms,
+                        preview: Some(preview),
+                        ..Default::default()
+                    },
+                    false,
+                );
+
+                let app_hide = app.clone();
+                let state_hide = state.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(780)).await;
+                    if state_hide.overlay_gen.load(Ordering::SeqCst) == done_gen {
+                        hide_overlay(&app_hide, &state_hide);
+                    }
+                });
+            } else {
+                let _ = copy_text(updated_item.polished_text.clone());
+            }
+
+            Ok(updated_item)
+        }
+        Err(failure) => {
+            if failure.is_silent {
+                if auto_paste {
+                    let silent_gen = show_overlay(
+                        &app,
+                        &state,
+                        OverlayPayload {
+                            state: OverlayState::Silent,
+                            duration_ms,
+                            ..Default::default()
+                        },
+                        false,
+                    );
+                    let app_hide = app.clone();
+                    let state_hide = state.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1100)).await;
+                        if state_hide.overlay_gen.load(Ordering::SeqCst) == silent_gen {
+                            hide_overlay(&app_hide, &state_hide);
+                        }
+                    });
+                }
+                return Err(failure.message);
+            }
+
+            if let Some(ref raw) = failure.raw_text {
+                *state.last_raw_text.lock().unwrap() = Some(raw.clone());
+            }
+
+            let item_id = existing_item_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let saved_audio = state.storage.save_recording(&item_id, &wav_bytes).ok();
+
+            {
+                let mut history = state.history.lock().unwrap();
+                if let Some(existing) = history.iter_mut().find(|i| i.id == item_id) {
+                    existing.status = RecordStatus::Failed;
+                    existing.error_message = Some(failure.message.clone());
+                    if let Some(ref raw) = failure.raw_text {
+                        existing.raw_text = raw.clone();
+                    }
+                    if existing.audio_file.is_none() {
+                        existing.audio_file = saved_audio;
+                    }
+                } else {
+                    history.insert(
+                        0,
+                        HistoryItem {
+                            id: item_id.clone(),
+                            created_at: Utc::now().to_rfc3339(),
+                            duration_ms,
+                            provider: config.effective_asr_provider(),
+                            style: config.polish_style,
+                            raw_text: failure.raw_text.clone().unwrap_or_default(),
+                            polished_text: String::new(),
+                            status: RecordStatus::Failed,
+                            audio_file: saved_audio,
+                            error_message: Some(failure.message.clone()),
+                        },
+                    );
+                }
+                for audio in prune_history_by_retention(
+                    &mut history,
+                    config.history_retention_days,
+                    Utc::now(),
+                ) {
+                    state.storage.delete_recording(&audio);
+                }
+                let _ = state.storage.save_history(&history);
+                let _ = app.emit("history-updated", &*history);
+            }
+
+            *state.last_failed_item_id.lock().unwrap() = Some(item_id);
+
+            if auto_paste {
+                show_overlay(
+                    &app,
+                    &state,
+                    OverlayPayload {
+                        state: OverlayState::Error,
+                        duration_ms,
+                        raw_text: failure.raw_text,
+                        error: Some(failure.message.clone()),
+                        ..Default::default()
+                    },
+                    true,
+                );
+            }
+
+            Err(failure.message)
+        }
+    }
+}
+
+fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, item: &HistoryItem) {
+    let today_key = Local::now().format("%Y-%m-%d").to_string();
+    let chars = item.polished_text.chars().count() as u64;
+    let snapshot = {
+        let mut stats = state.daily_stats.lock().unwrap();
+        record_daily_stat(&mut stats, &today_key, chars, item.duration_ms);
+        let _ = state.storage.save_daily_stats(&stats);
+        stats.clone()
+    };
+    let _ = app.emit("stats-updated", &snapshot);
+}
+
+fn show_overlay(
+    app: &AppHandle,
+    state: &Arc<SharedState>,
+    mut payload: OverlayPayload,
+    clickable: bool,
+) -> u64 {
+    let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    payload.gen = gen;
+    let width_logical = if payload.state == OverlayState::Error {
+        640.0
+    } else {
+        360.0
+    };
+    *state.overlay_payload.lock().unwrap() = payload.clone();
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.emit("overlay-state", &payload);
+        let overlay_for_main = overlay.clone();
+        let state_for_main = state.clone();
+        let payload_for_main = payload.clone();
+        let _ = overlay.run_on_main_thread(move || {
+            if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                apply_overlay_style_and_position(&overlay_for_main, width_logical, clickable);
+                let _ = overlay_for_main.emit("overlay-state", &payload_for_main);
+            }
+        });
+
+        // Watchdog: verify the overlay WebView2 rendered this state; recover or clear ghost HWND.
+        if payload.state != OverlayState::Hidden {
+            let app_watch = app.clone();
+            let state_watch = state.clone();
+            let overlay_watch = overlay.clone();
+            let payload_watch = payload;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                if state_watch.overlay_gen.load(Ordering::SeqCst) != gen
+                    || state_watch.overlay_acked_gen.load(Ordering::SeqCst) >= gen
+                {
+                    return;
+                }
+                let _ = overlay_watch.emit("overlay-state", &payload_watch);
+                let ov_main = overlay_watch.clone();
+                let st_main = state_watch.clone();
+                let pl_main = payload_watch.clone();
+                let _ = overlay_watch.run_on_main_thread(move || {
+                    if st_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                        apply_overlay_style_and_position(&ov_main, width_logical, clickable);
+                        let _ = ov_main.emit("overlay-state", &pl_main);
+                    }
+                });
+
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                if state_watch.overlay_gen.load(Ordering::SeqCst) != gen
+                    || state_watch.overlay_acked_gen.load(Ordering::SeqCst) >= gen
+                {
+                    return;
+                }
+                let _ = overlay_watch.eval("window.location.reload()");
+
+                tokio::time::sleep(Duration::from_millis(1400)).await;
+                if state_watch.overlay_gen.load(Ordering::SeqCst) != gen
+                    || state_watch.overlay_acked_gen.load(Ordering::SeqCst) >= gen
+                {
+                    return;
+                }
+                let ov_hide = overlay_watch.clone();
+                let st_hide = state_watch.clone();
+                let _ = overlay_watch.run_on_main_thread(move || {
+                    if st_hide.overlay_gen.load(Ordering::SeqCst) == gen {
+                        hide_overlay_window(&ov_hide);
+                    }
+                });
+                if state_watch.is_recording.load(Ordering::SeqCst) {
+                    let _ = app_watch.emit_to(
+                        "main",
+                        "toast-warning",
+                        "悬浮胶囊未能显示，麦克风仍在录制中",
+                    );
+                }
+            });
+        }
+    }
+    gen
+}
+
+fn hide_overlay_now(app: &AppHandle, state: &Arc<SharedState>) {
+    let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let hidden = OverlayPayload::default();
+    *state.overlay_payload.lock().unwrap() = hidden.clone();
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let _ = overlay.emit("overlay-state", hidden);
+    let overlay_for_main = overlay.clone();
+    let state_for_main = state.clone();
+    let _ = overlay.run_on_main_thread(move || {
+        if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
+            hide_overlay_window(&overlay_for_main);
+        }
+    });
+}
+
+fn hide_overlay(app: &AppHandle, state: &Arc<SharedState>) {
+    let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let hidden = OverlayPayload::default();
+    *state.overlay_payload.lock().unwrap() = hidden.clone();
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let _ = overlay.emit("overlay-state", hidden);
+    // Let the capsule play its exit animation before the window itself disappears.
+    // If a new overlay state arrives in the meantime, keep the window visible.
+    let state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(OVERLAY_EXIT_MS)).await;
+        if state.overlay_gen.load(Ordering::SeqCst) == gen {
+            let overlay_for_main = overlay.clone();
+            let state_for_main = state.clone();
+            let _ = overlay.run_on_main_thread(move || {
+                if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                    hide_overlay_window(&overlay_for_main);
+                }
+            });
+        }
+    });
+}
+
+const OVERLAY_EXIT_MS: u64 = 260;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--uninstall") {
+        uninstaller::run_uninstaller();
+        return;
+    }
+
+    tauri::Builder::default()
+        // Must be registered first: a second launch just surfaces the running window.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !is_silent_launch(args.iter()) {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+        }))
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
+            let storage = Storage::new(data_dir)?;
+            let config = storage.load_config();
+            #[cfg(not(debug_assertions))]
+            if config.autostart {
+                let _ = set_autostart(true);
+            }
+            let mut history = storage.load_history();
+            let dictionary = storage.load_dictionary();
+            let mut daily_stats = storage.load_daily_stats();
+            if daily_stats.is_empty() && !history.is_empty() {
+                daily_stats = backfill_stats_from_history(&history);
+                let _ = storage.save_daily_stats(&daily_stats);
+            }
+            apply_history_retention(&storage, &mut history, config.history_retention_days);
+
+            let (hotkey_ctrl, hotkey_rx) =
+                start_hotkey_listener(config.hotkey.clone(), config.trigger_mode)?;
+
+            let shared = Arc::new(SharedState {
+                storage,
+                config: std::sync::Mutex::new(config),
+                history: std::sync::Mutex::new(history),
+                dictionary: std::sync::Mutex::new(dictionary),
+                daily_stats: std::sync::Mutex::new(daily_stats),
+                recorder: std::sync::Mutex::new(None),
+                last_audio: std::sync::Mutex::new(None),
+                last_raw_text: std::sync::Mutex::new(None),
+                last_failed_item_id: std::sync::Mutex::new(None),
+                hotkey_ctrl,
+                is_recording: AtomicBool::new(false),
+                is_processing: AtomicBool::new(false),
+                recording_gen: AtomicU64::new(0),
+                init_abort: std::sync::Mutex::new(None),
+                pipeline_gen: AtomicU64::new(0),
+                active_pipeline: std::sync::Mutex::new(None),
+                overlay_gen: AtomicU64::new(0),
+                overlay_acked_gen: AtomicU64::new(0),
+                overlay_payload: std::sync::Mutex::new(OverlayPayload::default()),
+                last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
+            });
+
+            app.manage(shared.clone());
+
+            // Tray setup
+            let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出 NeatSay", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("NeatSay — AI 语音输入")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(win) = tray.app_handle().get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
+            // Main window close -> hide to tray; keep hidden when launched silently at boot.
+            if let Some(main_win) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                install_ops::disable_default_context_menu(&main_win);
+                let win_clone = main_win.clone();
+                main_win.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_clone.hide();
+                    }
+                });
+                if !is_silent_launch(std::env::args()) {
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            }
+
+            // Overlay window: keep unfocusable, clickable, and prevent accidental close.
+            if let Some(overlay_win) = app.get_webview_window("overlay") {
+                #[cfg(windows)]
+                install_ops::disable_default_context_menu(&overlay_win);
+                let _ = overlay_win.set_focusable(false);
+                let _ = overlay_win.set_ignore_cursor_events(false);
+                let win_clone = overlay_win.clone();
+                overlay_win.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_clone.hide();
+                    }
+                });
+                hide_overlay_window(&overlay_win);
+            }
+
+            // Topmost keepalive while actively recording or polishing so taskbar clicks or
+            // OS/antivirus toasts never bury the live capsule.
+            let app_keepalive = app.handle().clone();
+            let state_keepalive = shared.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    let active_overlay = (state_keepalive.is_recording.load(Ordering::SeqCst)
+                        || state_keepalive.is_processing.load(Ordering::SeqCst))
+                        && matches!(
+                            state_keepalive.overlay_payload.lock().unwrap().state,
+                            OverlayState::Listening | OverlayState::Polishing
+                        );
+                    if active_overlay {
+                        if let Some(overlay) = app_keepalive.get_webview_window("overlay") {
+                            let ov_main = overlay.clone();
+                            let st_main = state_keepalive.clone();
+                            let _ = overlay.run_on_main_thread(move || {
+                                if matches!(
+                                    st_main.overlay_payload.lock().unwrap().state,
+                                    OverlayState::Listening | OverlayState::Polishing
+                                ) {
+                                    ensure_overlay_topmost(&ov_main);
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+
+            // Spawn hotkey event loop
+            let app_handle = app.handle().clone();
+            let state_clone = shared.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let evt = {
+                        let rx = &hotkey_rx;
+                        rx.try_recv()
+                    };
+                    match evt {
+                        Ok(HotkeyEvent::Diag(msg)) => {
+                            log_hotkey(&state_clone, &format!("diag: {msg}"));
+                        }
+                        Ok(e) => {
+                            if needs_claim(&e)
+                                && !claim_trigger(&state_clone, TriggerSource::Hook)
+                            {
+                                log_hotkey(&state_clone, &format!("{:?} dup", e));
+                                continue;
+                            }
+                            log_hotkey(&state_clone, &format!("{:?}", e));
+                            dispatch_hotkey_event(&app_handle, &state_clone, e);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            tokio::time::sleep(Duration::from_millis(12)).await;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_bootstrap_state,
+            list_microphones,
+            save_config,
+            test_provider_connection,
+            fetch_provider_models,
+            add_dictionary_word,
+            remove_dictionary_word,
+            delete_history_item,
+            clear_history,
+            repolish_history_item,
+            retry_history_item,
+            set_hotkey_capture_mode,
+            trigger_webview_hotkey,
+            copy_text,
+            dismiss_overlay,
+            get_overlay_state,
+            ack_overlay_state,
+            cancel_dictation,
+            open_url,
+            retry_last_dictation,
+            start_manual_dictation,
+            stop_manual_dictation,
+            export_backup,
+            import_backup,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running NeatSay");
+}
+
+#[cfg(windows)]
+mod uninstaller {
+    use crate::install_ops;
+    use serde::Serialize;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+
+    struct PendingSelfDelete {
+        inst_dir: PathBuf,
+        delete_local_data: bool,
+    }
+
+    struct UninstallerState {
+        install_dir: PathBuf,
+        pending: Mutex<Option<PendingSelfDelete>>,
+    }
+
+    #[derive(Serialize)]
+    struct SetupStateDto {
+        mode: &'static str,
+        version: &'static str,
+        default_dir: String,
+        existing_install: Option<install_ops::ExistingInstall>,
+        payload_size_bytes: u64,
+    }
+
+    #[derive(Clone, Serialize)]
+    struct SetupDonePayload {
+        ok: bool,
+        error: Option<String>,
+    }
+
+    #[tauri::command]
+    fn get_setup_state(state: State<'_, UninstallerState>) -> SetupStateDto {
+        let dir = state.install_dir.to_string_lossy().into_owned();
+        SetupStateDto {
+            mode: "uninstall",
+            version: env!("CARGO_PKG_VERSION"),
+            default_dir: dir.clone(),
+            existing_install: Some(install_ops::ExistingInstall {
+                install_dir: dir,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            }),
+            payload_size_bytes: 0,
+        }
+    }
+
+    #[tauri::command]
+    fn show_setup_window(window: tauri::WebviewWindow) {
+        install_ops::apply_window_chrome(&window, true);
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+
+    #[tauri::command]
+    fn minimize_setup_window(window: tauri::WebviewWindow) {
+        let _ = window.minimize();
+    }
+
+    #[tauri::command]
+    fn close_setup_window(app: AppHandle) {
+        app.exit(0);
+    }
+
+    #[tauri::command]
+    fn start_uninstall(
+        app: AppHandle,
+        state: State<'_, UninstallerState>,
+        install_dir: String,
+        delete_data: bool,
+    ) {
+        let dir = PathBuf::from(install_dir.trim());
+        let target_dir = if dir.as_os_str().is_empty() {
+            state.install_dir.clone()
+        } else {
+            dir
+        };
+        let app_handle = app.clone();
+        std::thread::spawn(move || {
+            let res = install_ops::perform_uninstall(
+                &target_dir,
+                delete_data,
+                true,
+                |percent, stage, detail| {
+                    let _ = app_handle.emit(
+                        "setup-progress",
+                        install_ops::SetupProgress {
+                            percent,
+                            stage: stage.to_string(),
+                            detail: detail.to_string(),
+                        },
+                    );
+                },
+            );
+            match res {
+                Ok(()) => {
+                    let st = app_handle.state::<UninstallerState>();
+                    *st.pending.lock().unwrap() = Some(PendingSelfDelete {
+                        inst_dir: target_dir,
+                        delete_local_data: delete_data,
+                    });
+                    let _ = app_handle.emit(
+                        "setup-done",
+                        SetupDonePayload {
+                            ok: true,
+                            error: None,
+                        },
+                    );
+                }
+                Err(err) => {
+                    let _ = app_handle.emit(
+                        "setup-done",
+                        SetupDonePayload {
+                            ok: false,
+                            error: Some(err),
+                        },
+                    );
+                }
+            }
+        });
+    }
+
+    pub fn run_uninstaller() {
+        let install_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(install_ops::default_install_dir);
+
+        let mut ctx = tauri::generate_context!();
+        ctx.config_mut().app.windows.clear();
+
+        let app = tauri::Builder::default()
+            .manage(UninstallerState {
+                install_dir,
+                pending: Mutex::new(None),
+            })
+            .setup(|app| {
+                let win = WebviewWindowBuilder::new(
+                    app,
+                    "uninstaller",
+                    WebviewUrl::App("installer.html?mode=uninstall".into()),
+                )
+                .title("卸载 NeatSay")
+                .inner_size(480.0, 324.0)
+                .resizable(false)
+                .decorations(false)
+                .center()
+                .visible(false)
+                .build()?;
+
+                install_ops::apply_window_chrome(&win, true);
+                Ok(())
+            })
+            .invoke_handler(tauri::generate_handler![
+                get_setup_state,
+                show_setup_window,
+                minimize_setup_window,
+                close_setup_window,
+                start_uninstall,
+            ])
+            .build(ctx)
+            .expect("failed to build NeatSay uninstaller");
+
+        app.run(|app_handle, event| {
+            if let RunEvent::Exit = event {
+                let pending = {
+                    let st = app_handle.state::<UninstallerState>();
+                    let val = st.pending.lock().unwrap().take();
+                    val
+                };
+                if let Some(pending) = pending {
+                    install_ops::schedule_self_delete(&pending.inst_dir, pending.delete_local_data);
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_silent_launch;
+
+    #[test]
+    fn silent_launch_detects_autostart_and_silent_flags() {
+        assert!(is_silent_launch(["neatsay.exe", "--autostart"]));
+        assert!(is_silent_launch(["neatsay.exe", "--silent"]));
+        assert!(!is_silent_launch(["neatsay.exe"]));
+        assert!(!is_silent_launch(["neatsay.exe", "--other"]));
+    }
+}

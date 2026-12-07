@@ -1,0 +1,491 @@
+import * as React from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  BookBookmark,
+  ChartBar,
+  ClockCounterClockwise,
+  GearSix,
+  type Icon,
+} from "@phosphor-icons/react";
+import { Toaster, toast } from "sonner";
+import { BrandMark } from "@/components/BrandMark";
+import { DashboardView } from "@/components/DashboardView";
+import { DictionaryView } from "@/components/DictionaryView";
+import { HistoryView } from "@/components/HistoryView";
+import { OnboardingView } from "@/components/OnboardingView";
+import { ProviderIcon } from "@/components/ProviderIcon";
+import { SettingsView } from "@/components/SettingsView";
+import { TitleBar } from "@/components/TitleBar";
+import { SimpleTooltip, TooltipProvider } from "@/components/ui/tooltip";
+import {
+  ALL_PROVIDER_LABELS,
+  codeToVkAndLabel,
+  getBindingKeys,
+  isHotkeyChordSatisfied,
+  keyBelongsToHotkey,
+} from "@/lib/providers";
+import {
+  addDictionaryWord,
+  clearHistory,
+  deleteHistoryItem,
+  getBootstrapState,
+  importBackup,
+  isTauriRuntime,
+  listenEvent,
+  removeDictionaryWord,
+  repolishHistoryItem,
+  retryHistoryItem,
+  saveConfig,
+  triggerWebviewHotkey,
+} from "@/lib/tauri";
+import type {
+  AppConfig,
+  BootstrapState,
+  DailyStat,
+  HistoryItem,
+  PolishStyle,
+  ThemeMode,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+type NavTab = "history" | "dashboard" | "dictionary" | "settings";
+
+function applyThemeClass(theme: ThemeMode) {
+  const root = document.documentElement;
+  if (theme === "dark") {
+    root.classList.add("dark");
+  } else if (theme === "light") {
+    root.classList.remove("dark");
+  } else {
+    const prefersDark = window.matchMedia(
+      "(prefers-color-scheme: dark)"
+    ).matches;
+    root.classList.toggle("dark", prefersDark);
+  }
+}
+
+export function App() {
+  const [tab, setTab] = React.useState<NavTab>("dashboard");
+  const [state, setState] = React.useState<BootstrapState | null>(null);
+  const [isRecording, setIsRecording] = React.useState(false);
+  const isRecordingRef = React.useRef(isRecording);
+  isRecordingRef.current = isRecording;
+
+  React.useEffect(() => {
+    getBootstrapState().then((boot) => {
+      setState(boot);
+      applyThemeClass(boot.config.theme);
+    });
+
+    let unlistenHistory: (() => void) | undefined;
+    let unlistenStats: (() => void) | undefined;
+    let unlistenToast: (() => void) | undefined;
+    let unlistenRecording: (() => void) | undefined;
+
+    listenEvent<HistoryItem[]>("history-updated", (items) => {
+      setState((prev) => (prev ? { ...prev, history: items } : prev));
+    }).then((fn) => {
+      unlistenHistory = fn;
+    });
+
+    listenEvent<Record<string, DailyStat>>("stats-updated", (stats) => {
+      setState((prev) => (prev ? { ...prev, daily_stats: stats } : prev));
+    }).then((fn) => {
+      unlistenStats = fn;
+    });
+
+    listenEvent<string>("toast-warning", (msg) => {
+      toast.warning(msg);
+    }).then((fn) => {
+      unlistenToast = fn;
+    });
+
+    listenEvent<boolean>("recording-state", (active) => {
+      setIsRecording(active);
+    }).then((fn) => {
+      unlistenRecording = fn;
+    });
+
+    return () => {
+      unlistenHistory?.();
+      unlistenStats?.();
+      unlistenToast?.();
+      unlistenRecording?.();
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!state) return;
+    applyThemeClass(state.config.theme);
+    if (state.config.theme !== "system") return;
+
+    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyThemeClass("system");
+    mql.addEventListener("change", listener);
+    return () => mql.removeEventListener("change", listener);
+  }, [state?.config.theme]);
+
+  // Hotkey inside the NeatSay window. With a NeatSay window in front the global
+  // WH_KEYBOARD_LL hook acts on the key but lets it through, so this listener
+  // sees it too; the backend keeps one of the two (claim_trigger), so the press
+  // works even if security software hides our own window's keys from the hook.
+  // HotkeyPicker runs in capture phase and calls stopPropagation().
+  // Not gated on active_provider_ready: the backend answers an unready press
+  // with a "configure your API key" toast, same as from another app.
+  React.useEffect(() => {
+    if (!isTauriRuntime() || !state) return;
+    const bindingKeys = getBindingKeys(state.config.hotkey);
+    if (bindingKeys.length === 0) return;
+    const triggerMode = state.config.trigger_mode;
+    const held = new Set<number>();
+    let chordActive = false;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape" && isRecordingRef.current) {
+        e.preventDefault();
+        void triggerWebviewHotkey("cancel");
+        return;
+      }
+      if (e.repeat) return;
+      const entry = codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
+      if (!entry) return;
+      held.add(entry.vk);
+      if (
+        keyBelongsToHotkey(bindingKeys, entry.vk) &&
+        isHotkeyChordSatisfied(bindingKeys, held) &&
+        !chordActive
+      ) {
+        chordActive = true;
+        e.preventDefault();
+        void triggerWebviewHotkey(triggerMode === "toggle" ? "toggle" : "start");
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const entry = codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
+      if (entry) held.delete(entry.vk);
+      if (chordActive && !isHotkeyChordSatisfied(bindingKeys, held)) {
+        chordActive = false;
+        if (triggerMode === "hold") {
+          void triggerWebviewHotkey("stop");
+        }
+      }
+    };
+
+    // Only forget local state: focus can move to the overlay mid-press, and a
+    // release outside this window is caught by the global hook.
+    const onBlur = () => {
+      held.clear();
+      chordActive = false;
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [Boolean(state), state?.config.hotkey, state?.config.trigger_mode]);
+
+  const handleSaveConfig = async (next: AppConfig) => {
+    const prevTheme = state?.config.theme;
+    applyThemeClass(next.theme);
+    try {
+      const updated = await saveConfig(next);
+      setState(updated);
+      applyThemeClass(updated.config.theme);
+    } catch (err) {
+      if (prevTheme) applyThemeClass(prevTheme);
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleFinishOnboarding = async () => {
+    if (!state) return;
+    await handleSaveConfig({ ...state.config, onboarding_completed: true });
+    setTab("dashboard");
+  };
+
+  const handleAddWords = async (words: string[]) => {
+    const updated = await addDictionaryWord(words);
+    setState((prev) => (prev ? { ...prev, dictionary: updated } : prev));
+  };
+
+  const handleRemoveWord = async (word: string) => {
+    const updated = await removeDictionaryWord(word);
+    setState((prev) => (prev ? { ...prev, dictionary: updated } : prev));
+  };
+
+  const handleDeleteHistory = async (id: string) => {
+    const updated = await deleteHistoryItem(id);
+    setState((prev) => (prev ? { ...prev, history: updated } : prev));
+  };
+
+  const handleClearHistory = async () => {
+    await clearHistory();
+    setState((prev) => (prev ? { ...prev, history: [] } : prev));
+  };
+
+  const handleRepolish = async (id: string, style: PolishStyle) => {
+    const item = await repolishHistoryItem(id, style);
+    setState((prev) =>
+      prev
+        ? {
+            ...prev,
+            history: prev.history.map((h) => (h.id === item.id ? item : h)),
+          }
+        : prev
+    );
+  };
+
+  const handleRetryItem = async (id: string) => {
+    const item = await retryHistoryItem(id);
+    setState((prev) =>
+      prev
+        ? {
+            ...prev,
+            history: prev.history.map((h) => (h.id === item.id ? item : h)),
+          }
+        : prev
+    );
+  };
+
+  const navItems: { id: NavTab; label: string; icon: Icon }[] = [
+    { id: "dashboard", label: "统计", icon: ChartBar },
+    { id: "history", label: "记录", icon: ClockCounterClockwise },
+    { id: "dictionary", label: "词典", icon: BookBookmark },
+    { id: "settings", label: "设置", icon: GearSix },
+  ];
+
+  const statusPrimaryProvider = state
+    ? state.config.split_providers
+      ? state.config.asr_provider ?? state.config.active_provider
+      : state.config.active_provider
+    : "openai";
+  const llmForStatus = state?.config.split_providers
+    ? state.config.llm_provider ?? state.config.active_provider
+    : statusPrimaryProvider;
+  const statusLlmProvider =
+    llmForStatus !== statusPrimaryProvider && !state?.config.skip_polish
+      ? llmForStatus
+      : null;
+  const providerStatusText = statusLlmProvider
+    ? `${ALL_PROVIDER_LABELS[statusPrimaryProvider]} → ${ALL_PROVIDER_LABELS[statusLlmProvider]}`
+    : ALL_PROVIDER_LABELS[statusPrimaryProvider];
+
+  const renderProviderStatus = (className?: string) => (
+    <span className={cn("inline-flex min-w-0 items-center gap-1 font-mono text-[10.5px]", className)}>
+      <ProviderIcon provider={statusPrimaryProvider} size={12} framed={false} className="shrink-0" />
+      <span className="truncate">{ALL_PROVIDER_LABELS[statusPrimaryProvider]}</span>
+      {statusLlmProvider ? (
+        <>
+          <span className="shrink-0 text-ink-3">→</span>
+          <ProviderIcon provider={statusLlmProvider} size={12} framed={false} className="shrink-0" />
+          <span className="truncate">{ALL_PROVIDER_LABELS[statusLlmProvider]}</span>
+        </>
+      ) : null}
+    </span>
+  );
+
+  const toaster = (
+    <Toaster
+      position="bottom-right"
+      toastOptions={{
+        className:
+          "!bg-mod-2 !text-ink !border-0 !shadow-[0_0_0_1px_var(--line-2),0_16px_40px_-16px_rgba(0,0,0,.5)] !rounded-lg !text-xs !font-sans",
+      }}
+    />
+  );
+
+  // First run: a standalone landing instead of the main layout.
+  if (state && !state.config.onboarding_completed) {
+    return (
+      <TooltipProvider>
+        <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+          <OnboardingView
+            config={state.config}
+            isReady={state.active_provider_ready}
+            isRecording={isRecording}
+            history={state.history}
+            onSaveConfig={handleSaveConfig}
+            onFinish={handleFinishOnboarding}
+          />
+          {toaster}
+        </div>
+      </TooltipProvider>
+    );
+  }
+
+  return (
+    <TooltipProvider>
+      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+        {/* Rail */}
+        <aside className="flex w-[200px] shrink-0 flex-col border-r border-line bg-bg px-2.5 pb-2.5 pt-2.5 select-none">
+          <div data-tauri-drag-region className="flex items-center gap-2.5 px-2 pb-5 pt-1">
+            <BrandMark size={26} />
+            <span className="text-sm font-semibold tracking-[-0.02em] text-ink">NeatSay</span>
+          </div>
+
+          <nav className="space-y-0.5">
+            {navItems.map((item) => {
+              const active = tab === item.id;
+              const NavIcon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "group relative flex h-[38px] w-full cursor-default items-center gap-2.5 rounded-lg pl-[9px] pr-2.5 text-[13px] transition-colors",
+                    active ? "font-medium text-ink" : "text-ink-2 hover:text-ink"
+                  )}
+                >
+                  {active ? (
+                    <motion.span
+                      layoutId="nav-active"
+                      transition={{ type: "spring", stiffness: 520, damping: 40 }}
+                      className="absolute inset-0 rounded-lg border border-line/90 bg-mod shadow-[0_1px_2px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.04)]"
+                    />
+                  ) : null}
+                  <span className="relative z-10 flex items-center gap-2.5">
+                    <NavIcon
+                      size={16}
+                      weight={active ? "fill" : "regular"}
+                      className={cn(active ? "text-acc" : "text-ink-3 transition-colors group-hover:text-ink")}
+                    />
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Status module */}
+          {state ? (
+            <div className="mt-auto rounded-xl border border-line/90 bg-mod p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.03)]">
+              {isRecording || !state.active_provider_ready ? (
+                <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium",
+                      isRecording ? "text-acc" : "text-ink-2"
+                    )}
+                  >
+                    <i
+                      className={cn(
+                        "block h-2 w-2 shrink-0 rounded-full",
+                        isRecording ? "bg-acc" : "bg-err"
+                      )}
+                      style={isRecording ? { animation: "ns-breathe 1.2s ease-in-out infinite" } : undefined}
+                    />
+                    {isRecording ? "聆听中" : "未连接"}
+                  </span>
+                  <SimpleTooltip content={providerStatusText}>
+                    {renderProviderStatus("text-right text-ink-3")}
+                  </SimpleTooltip>
+                </div>
+              ) : (
+                <SimpleTooltip content={providerStatusText}>
+                  <div className="flex min-w-0 items-center text-[11px] leading-4 text-ink-2">
+                    {renderProviderStatus("w-full")}
+                  </div>
+                </SimpleTooltip>
+              )}
+              {state.active_provider_ready ? (
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-2">
+                  <span className="keycap max-w-full">
+                    <span className="truncate">{state.config.hotkey.label}</span>
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap">
+                    {isRecording
+                      ? state.config.trigger_mode === "toggle" ? "再按结束" : "松开结束"
+                      : state.config.trigger_mode === "toggle" ? "按一下说话" : "按住说话"}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTab("settings")}
+                  className="mt-2.5 h-7 w-full cursor-default rounded-md bg-acc text-xs font-medium text-on-acc transition-colors hover:bg-acc/90"
+                >
+                  连接服务
+                </button>
+              )}
+            </div>
+          ) : null}
+        </aside>
+
+        {/* Main Content Canvas */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TitleBar />
+          <main className="flex-1 overflow-y-auto px-5 pb-5">
+            {state ? (
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                >
+                  {tab === "history" ? (
+                    <HistoryView
+                      config={state.config}
+                      history={state.history}
+                      onDeleteItem={handleDeleteHistory}
+                      onRepolishItem={handleRepolish}
+                      onRetryItem={handleRetryItem}
+                    />
+                  ) : tab === "dashboard" ? (
+                    <DashboardView
+                      dailyStats={state.daily_stats}
+                      history={state.history}
+                      typingCpm={state.config.typing_cpm ?? null}
+                      onUpdateTypingCpm={(cpm) =>
+                        handleSaveConfig({ ...state.config, typing_cpm: cpm })
+                      }
+                      onOpenHistory={() => setTab("history")}
+                    />
+                  ) : tab === "dictionary" ? (
+                    <DictionaryView
+                      words={state.dictionary}
+                      onAddWords={handleAddWords}
+                      onRemoveWord={handleRemoveWord}
+                    />
+                  ) : (
+                    <SettingsView
+                      config={state.config}
+                      isReady={state.active_provider_ready}
+                      microphones={state.microphones}
+                      defaultPrompts={state.default_prompts}
+                      historyCount={state.history.length}
+                      onSaveConfig={handleSaveConfig}
+                      onClearHistory={handleClearHistory}
+                      onImportBackup={async (json, includeHistory) => {
+                        const next = await importBackup(json, includeHistory);
+                        setState(next);
+                        applyThemeClass(next.config.theme);
+                      }}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            ) : (
+              <div className="flex h-full items-center justify-center text-xs text-ink-3">
+                正在唤醒 NeatSay<span className="ellip"><i /><i /><i /></span>
+              </div>
+            )}
+          </main>
+        </div>
+
+        {toaster}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+export default App;

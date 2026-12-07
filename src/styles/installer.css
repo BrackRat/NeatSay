@@ -1,0 +1,73 @@
+@import "tailwindcss" source(none);
+@source "../InstallerApp.tsx";
+@source "../installer-main.tsx";
+@source "../components/BrandMark.tsx";
+@source "../../installer.html";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Fonts: HarmonyOS Sans (SC) for every word, JetBrains Mono for readouts. */
+@font-face { font-family: "NS Sans"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans SC"), local("HarmonyOS_Sans_SC_Regular"), url("../assets/fonts/HarmonyOS_Sans_SC_Regular.ttf") format("truetype"); }
+@font-face { font-family: "NS Sans"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans SC Medium"), local("HarmonyOS_Sans_SC_Medium"), url("../assets/fonts/HarmonyOS_Sans_SC_Medium.ttf") format("truetype"); }
+@font-face { font-family: "NS Sans"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans SC Bold"), local("HarmonyOS_Sans_SC_Bold"), url("../assets/fonts/HarmonyOS_Sans_SC_Bold.ttf") format("truetype"); }
+@font-face { font-family: "NS Latin"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans"), local("HarmonyOS_Sans_Regular"), url("../assets/fonts/HarmonyOS_Sans_Regular.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Latin"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans Medium"), local("HarmonyOS_Sans_Medium"), url("../assets/fonts/HarmonyOS_Sans_Medium.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Latin"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans Bold"), local("HarmonyOS_Sans_Bold"), url("../assets/fonts/HarmonyOS_Sans_Bold.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Mono"; font-weight: 100 800; font-display: swap; src: url("../assets/fonts/JetBrainsMono-Variable.ttf") format("truetype"); }
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-mod: var(--mod);
+  --color-mod-2: var(--mod-2);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+  --color-acc: var(--acc);
+  --color-on-acc: var(--on-acc);
+  --color-err: var(--err);
+  --color-brand: var(--acc);
+  --color-brand-foreground: var(--on-acc);
+
+  --font-sans: "NS Latin", "NS Sans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "NS Mono", "JetBrains Mono", "Cascadia Mono", Consolas, "NS Sans", "HarmonyOS Sans SC", "Microsoft YaHei UI", ui-monospace, monospace;
+}
+
+:root,
+.dark {
+  color-scheme: dark;
+  --bg: #0A0A0B;
+  --mod: #161618;
+  --mod-2: #1E1E21;
+  --line: #262629;
+  --line-2: #3A3A3F;
+  --ink: #F2F2F0;
+  --ink-2: #B4B4B8;
+  --ink-3: #8A8A90;
+  --ink-4: #4A4A50;
+  --acc: #FF6A2B;
+  --on-acc: #0A0A0B;
+  --err: #FF5A5F;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum";
+  user-select: none;
+}

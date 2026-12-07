@@ -1,0 +1,986 @@
+use super::HotkeyEvent;
+use crate::models::{HotkeyBinding, TriggerMode};
+use std::os::windows::process::CommandExt;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::WebviewWindow;
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_RCONTROL,
+    VK_RMENU, VK_RSHIFT, VK_SHIFT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, GWL_EXSTYLE,
+    HC_ACTION, HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG, SPI_GETWORKAREA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HOOK_REFRESH_MS: u32 = 3000;
+const PAUSE_MAX: Duration = Duration::from_secs(20);
+/// Covers Windows' max 1000 ms repeat delay while recovering quickly from missed key-ups.
+const SWALLOWED_REPEAT_WINDOW_MS: u32 = 1200;
+const NEATSAY_EXTRA_INFO: usize = 0x4E53_5631; // "NSV1"
+
+struct KeyBitset([AtomicU64; 4]);
+
+impl KeyBitset {
+    fn new() -> Self {
+        Self([
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+        ])
+    }
+
+    fn set(&self, vk: u32) {
+        if vk < 256 {
+            let word = (vk / 64) as usize;
+            let bit = 1_u64 << (vk % 64);
+            self.0[word].fetch_or(bit, Ordering::SeqCst);
+        }
+    }
+
+    fn clear(&self, vk: u32) {
+        if vk < 256 {
+            let word = (vk / 64) as usize;
+            let bit = 1_u64 << (vk % 64);
+            self.0[word].fetch_and(!bit, Ordering::SeqCst);
+        }
+    }
+
+    fn clear_and_was_set(&self, vk: u32) -> bool {
+        if vk >= 256 {
+            return false;
+        }
+        let word = (vk / 64) as usize;
+        let bit = 1_u64 << (vk % 64);
+        let prev = self.0[word].fetch_and(!bit, Ordering::SeqCst);
+        (prev & bit) != 0
+    }
+
+    fn is_down(&self, vk: u32) -> bool {
+        if vk >= 256 {
+            return false;
+        }
+        let word = (vk / 64) as usize;
+        let bit = 1_u64 << (vk % 64);
+        (self.0[word].load(Ordering::SeqCst) & bit) != 0
+    }
+
+    fn clear_all(&self) {
+        for word in &self.0 {
+            word.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+struct HookRuntime {
+    keys: Mutex<Vec<u32>>,
+    mode: Mutex<TriggerMode>,
+    paused: AtomicBool,
+    active: AtomicBool,
+    pause_gen: AtomicU64,
+    chord_active: AtomicBool,
+    pressed_keys: KeyBitset,
+    swallowed_keys: KeyBitset,
+    swallowed_down_ms: [AtomicU32; 256],
+    tx: mpsc::Sender<HotkeyEvent>,
+}
+
+static HOOK_RUNTIME: OnceLock<Arc<HookRuntime>> = OnceLock::new();
+
+pub struct HotkeyController {
+    runtime: Arc<HookRuntime>,
+}
+
+impl HotkeyController {
+    pub fn update_binding(&self, binding: HotkeyBinding, mode: TriggerMode) {
+        if let Ok(mut k) = self.runtime.keys.lock() {
+            *k = binding.effective_keys();
+        }
+        if let Ok(mut m) = self.runtime.mode.lock() {
+            *m = mode;
+        }
+        self.set_paused(false);
+        self.reset_state();
+    }
+
+    /// Pauses the hotkey while the UI records a new binding. The pause expires on
+    /// its own, so an interrupted capture can never leave the hotkey dead.
+    pub fn set_paused(&self, paused: bool) {
+        let gen = self.runtime.pause_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.runtime.paused.store(paused, Ordering::SeqCst);
+        if paused {
+            self.reset_state();
+            let runtime = self.runtime.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(PAUSE_MAX);
+                if runtime.pause_gen.load(Ordering::SeqCst) == gen {
+                    runtime.paused.store(false, Ordering::SeqCst);
+                }
+            });
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.runtime.paused.load(Ordering::SeqCst)
+    }
+
+    pub fn set_active(&self, active: bool) {
+        self.runtime.active.store(active, Ordering::SeqCst);
+    }
+
+    fn reset_state(&self) {
+        self.runtime.chord_active.store(false, Ordering::SeqCst);
+        self.runtime.pressed_keys.clear_all();
+        self.runtime.swallowed_keys.clear_all();
+    }
+}
+
+pub fn start_hotkey_listener(
+    binding: HotkeyBinding,
+    mode: TriggerMode,
+) -> Result<(HotkeyController, mpsc::Receiver<HotkeyEvent>), String> {
+    let (tx, rx) = mpsc::channel();
+    let runtime = Arc::new(HookRuntime {
+        keys: Mutex::new(binding.effective_keys()),
+        mode: Mutex::new(mode),
+        paused: AtomicBool::new(false),
+        active: AtomicBool::new(false),
+        pause_gen: AtomicU64::new(0),
+        chord_active: AtomicBool::new(false),
+        pressed_keys: KeyBitset::new(),
+        swallowed_keys: KeyBitset::new(),
+        swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
+        tx,
+    });
+    let _ = HOOK_RUNTIME.set(runtime.clone());
+    let diag_tx = runtime.tx.clone();
+    let init_keys = binding.effective_keys();
+
+    std::thread::spawn(move || unsafe {
+        let hmod = GetModuleHandleW(std::ptr::null());
+        let mut hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), hmod, 0);
+        if hook.is_null() {
+            let err = GetLastError();
+            let _ = diag_tx.send(HotkeyEvent::Diag(format!("hook install FAILED err={err}")));
+            eprintln!("Failed to install WH_KEYBOARD_LL hook (err={err})");
+            return;
+        }
+        let _ = diag_tx.send(HotkeyEvent::Diag(format!(
+            "hook installed keys={init_keys:?} mode={mode:?}"
+        )));
+        // Windows silently removes a low-level hook if it is ever slow to answer
+        // (LowLevelHooksTimeout, e.g. under heavy CPU load), after which the hotkey
+        // is dead with no error. Re-install it periodically so that can't stick.
+        // The new hook goes in before the old one comes out, so no key is missed;
+        // chord_active guards against an event being counted twice in between.
+        SetTimer(std::ptr::null_mut(), 0, HOOK_REFRESH_MS, None);
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if msg.message == WM_TIMER {
+                let fresh = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), hmod, 0);
+                if !fresh.is_null() {
+                    UnhookWindowsHookEx(hook);
+                    hook = fresh;
+                } else {
+                    let _ = diag_tx.send(HotkeyEvent::Diag(format!(
+                        "hook refresh FAILED err={}",
+                        GetLastError()
+                    )));
+                }
+                continue;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        UnhookWindowsHookEx(hook);
+    });
+
+    Ok((HotkeyController { runtime }, rx))
+}
+
+unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        if let Some(rt) = HOOK_RUNTIME.get() {
+            let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+            if kb.dwExtraInfo != NEATSAY_EXTRA_INFO {
+                let msg = wparam as u32;
+                let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                let swallow = handle_key_event(rt, kb.vkCode, is_down, is_up, kb.time, |k| {
+                    (GetAsyncKeyState(k as i32) as u16 & 0x8000) != 0
+                });
+                // With a NeatSay window in front, the hook still acts on the key but
+                // lets it through, so the window's own listener (App.tsx →
+                // trigger_webview_hotkey) sees it too; the backend drops whichever of
+                // the two triggers comes second. This keeps the hotkey working in our
+                // own window even if security software hides those keys from the hook,
+                // or if focus sits on the overlay rather than the main window.
+                // Esc stays swallowed: it is only acted on while recording.
+                if swallow
+                    && (kb.vkCode == VK_ESCAPE as u32 || !foreground_is_own_process())
+                {
+                    return 1;
+                }
+            }
+        }
+    }
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+unsafe fn foreground_is_own_process() -> bool {
+    let fg = GetForegroundWindow();
+    if fg.is_null() {
+        return false;
+    }
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(fg, &mut pid);
+    pid != 0 && pid == std::process::id()
+}
+
+fn is_within_repeat_window(last_ms: u32, now_ms: u32) -> bool {
+    now_ms.wrapping_sub(last_ms) <= SWALLOWED_REPEAT_WINDOW_MS
+}
+
+/// Processes one low-level keyboard event and returns `true` if it should be swallowed.
+fn handle_key_event<F>(
+    rt: &HookRuntime,
+    vk: u32,
+    is_down: bool,
+    is_up: bool,
+    time_ms: u32,
+    async_is_down: F,
+) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    if rt.paused.load(Ordering::Relaxed) || (!is_down && !is_up) {
+        return false;
+    }
+
+    let keys = rt.keys.lock().map(|g| g.clone()).unwrap_or_default();
+    let mode = rt.mode.lock().map(|g| *g).unwrap_or(TriggerMode::Hold);
+
+    if is_down {
+        if vk == VK_ESCAPE as u32 && rt.active.load(Ordering::Relaxed) {
+            if !rt.swallowed_keys.is_down(vk) {
+                let _ = rt.tx.send(HotkeyEvent::Cancel);
+            }
+            if (vk as usize) < 256 {
+                rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+            }
+            rt.swallowed_keys.set(vk);
+            return true;
+        }
+
+        // Swallowed keys never update GetAsyncKeyState, so ignore OS auto-repeats
+        // within the repeat window instead of treating them as a fresh press.
+        if rt.swallowed_keys.is_down(vk) {
+            if (vk as usize) < 256
+                && is_within_repeat_window(
+                    rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed),
+                    time_ms,
+                )
+            {
+                rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+                return true;
+            }
+            rt.swallowed_keys.clear(vk);
+        }
+
+        // The async key state is updated after the hook runs, so "up"
+        // here means a fresh press rather than auto-repeat.
+        let fresh = !async_is_down(vk);
+        if fresh && key_belongs_to_chord(&keys, vk) {
+            resync_chord_state(rt, &keys, vk, time_ms, &async_is_down);
+        }
+        rt.pressed_keys.set(vk);
+        if key_belongs_to_chord(&keys, vk)
+            && is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
+        {
+            if !rt.chord_active.swap(true, Ordering::SeqCst) {
+                match mode {
+                    TriggerMode::Hold => {
+                        let _ = rt.tx.send(HotkeyEvent::Start);
+                    }
+                    TriggerMode::Toggle => {
+                        let _ = rt.tx.send(HotkeyEvent::Toggle);
+                    }
+                }
+                if (vk as usize) < 256 {
+                    rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+                }
+                rt.swallowed_keys.set(vk);
+                return true;
+            } else if rt.swallowed_keys.is_down(vk) {
+                return true;
+            } else {
+                let _ = rt.tx.send(HotkeyEvent::Diag(format!(
+                    "drop vk=0x{vk:X} chord_already_active async_down={}",
+                    async_is_down(vk)
+                )));
+            }
+        }
+    }
+
+    if is_up {
+        rt.pressed_keys.clear(vk);
+        if rt.chord_active.load(Ordering::SeqCst)
+            && key_belongs_to_chord(&keys, vk)
+            && !is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
+        {
+            rt.chord_active.store(false, Ordering::SeqCst);
+            if mode == TriggerMode::Hold {
+                let _ = rt.tx.send(HotkeyEvent::Stop);
+            }
+        }
+        if rt.swallowed_keys.clear_and_was_set(vk) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// The hook only knows what it saw. A key-up it missed (focus changes, another
+/// app's hook eating it, a pause in between) would leave a key "held" forever
+/// and the next real press ignored. On every fresh press of a chord key, take
+/// the other chord keys' state from the keyboard itself instead.
+fn resync_chord_state<F>(
+    rt: &HookRuntime,
+    keys: &[u32],
+    vk: u32,
+    now_ms: u32,
+    async_is_down: &F,
+) where
+    F: Fn(u32) -> bool,
+{
+    let mut others_held = false;
+    for &target in keys {
+        let concrete: &[u32] = match target {
+            0x11 => &[0xA2, 0xA3],
+            0x10 => &[0xA0, 0xA1],
+            0x12 => &[0xA4, 0xA5],
+            _ => std::slice::from_ref(&target),
+        };
+        for &k in concrete {
+            if k == vk {
+                continue;
+            }
+            // A key we swallowed never reaches the async state; trust our record
+            // while it is still fresh, otherwise clear the stale swallow.
+            if rt.swallowed_keys.is_down(k) {
+                if (k as usize) < 256
+                    && is_within_repeat_window(
+                        rt.swallowed_down_ms[k as usize].load(Ordering::Relaxed),
+                        now_ms,
+                    )
+                {
+                    others_held = true;
+                    continue;
+                }
+                rt.swallowed_keys.clear(k);
+                rt.pressed_keys.clear(k);
+                continue;
+            }
+            if async_is_down(k) {
+                rt.pressed_keys.set(k);
+                others_held = true;
+            } else {
+                rt.pressed_keys.clear(k);
+            }
+        }
+    }
+    if !others_held {
+        rt.chord_active.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn is_vk_satisfied<F>(vk_target: u32, is_down: F) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    match vk_target {
+        0x11 => is_down(0x11) || is_down(0xA2) || is_down(0xA3), // Generic Ctrl
+        0x10 => is_down(0x10) || is_down(0xA0) || is_down(0xA1), // Generic Shift
+        0x12 => is_down(0x12) || is_down(0xA4) || is_down(0xA5), // Generic Alt
+        exact => is_down(exact),
+    }
+}
+
+pub fn is_chord_satisfied<F>(keys: &[u32], is_down: F) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    !keys.is_empty() && keys.iter().all(|&target| is_vk_satisfied(target, &is_down))
+}
+
+pub fn key_belongs_to_chord(keys: &[u32], vk: u32) -> bool {
+    keys.iter().any(|&target| match target {
+        0x11 => vk == 0x11 || vk == 0xA2 || vk == 0xA3,
+        0x10 => vk == 0x10 || vk == 0xA0 || vk == 0xA1,
+        0x12 => vk == 0x12 || vk == 0xA4 || vk == 0xA5,
+        exact => vk == exact,
+    })
+}
+
+pub fn compute_overlay_rect(
+    work_left: i32,
+    work_top: i32,
+    work_right: i32,
+    work_bottom: i32,
+    desired_w: i32,
+    desired_h: i32,
+) -> (i32, i32, i32, i32) {
+    let avail_w = (work_right - work_left).max(1);
+    let avail_h = (work_bottom - work_top).max(1);
+    let w = desired_w.clamp(1, avail_w);
+    let h = desired_h.clamp(1, avail_h);
+    let x = work_left + (avail_w - w) / 2;
+    let y = work_bottom - h;
+    (x, y, w, h)
+}
+
+unsafe fn active_monitor_work_area() -> Option<RECT> {
+    let fg = GetForegroundWindow();
+    let monitor = if !fg.is_null() {
+        MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+    } else {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) != 0 {
+            MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+        } else {
+            std::ptr::null_mut()
+        }
+    };
+
+    if !monitor.is_null() {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: std::mem::zeroed(),
+            rcWork: std::mem::zeroed(),
+            dwFlags: 0,
+        };
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            return Some(info.rcWork);
+        }
+    }
+
+    let mut work_area: RECT = std::mem::zeroed();
+    if SystemParametersInfoW(
+        SPI_GETWORKAREA,
+        0,
+        &mut work_area as *mut RECT as *mut std::ffi::c_void,
+        0,
+    ) != 0
+    {
+        Some(work_area)
+    } else {
+        None
+    }
+}
+
+pub fn apply_overlay_style_and_position(
+    window: &WebviewWindow,
+    width_logical: f64,
+    _clickable: bool,
+) {
+    // Call show() first so tao's WindowFlags::VISIBLE stays true and uses SW_SHOWNOACTIVATE
+    // (overlay has `"focus": false`). Without this, tao may later hide or re-strip styles.
+    let _ = window.show();
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = raw_hwnd.0 as HWND;
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // Never set WS_EX_LAYERED without SetLayeredWindowAttributes: doing so on Windows
+        // turns a WebView2/DWM window completely invisible. Also clear WS_EX_TRANSPARENT
+        // so the capsule stays clickable and properly composited.
+        let desired = (ex_style
+            | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize)
+            & !((WS_EX_TRANSPARENT | WS_EX_LAYERED) as isize);
+        let style_changed = desired != ex_style;
+        if style_changed {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let desired_w = (width_logical * scale).round() as i32;
+        let desired_h = (100.0 * scale).round() as i32;
+
+        let work_area = active_monitor_work_area();
+        let (x, y, w, h, have_work_area) = if let Some(wa) = work_area {
+            let (rx, ry, rw, rh) =
+                compute_overlay_rect(wa.left, wa.top, wa.right, wa.bottom, desired_w, desired_h);
+            (rx, ry, rw, rh, true)
+        } else {
+            (0, 0, desired_w, desired_h, false)
+        };
+
+        let need_resize = match window.outer_size() {
+            Ok(size) if size.width > 0 && size.height > 0 => {
+                size.width as i32 != w || size.height as i32 != h
+            }
+            _ => true,
+        };
+
+        let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        if !need_resize {
+            flags |= SWP_NOSIZE;
+        }
+        if !have_work_area {
+            flags |= SWP_NOMOVE;
+        }
+        if style_changed {
+            flags |= SWP_FRAMECHANGED;
+        }
+
+        // Do NOT pass SWP_NOZORDER so HWND_TOPMOST always promotes the overlay on top.
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            if need_resize { w } else { 0 },
+            if need_resize { h } else { 0 },
+            flags,
+        );
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+pub fn ensure_overlay_topmost(window: &WebviewWindow) {
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = raw_hwnd.0 as HWND;
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+pub fn hide_overlay_window(window: &WebviewWindow) {
+    let _ = window.hide();
+    if let Ok(raw_hwnd) = window.hwnd() {
+        let hwnd = raw_hwnd.0 as HWND;
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+/// Pastes `text` into the focused app via a temporary clipboard swap, then puts the
+/// user's original clipboard back — every format (images, files, rich text), not
+/// just plain text. The temporary text is flagged so Windows clipboard history
+/// (Win+V) and cloud clipboard never record it.
+pub fn paste_text_preserving_clipboard(text: &str) -> Result<(), String> {
+    let previous = clipboard_raw::snapshot();
+    clipboard_raw::write_text_private(text)?;
+    let our_seq = unsafe { GetClipboardSequenceNumber() };
+
+    // Wait briefly for user's trigger modifiers (e.g. Right Ctrl + Right Shift) to be released
+    // so Ctrl+V is never accidentally sent as Ctrl+Shift+V.
+    wait_modifiers_released(Duration::from_millis(220));
+    std::thread::sleep(Duration::from_millis(25));
+    send_ctrl_v();
+
+    std::thread::spawn(move || {
+        // Give slower targets (Office, Electron, terminals) time to read the clipboard.
+        std::thread::sleep(Duration::from_millis(600));
+        // If anything else wrote to the clipboard since our write (e.g. the user copied
+        // something), leave it alone.
+        if unsafe { GetClipboardSequenceNumber() } == our_seq {
+            clipboard_raw::restore(&previous);
+        }
+    });
+    Ok(())
+}
+
+mod clipboard_raw {
+    use std::ptr::null_mut;
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard,
+        RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
+
+    const CF_UNICODETEXT: u32 = 13;
+    // Formats whose handles are GDI objects rather than HGLOBAL memory; Windows
+    // synthesizes them from CF_DIB / CF_TEXT etc. so skipping them loses nothing.
+    const NON_HGLOBAL_FORMATS: [u32; 8] = [2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E];
+
+    pub struct Snapshot(Vec<(u32, Vec<u8>)>);
+
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe {
+                CloseClipboard();
+            }
+        }
+    }
+
+    fn open() -> Option<Guard> {
+        // Another process may hold the clipboard briefly; retry for ~300ms.
+        for _ in 0..20 {
+            if unsafe { OpenClipboard(null_mut()) } != 0 {
+                return Some(Guard);
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        None
+    }
+
+    fn register(name: &str) -> u32 {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { RegisterClipboardFormatW(wide.as_ptr()) }
+    }
+
+    unsafe fn set_bytes(format: u32, bytes: &[u8]) -> bool {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+        if hmem.is_null() {
+            return false;
+        }
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            GlobalFree(hmem);
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        GlobalUnlock(hmem);
+        if SetClipboardData(format, hmem).is_null() {
+            GlobalFree(hmem);
+            return false;
+        }
+        true
+    }
+
+    /// Marks the current clipboard content as transient so it stays out of
+    /// Win+V history, cloud clipboard and clipboard-monitoring tools.
+    unsafe fn mark_private() {
+        let zero = 0u32.to_ne_bytes();
+        set_bytes(
+            register("ExcludeClipboardContentFromMonitorProcessing"),
+            &zero,
+        );
+        set_bytes(register("CanIncludeInClipboardHistory"), &zero);
+        set_bytes(register("CanUploadToCloudClipboard"), &zero);
+    }
+
+    pub fn snapshot() -> Snapshot {
+        let mut out = Vec::new();
+        let Some(_guard) = open() else {
+            return Snapshot(out);
+        };
+        unsafe {
+            let mut format = EnumClipboardFormats(0);
+            while format != 0 {
+                if !NON_HGLOBAL_FORMATS.contains(&format) {
+                    let handle = GetClipboardData(format);
+                    if !handle.is_null() {
+                        let size = GlobalSize(handle);
+                        let ptr = GlobalLock(handle) as *const u8;
+                        if !ptr.is_null() {
+                            out.push((format, std::slice::from_raw_parts(ptr, size).to_vec()));
+                            GlobalUnlock(handle);
+                        }
+                    }
+                }
+                format = EnumClipboardFormats(format);
+            }
+        }
+        Snapshot(out)
+    }
+
+    pub fn write_text_private(text: &str) -> Result<(), String> {
+        let _guard = open().ok_or_else(|| "剪贴板被其他程序占用".to_string())?;
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes =
+            unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+        unsafe {
+            EmptyClipboard();
+            if !set_bytes(CF_UNICODETEXT, bytes) {
+                return Err("写入剪贴板失败".to_string());
+            }
+            mark_private();
+        }
+        Ok(())
+    }
+
+    pub fn restore(snapshot: &Snapshot) {
+        let Some(_guard) = open() else {
+            return;
+        };
+        unsafe {
+            EmptyClipboard();
+            for (format, bytes) in &snapshot.0 {
+                set_bytes(*format, bytes);
+            }
+            // Restoring the user's own content must not create a duplicate history entry.
+            mark_private();
+        }
+    }
+}
+
+fn wait_modifiers_released(max_wait: Duration) {
+    let start = Instant::now();
+    let mods: [VIRTUAL_KEY; 9] = [
+        VK_CONTROL,
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_SHIFT,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_MENU,
+        VK_LMENU,
+        VK_RMENU,
+    ];
+    while start.elapsed() < max_wait {
+        let any_down = unsafe {
+            mods.iter()
+                .any(|&vk| (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0)
+        };
+        if !any_down {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn send_ctrl_v() {
+    const VK_V: VIRTUAL_KEY = 0x56;
+    let inputs = [
+        key_input(VK_CONTROL, 0),
+        key_input(VK_V, 0),
+        key_input(VK_V, KEYEVENTF_KEYUP),
+        key_input(VK_CONTROL, KEYEVENTF_KEYUP),
+    ];
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        );
+    }
+}
+
+fn key_input(vk: VIRTUAL_KEY, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: NEATSAY_EXTRA_INFO,
+            },
+        },
+    }
+}
+
+fn autostart_command(exe: &std::path::Path) -> String {
+    format!("\"{}\" --autostart", exe.display())
+}
+
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| format!("读取程序路径失败: {e}"))?;
+        let cmd = autostart_command(&exe);
+        let output = std::process::Command::new("reg")
+            .args([
+                "add", run_key, "/v", "NeatSay", "/t", "REG_SZ", "/d", &cmd, "/f",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("设置开机自启失败: {e}"))?;
+        if !output.status.success() {
+            return Err("写入开机自启注册表失败".to_string());
+        }
+    } else {
+        let _ = std::process::Command::new("reg")
+            .args(["delete", run_key, "/v", "NeatSay", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_key_chord_supports_right_ctrl_plus_right_shift() {
+        let chord = vec![0xA3_u32, 0xA1_u32]; // Right Ctrl + Right Shift
+        let pressed = KeyBitset::new();
+
+        // Only Right Ctrl -> not satisfied
+        pressed.set(0xA3);
+        assert!(!is_chord_satisfied(&chord, |k| pressed.is_down(k)));
+
+        // Left Shift + Right Ctrl -> still not satisfied (side-specific!)
+        pressed.set(0xA0);
+        assert!(!is_chord_satisfied(&chord, |k| pressed.is_down(k)));
+
+        // Add Right Shift -> satisfied
+        pressed.set(0xA1);
+        assert!(is_chord_satisfied(&chord, |k| pressed.is_down(k)));
+        assert!(key_belongs_to_chord(&chord, 0xA3));
+        assert!(key_belongs_to_chord(&chord, 0xA1));
+        assert!(!key_belongs_to_chord(&chord, 0xA0));
+
+        // Release Right Ctrl -> no longer satisfied
+        pressed.clear(0xA3);
+        assert!(!is_chord_satisfied(&chord, |k| pressed.is_down(k)));
+    }
+
+    #[test]
+    fn generic_alt_plus_space_matches_either_alt() {
+        let chord = vec![0x12_u32, 0x20_u32]; // Generic Alt + Space
+        let pressed = KeyBitset::new();
+        pressed.set(0xA4); // Left Alt
+        pressed.set(0x20); // Space
+        assert!(is_chord_satisfied(&chord, |k| pressed.is_down(k)));
+        assert!(key_belongs_to_chord(&chord, 0xA5));
+    }
+
+    #[test]
+    fn autostart_command_quotes_exe_and_appends_flag() {
+        let cmd = autostart_command(std::path::Path::new(r"C:\Program Files\NeatSay\neatsay.exe"));
+        assert_eq!(cmd, "\"C:\\Program Files\\NeatSay\\neatsay.exe\" --autostart");
+    }
+
+    #[test]
+    fn compute_overlay_rect_handles_primary_negative_monitor_and_clamping() {
+        // Primary 1920x1040 work area
+        assert_eq!(
+            compute_overlay_rect(0, 0, 1920, 1040, 360, 100),
+            (780, 940, 360, 100)
+        );
+        // Secondary monitor to the left with negative X coordinates
+        assert_eq!(
+            compute_overlay_rect(-1920, 0, 0, 1080, 640, 100),
+            (-1280, 980, 640, 100)
+        );
+        // Narrow display clamps width/height cleanly
+        assert_eq!(
+            compute_overlay_rect(0, 0, 480, 80, 640, 100),
+            (0, 0, 480, 80)
+        );
+    }
+
+    fn test_runtime(
+        keys: Vec<u32>,
+        mode: TriggerMode,
+    ) -> (HotkeyController, mpsc::Receiver<HotkeyEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let runtime = Arc::new(HookRuntime {
+            keys: Mutex::new(keys),
+            mode: Mutex::new(mode),
+            paused: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            pause_gen: AtomicU64::new(0),
+            chord_active: AtomicBool::new(false),
+            pressed_keys: KeyBitset::new(),
+            swallowed_keys: KeyBitset::new(),
+            swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
+            tx,
+        });
+        (HotkeyController { runtime }, rx)
+    }
+
+    #[test]
+    fn swallowed_right_ctrl_autorepeat_does_not_double_toggle() {
+        let (ctrl, rx) = test_runtime(vec![0xA3], TriggerMode::Toggle);
+        let rt = &ctrl.runtime;
+
+        // Initial press at t=1000 is swallowed, so async state stays false.
+        assert!(handle_key_event(rt, 0xA3, true, false, 1000, |_| false));
+        // OS auto-repeats while held: must be swallowed without re-triggering Toggle.
+        for t in [1500, 1530, 1560] {
+            assert!(handle_key_event(rt, 0xA3, true, false, t, |_| false));
+        }
+        // Release is also swallowed.
+        assert!(handle_key_event(rt, 0xA3, false, true, 1600, |_| false));
+        // Second real press toggles again.
+        assert!(handle_key_event(rt, 0xA3, true, false, 1700, |_| false));
+
+        let events: Vec<HotkeyEvent> = rx.try_iter().collect();
+        assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
+    }
+
+    #[test]
+    fn swallowed_right_ctrl_recovers_after_missed_keyup() {
+        let (ctrl, rx) = test_runtime(vec![0xA3], TriggerMode::Toggle);
+        let rt = &ctrl.runtime;
+
+        assert!(handle_key_event(rt, 0xA3, true, false, 1000, |_| false));
+        // Key-up missed; next press arrives past SWALLOWED_REPEAT_WINDOW_MS.
+        assert!(handle_key_event(rt, 0xA3, true, false, 3000, |_| false));
+
+        let events: Vec<HotkeyEvent> = rx.try_iter().collect();
+        assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
+    }
+
+    #[test]
+    fn update_binding_unpauses_hotkey_immediately() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Toggle);
+        ctrl.set_paused(true);
+        assert!(ctrl.is_paused());
+        assert!(!handle_key_event(&ctrl.runtime, 0xA3, true, false, 1000, |_| false));
+        assert!(rx.try_iter().next().is_none());
+
+        ctrl.update_binding(
+            HotkeyBinding {
+                keys: vec![0xA3],
+                vk_code: 0xA3,
+                ctrl: false,
+                alt: false,
+                shift: false,
+                label: "右 Ctrl".to_string(),
+            },
+            TriggerMode::Toggle,
+        );
+        assert!(!ctrl.is_paused());
+
+        assert!(handle_key_event(&ctrl.runtime, 0xA3, true, false, 1100, |_| false));
+        let events: Vec<HotkeyEvent> = rx.try_iter().collect();
+        assert_eq!(events, vec![HotkeyEvent::Toggle]);
+    }
+}
