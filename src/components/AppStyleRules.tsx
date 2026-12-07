@@ -1,6 +1,6 @@
 import * as React from "react";
 import { setAppRule } from "@/lib/appRules";
-import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
+import { styleName } from "@/lib/styleLibrary";
 import { listRecentApps } from "@/lib/tauri";
 import type { AppConfig, AppIdentity, PolishStyle } from "@/lib/types";
 import { Select } from "@/components/ui/select";
@@ -31,7 +31,7 @@ export function AppStyleRules({
 
   const styleOptions = [
     { value: FOLLOW_DEFAULT, label: "跟随默认" },
-    ...ALL_POLISH_STYLES.map((s) => ({ value: s, label: styleTitle(s, config.custom_style_name) })),
+    ...config.styles.map((s) => ({ value: s.id, label: styleName(config.styles, s.id) })),
   ];
   const addable = recent.filter((a) => !rules.some((r) => r.exe === a.exe));
   const icons = useAppIcons([...rules.map((r) => r.exe), ...recent.map((a) => a.exe)]);

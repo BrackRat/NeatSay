@@ -5,6 +5,7 @@ import {
   ChartBar,
   ClockCounterClockwise,
   GearSix,
+  PaintBrushBroad,
   type Icon,
 } from "@phosphor-icons/react";
 import { Toaster, toast } from "sonner";
@@ -15,6 +16,7 @@ import { HistoryView } from "@/components/HistoryView";
 import { OnboardingView } from "@/components/OnboardingView";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { SettingsView } from "@/components/SettingsView";
+import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
 import { SimpleTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -49,7 +51,8 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type NavTab = "history" | "dashboard" | "dictionary" | "settings";
+type NavTab = "history" | "dashboard" | "dictionary" | "styles" | "settings";
+const NAV_TABS: NavTab[] = ["history", "dashboard", "dictionary", "styles", "settings"];
 
 function applyThemeClass(theme: ThemeMode) {
   const root = document.documentElement;
@@ -83,6 +86,7 @@ export function App() {
     let unlistenToast: (() => void) | undefined;
     let unlistenRecording: (() => void) | undefined;
     let unlistenConfig: (() => void) | undefined;
+    let unlistenNavigate: (() => void) | undefined;
 
     listenEvent<HistoryItem[]>("history-updated", (items) => {
       setState((prev) => (prev ? { ...prev, history: items } : prev));
@@ -114,8 +118,16 @@ export function App() {
       unlistenConfig = fn;
     });
 
+    // The tray's "管理风格…" opens a tab.
+    listenEvent<string>("navigate", (target) => {
+      if ((NAV_TABS as string[]).includes(target)) setTab(target as NavTab);
+    }).then((fn) => {
+      unlistenNavigate = fn;
+    });
+
     return () => {
       unlistenConfig?.();
+      unlistenNavigate?.();
       unlistenHistory?.();
       unlistenStats?.();
       unlistenToast?.();
@@ -266,6 +278,7 @@ export function App() {
     { id: "dashboard", label: "统计", icon: ChartBar },
     { id: "history", label: "记录", icon: ClockCounterClockwise },
     { id: "dictionary", label: "词典", icon: BookBookmark },
+    { id: "styles", label: "风格", icon: PaintBrushBroad },
     { id: "settings", label: "设置", icon: GearSix },
   ];
 
@@ -465,12 +478,18 @@ export function App() {
                       onAddWords={handleAddWords}
                       onRemoveWord={handleRemoveWord}
                     />
+                  ) : tab === "styles" ? (
+                    <StylesView
+                      config={state.config}
+                      defaultPrompts={state.default_prompts}
+                      onSaveConfig={handleSaveConfig}
+                      onOpenSettings={() => setTab("settings")}
+                    />
                   ) : (
                     <SettingsView
                       config={state.config}
                       isReady={state.active_provider_ready}
                       microphones={state.microphones}
-                      defaultPrompts={state.default_prompts}
                       historyCount={state.history.length}
                       onSaveConfig={handleSaveConfig}
                       onClearHistory={handleClearHistory}
