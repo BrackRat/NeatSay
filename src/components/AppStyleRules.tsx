@@ -41,12 +41,7 @@ export function AppStyleRules({
 
   return (
     <div className="space-y-2.5">
-      <div>
-        <div className="text-xs font-medium text-foreground">按应用</div>
-        <div className="mt-0.5 text-[11px] text-muted-foreground">
-          在这些应用里听写时自动使用对应风格
-        </div>
-      </div>
+      <div className="text-xs font-medium text-foreground">按应用</div>
 
       {rules.map((rule) => (
         <div key={rule.exe} className="flex items-center justify-between gap-3">

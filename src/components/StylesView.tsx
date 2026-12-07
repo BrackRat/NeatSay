@@ -116,10 +116,7 @@ export function StylesView({ config, defaultPrompts, onSaveConfig, onOpenSetting
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={styles.map((s) => s.id)} strategy={rectSortingStrategy}>
           <div className="rounded-2xl border border-dashed border-acc/35 bg-acc-soft/30 p-2.5">
-            <div className="mb-2 flex items-baseline justify-between px-1">
-              <span className="text-[11.5px] font-medium text-ink-2">快捷切换</span>
-              <span className="text-[11px] text-ink-3">胶囊悬停 · 聆听时按 1–4 · 托盘菜单</span>
-            </div>
+            <div className="mb-2 px-1 text-[11.5px] font-medium text-ink-2">快捷切换</div>
             <div className="grid grid-cols-4 gap-2.5">{quick.map((s, i) => card(s, i))}</div>
           </div>
 
@@ -136,8 +133,6 @@ export function StylesView({ config, defaultPrompts, onSaveConfig, onOpenSetting
           </div>
         </SortableContext>
       </DndContext>
-
-      <p className="px-1 text-[11px] text-ink-3">拖动卡片调整顺序，拖进上面的框里就能用 1–4 快速切换。</p>
 
       <AnimatePresence initial={false}>
         {open ? (
@@ -168,10 +163,7 @@ export function StylesView({ config, defaultPrompts, onSaveConfig, onOpenSetting
       )}
 
       <Card className="space-y-2 p-4">
-        <div>
-          <div className="text-xs font-medium text-foreground">补充偏好（可选）</div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">对所有风格都生效</div>
-        </div>
+        <div className="text-xs font-medium text-foreground">补充偏好（可选）</div>
         <Textarea
           value={noteDraft}
           onChange={(e) => setNoteDraft(e.target.value)}
@@ -401,10 +393,8 @@ function StyleEditor({
         aria-label="风格提示词"
         className={cn("leading-relaxed", builtin ? "min-h-[168px] font-mono text-[11.5px]" : "min-h-[120px] text-xs")}
       />
-      {builtin ? (
-        <div className="flex items-center justify-between text-[11px] text-ink-3">
-          <span>{style.prompt.trim() ? "已修改默认提示词" : "这是默认提示词，可以直接修改"}</span>
-          {canReset ? (
+      {canReset ? (
+        <div className="flex justify-end">
             <Button
               variant="outline"
               size="sm"
@@ -418,11 +408,8 @@ function StyleEditor({
             >
               恢复默认
             </Button>
-          ) : null}
         </div>
-      ) : (
-        <div className="text-[11px] text-ink-3">只写你想要的效果就行，NeatSay 会自动加上“只整理、不回答”的保护。</div>
-      )}
+      ) : null}
     </Card>
   );
 }
