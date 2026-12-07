@@ -7,7 +7,6 @@ import {
   EyeSlash,
   Keyboard,
   Microphone,
-  SlidersHorizontal,
   Sparkle,
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
@@ -16,24 +15,18 @@ import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
-import { AppStyleRules } from "@/components/AppStyleRules";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { CollapsibleSection } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import {
   ASR_PROVIDERS,
   DEFAULT_ASR_MODELS,
   DEFAULT_LLM_MODELS,
   LLM_PROVIDERS,
-  CUSTOM_STYLE_DEFAULT_NAME,
-  POLISH_STYLE_OPTIONS,
-  styleTitle,
 } from "@/lib/providers";
 import {
   exportBackup,
@@ -44,7 +37,6 @@ import {
 import type {
   AppConfig,
   BackupBundle,
-  PolishStyle,
   ProviderCredential,
   ProviderId,
   ThemeMode,
@@ -56,7 +48,6 @@ interface SettingsViewProps {
   config: AppConfig;
   isReady: boolean;
   microphones: string[];
-  defaultPrompts: Record<PolishStyle, string>;
   historyCount: number;
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onClearHistory: () => Promise<void>;
@@ -382,7 +373,6 @@ export function SettingsView({
   config,
   isReady,
   microphones: initialMics,
-  defaultPrompts,
   historyCount,
   onSaveConfig,
   onClearHistory,
@@ -398,39 +388,6 @@ export function SettingsView({
     historyCount: number;
   } | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = React.useState(false);
-
-  const [styleNoteDraft, setStyleNoteDraft] = React.useState(
-    config.custom_style_note
-  );
-  const customPromptForStyle =
-    config.custom_style_prompts[config.polish_style] ?? "";
-  const isPromptCustomized = customPromptForStyle.trim().length > 0;
-  const activeDefaultPrompt = defaultPrompts[config.polish_style] ?? "";
-  const [promptDraft, setPromptDraft] = React.useState(
-    isPromptCustomized ? customPromptForStyle : activeDefaultPrompt
-  );
-  const isCustomStyle = config.polish_style === "custom";
-  // Shown as soon as the draft differs, not only after it is saved on blur.
-  const canResetPrompt =
-    !isCustomStyle &&
-    (isPromptCustomized || promptDraft.trim() !== activeDefaultPrompt.trim());
-  const [customNameDraft, setCustomNameDraft] = React.useState(
-    config.custom_style_name
-  );
-
-  React.useEffect(() => {
-    setStyleNoteDraft(config.custom_style_note);
-  }, [config.custom_style_note]);
-
-  React.useEffect(() => {
-    setCustomNameDraft(config.custom_style_name);
-  }, [config.custom_style_name]);
-
-  React.useEffect(() => {
-    const override = config.custom_style_prompts[config.polish_style] ?? "";
-    const def = defaultPrompts[config.polish_style] ?? "";
-    setPromptDraft(override.trim().length > 0 ? override : def);
-  }, [config.polish_style, config.custom_style_prompts, defaultPrompts]);
 
   React.useEffect(() => {
     listMicrophones()
@@ -648,7 +605,7 @@ export function SettingsView({
                   聆听时按 1–4 切换润色风格
                 </div>
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  1 轻度清理 · 2 自然书面 · 3 精炼要点 · 4 {styleTitle("custom", config.custom_style_name)}；按键不会输入到其他应用
+                  切换到「风格」页排在前 4 个的风格；按键不会输入到其他应用
                 </div>
               </div>
               <Switch
@@ -683,172 +640,6 @@ export function SettingsView({
             />
           </div>
 
-        </Card>
-      </section>
-
-      {/* 3. 润色风格 */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <SlidersHorizontal size={16} className="text-ink-3" />
-          <h2 className="text-sm font-semibold">润色风格</h2>
-        </div>
-
-        <Card className="p-4 space-y-3.5">
-          <div className="grid gap-2.5 sm:grid-cols-4">
-            {POLISH_STYLE_OPTIONS.map((opt) => {
-              const selected = config.polish_style === opt.id;
-              const modified = Boolean(config.custom_style_prompts[opt.id]?.trim());
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() =>
-                    onSaveConfig({ ...config, polish_style: opt.id })
-                  }
-                  className={cn(
-                    "flex cursor-default flex-col items-start rounded-lg border p-3 text-left transition-all",
-                    selected
-                      ? "border-acc bg-mod-2 shadow-[inset_0_0_0_1px_var(--acc)]"
-                      : "border-border bg-background/50 hover:bg-accent/45"
-                  )}
-                >
-                  <span className="flex w-full items-baseline justify-between gap-1.5">
-                    <span className="text-xs font-semibold text-foreground">
-                      {opt.title}
-                    </span>
-                    {modified ? (
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        已修改
-                      </span>
-                    ) : null}
-                  </span>
-                  <div className="mt-2.5 w-full rounded-lg border border-border/60 bg-card/85 p-2 text-[10.5px] leading-relaxed text-foreground/85">
-                    <div className="line-clamp-1 text-muted-foreground line-through decoration-muted-foreground/40">
-                      {opt.exampleBefore}
-                    </div>
-                    <div className="mt-1 whitespace-pre-line font-medium text-foreground">
-                      {opt.exampleAfter}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-            <CustomStyleCard
-              name={styleTitle("custom", config.custom_style_name)}
-              prompt={config.custom_style_prompts.custom ?? ""}
-              selected={isCustomStyle}
-              onSelect={() => onSaveConfig({ ...config, polish_style: "custom" })}
-            />
-          </div>
-
-          {isCustomStyle ? (
-            <div className="space-y-2.5">
-              <Input
-                value={customNameDraft}
-                maxLength={12}
-                onChange={(e) => setCustomNameDraft(e.target.value)}
-                onBlur={() => {
-                  const name = customNameDraft.trim();
-                  if (name !== config.custom_style_name) {
-                    onSaveConfig({ ...config, custom_style_name: name });
-                  }
-                }}
-                placeholder={CUSTOM_STYLE_DEFAULT_NAME}
-                aria-label="自定义风格名称"
-                className="h-9 text-xs"
-              />
-              <Textarea
-                value={promptDraft}
-                onChange={(e) => setPromptDraft(e.target.value)}
-                onBlur={() => {
-                  const nextMap = { ...config.custom_style_prompts };
-                  if (promptDraft.trim()) {
-                    nextMap.custom = promptDraft;
-                  } else {
-                    delete nextMap.custom;
-                  }
-                  if ((config.custom_style_prompts.custom ?? "") !== (nextMap.custom ?? "")) {
-                    onSaveConfig({ ...config, custom_style_prompts: nextMap });
-                  }
-                }}
-                placeholder="描述你想要的整理方式，比如：整理成礼貌的邮件，称呼用“您”"
-                aria-label="自定义风格提示词"
-                className="min-h-[120px] text-xs leading-relaxed"
-              />
-            </div>
-          ) : (
-          <CollapsibleSection
-            title={`查看 / 编辑「${styleTitle(config.polish_style, config.custom_style_name)}」提示词${isPromptCustomized ? "（已修改）" : ""}`}
-          >
-            <div className="space-y-2.5">
-              <Textarea
-                value={promptDraft}
-                onChange={(e) => setPromptDraft(e.target.value)}
-                onBlur={() => {
-                  const trimmed = promptDraft.trim();
-                  const nextMap = { ...config.custom_style_prompts };
-                  if (!trimmed || trimmed === activeDefaultPrompt.trim()) {
-                    delete nextMap[config.polish_style];
-                  } else {
-                    nextMap[config.polish_style] = promptDraft;
-                  }
-                  onSaveConfig({
-                    ...config,
-                    custom_style_prompts: nextMap,
-                  });
-                }}
-                className="min-h-[168px] font-mono text-[11.5px] leading-relaxed"
-              />
-              {canResetPrompt ? (
-                <div className="flex justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    // Fire before the textarea's blur-save so the reset wins.
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      const nextMap = { ...config.custom_style_prompts };
-                      delete nextMap[config.polish_style];
-                      setPromptDraft(activeDefaultPrompt);
-                      onSaveConfig({
-                        ...config,
-                        custom_style_prompts: nextMap,
-                      });
-                      toast.success("已恢复该风格默认提示词");
-                    }}
-                  >
-                    恢复默认
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          </CollapsibleSection>
-          )}
-
-          <CollapsibleSection
-            title="补充偏好说明（可选）"
-          >
-            <Textarea
-              value={styleNoteDraft}
-              onChange={(e) => setStyleNoteDraft(e.target.value)}
-              onBlur={() => {
-                if (styleNoteDraft !== config.custom_style_note) {
-                  onSaveConfig({
-                    ...config,
-                    custom_style_note: styleNoteDraft,
-                  });
-                }
-              }}
-              placeholder="如：中英文之间加空格"
-              className="min-h-[70px] text-xs"
-            />
-          </CollapsibleSection>
-
-          {config.skip_polish ? null : (
-            <div className="border-t border-border/60 pt-3.5">
-              <AppStyleRules config={config} onSaveConfig={onSaveConfig} />
-            </div>
-          )}
         </Card>
       </section>
 
@@ -1097,37 +888,3 @@ export function SettingsView({
 }
 
 /** The single user-written style: shows its name and the first line of its prompt. */
-function CustomStyleCard({
-  name,
-  prompt,
-  selected,
-  onSelect,
-}: {
-  name: string;
-  prompt: string;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const firstLine = prompt.trim().split("\n")[0]?.trim() ?? "";
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={cn(
-        "flex cursor-default flex-col items-start rounded-lg border p-3 text-left transition-all",
-        selected
-          ? "border-acc bg-mod-2 shadow-[inset_0_0_0_1px_var(--acc)]"
-          : "border-dashed border-border bg-background/50 hover:bg-accent/45"
-      )}
-    >
-      <span className="w-full truncate text-xs font-semibold text-foreground">{name}</span>
-      <div className="mt-2.5 w-full flex-1 rounded-lg border border-border/60 bg-card/85 p-2 text-[10.5px] leading-relaxed">
-        {firstLine ? (
-          <div className="line-clamp-3 text-foreground/85">{firstLine}</div>
-        ) : (
-          <div className="text-muted-foreground">还没写，选中后在下方编辑</div>
-        )}
-      </div>
-    </button>
-  );
-}

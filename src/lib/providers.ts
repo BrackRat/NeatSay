@@ -207,6 +207,7 @@ export const ALL_PROVIDER_LABELS: Record<ProviderId, string> = {
   custom: "自定义接口",
 };
 
+/** Card copy for the built-in styles. */
 export interface PolishStyleOption {
   id: PolishStyle;
   title: string;
@@ -237,20 +238,6 @@ export const POLISH_STYLE_OPTIONS: PolishStyleOption[] = [
     exampleBefore: "今天主要两件事，第一先把登录接口修好，第二记得发测试包。",
     exampleAfter: "今日重点：\n1. 修复登录接口\n2. 发送测试包",
   },
-];
-
-export const CUSTOM_STYLE_DEFAULT_NAME = "自定义";
-
-/** Name shown for a style; the custom style shows the user's own name. */
-export function styleTitle(style: PolishStyle, customStyleName: string): string {
-  if (style === "custom") return customStyleName.trim() || CUSTOM_STYLE_DEFAULT_NAME;
-  return POLISH_STYLE_OPTIONS.find((s) => s.id === style)?.title ?? "自然书面";
-}
-
-/** Every style in display order: the three presets, then the custom one. */
-export const ALL_POLISH_STYLES: PolishStyle[] = [
-  ...POLISH_STYLE_OPTIONS.map((o) => o.id),
-  "custom",
 ];
 
 export const PRESET_HOTKEYS: HotkeyBinding[] = [

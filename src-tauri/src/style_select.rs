@@ -20,7 +20,7 @@ pub fn resolve_style(
     default: PolishStyle,
 ) -> (PolishStyle, StyleSource) {
     app.and_then(|a| rules.iter().find(|r| r.exe == a.exe))
-        .map(|r| (r.style, StyleSource::App))
+        .map(|r| (r.style.clone(), StyleSource::App))
         .unwrap_or((default, StyleSource::Default))
 }
 
@@ -85,13 +85,11 @@ pub fn upsert_rule(rules: &mut Vec<AppStyleRule>, app: &AppIdentity, style: Poli
     }
 }
 
-/// Main-row digit keys 1-4; numpad and other keys are not style keys.
-pub fn digit_vk_to_style(vk: u32) -> Option<PolishStyle> {
+/// Main-row digit keys 1-4 as a 0-based quick-switch slot; numpad and other
+/// keys are not style keys.
+pub fn digit_vk_to_slot(vk: u32) -> Option<usize> {
     match vk {
-        0x31 => Some(PolishStyle::Light),
-        0x32 => Some(PolishStyle::Natural),
-        0x33 => Some(PolishStyle::Concise),
-        0x34 => Some(PolishStyle::Custom),
+        0x31..=0x34 => Some((vk - 0x31) as usize),
         _ => None,
     }
 }
@@ -207,13 +205,13 @@ mod tests {
 
     #[test]
     fn digit_mapping() {
-        assert_eq!(digit_vk_to_style(0x31), Some(PolishStyle::Light));
-        assert_eq!(digit_vk_to_style(0x32), Some(PolishStyle::Natural));
-        assert_eq!(digit_vk_to_style(0x33), Some(PolishStyle::Concise));
-        assert_eq!(digit_vk_to_style(0x34), Some(PolishStyle::Custom));
-        assert_eq!(digit_vk_to_style(0x30), None);
-        assert_eq!(digit_vk_to_style(0x35), None);
-        assert_eq!(digit_vk_to_style(0x61), None);
+        assert_eq!(digit_vk_to_slot(0x31), Some(0));
+        assert_eq!(digit_vk_to_slot(0x32), Some(1));
+        assert_eq!(digit_vk_to_slot(0x33), Some(2));
+        assert_eq!(digit_vk_to_slot(0x34), Some(3));
+        assert_eq!(digit_vk_to_slot(0x30), None);
+        assert_eq!(digit_vk_to_slot(0x35), None);
+        assert_eq!(digit_vk_to_slot(0x61), None);
     }
 
     fn item(id: &str, exe: Option<&str>) -> HistoryItem {
@@ -230,6 +228,7 @@ mod tests {
             error_message: None,
             app_exe: exe.map(String::from),
             app_name: exe.map(|e| e.trim_end_matches(".exe").to_string()),
+            style_name: None,
         }
     }
 

@@ -3,7 +3,7 @@ import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
 import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
-import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
+import { quickStyles, styleName as nameOf } from "@/lib/styleLibrary";
 import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint } from "@/lib/styleChip";
 import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
@@ -107,7 +107,7 @@ export function OverlayApp() {
   const [copied, setCopied] = React.useState(false);
   const [canvasW, setCanvasW] = React.useState(114);
   const [canvasOpen, setCanvasOpen] = React.useState(false);
-  const [config, setConfig] = React.useState<Pick<AppConfig, "custom_style_name" | "style_hotkeys_enabled"> | null>(null);
+  const [config, setConfig] = React.useState<Pick<AppConfig, "styles" | "style_hotkeys_enabled"> | null>(null);
   const [picker, dispatchPicker] = React.useReducer(pickerReducer, CLOSED_PICKER);
   const pickerOpen = picker.open;
   const closeTimer = React.useRef(0);
@@ -242,7 +242,7 @@ export function OverlayApp() {
     };
   }, []);
 
-  // Custom style name and the digit-key setting, for the style picker.
+  // The style library and the digit-key setting, for the style picker.
   React.useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
@@ -373,16 +373,16 @@ export function OverlayApp() {
   };
 
   const label = state === "hidden" ? "" : state === "error" ? payload.error ?? LABEL.error : LABEL[state];
-  const customName = config?.custom_style_name ?? "";
+  const library = config?.styles ?? [];
   const styleShown = !!payload.style && (state === "listening" || state === "polishing");
   const locked = !!payload.style_locked || state !== "listening";
-  const styleName = payload.style ? payload.style_label ?? styleTitle(payload.style, customName) : "";
+  const styleName = payload.style ? payload.style_label ?? nameOf(library, payload.style) : "";
   // Just the style name: an app or icon beside it makes the chip busier than it helps.
   const chip = styleName;
   const offer = offerText(styleName, payload.app_name ?? "", !!payload.app_icon);
   const pickStyle = (style: PolishStyle) => {
     if (!isTauriRuntime()) {
-      setPayload((p) => ({ ...p, style, style_label: styleTitle(style, customName), style_source: "manual" }));
+      setPayload((p) => ({ ...p, style, style_label: nameOf(library, style), style_source: "manual" }));
     } else {
       void selectDictationStyle(style);
     }
@@ -532,7 +532,8 @@ export function OverlayApp() {
             onMouseLeave={() => pickerEvent("leave")}
           >
             {pickerOpen && !locked ? (
-              ALL_POLISH_STYLES.map((s, i) => (
+              // Only the quick-switch styles: the same four as keys 1–4 and the tray.
+              quickStyles(library).map((s, i) => (
                 <button
                   key={s}
                   type="button"
@@ -545,7 +546,7 @@ export function OverlayApp() {
                       : "text-[#8A8A90] hover:bg-[#222226] hover:text-[#F2F2F0]"
                   )}
                 >
-                  {styleTitle(s, customName)}
+                  {nameOf(library, s)}
                 </button>
               ))
             ) : (
@@ -574,7 +575,7 @@ export function OverlayApp() {
                 void rememberAppStyle().then(() => setRemembered(true));
               }}
               // The only orange control in the capsule, so it reads as something to click.
-              className="group inline-flex h-7 cursor-pointer items-center rounded-md border border-[#FF6A2B]/70 pl-2 pr-2.5 text-[11.5px] font-medium text-[#FF6A2B] transition-colors hover:border-[#FF6A2B] hover:bg-[#FF6A2B] hover:text-[#111113]"
+              className="group inline-flex h-7 cursor-default items-center rounded-md border border-[#FF6A2B]/70 pl-2 pr-2.5 text-[11.5px] font-medium text-[#FF6A2B] transition-colors hover:border-[#FF6A2B] hover:bg-[#FF6A2B] hover:text-[#111113]"
             >
               <PushPin size={13} weight="fill" className="mr-1.5 shrink-0" />
               {offer.before}
