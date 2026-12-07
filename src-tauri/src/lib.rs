@@ -7,6 +7,7 @@ mod pipeline;
 mod platform;
 mod storage;
 mod style_select;
+mod styles;
 
 use audio::{list_input_devices, AudioRecorder};
 use chrono::{Local, Utc};
@@ -171,8 +172,9 @@ fn apply_history_retention(
 fn save_config(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
-    config: AppConfig,
+    mut config: AppConfig,
 ) -> Result<BootstrapState, String> {
+    styles::normalize(&mut config);
     let (prev_autostart, prev_retention) = {
         let guard = state.config.lock().unwrap();
         (guard.autostart, guard.history_retention_days)
@@ -263,12 +265,13 @@ fn import_backup(
     json: String,
     include_history: bool,
 ) -> Result<BootstrapState, String> {
-    let bundle: BackupBundle =
+    let mut bundle: BackupBundle =
         serde_json::from_str(&json).map_err(|e| format!("备份文件格式无效: {e}"))?;
     if bundle.version < 1 {
         return Err("不支持的备份文件版本".to_string());
     }
 
+    styles::normalize(&mut bundle.config);
     let prev_autostart = state.config.lock().unwrap().autostart;
     if prev_autostart != bundle.config.autostart {
         set_autostart(bundle.config.autostart)?;
@@ -446,7 +449,8 @@ async fn repolish_history_item(
         target_item.polished_text.clone()
     };
 
-    let new_text = pipeline::repolish_text(&config, &dictionary, &source, style).await?;
+    let new_text = pipeline::repolish_text(&config, &dictionary, &source, style.clone()).await?;
+    let style_name = styles::display_name(&config.styles, &style);
 
     let updated = {
         let mut history = state.history.lock().unwrap();
@@ -458,6 +462,7 @@ async fn repolish_history_item(
         }
         item.polished_text = new_text;
         item.style = style;
+        item.style_name = Some(style_name);
         let cloned = item.clone();
         state.storage.save_history(&history)?;
         cloned
@@ -590,8 +595,11 @@ fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, evt: HotkeyE
         HotkeyEvent::Cancel => {
             cancel_active_dictation(app, state);
         }
-        HotkeyEvent::SelectStyle(style) => {
-            apply_dictation_style(app, state, style);
+        HotkeyEvent::SelectSlot(slot) => {
+            let style = styles::quick_slot(&state.config.lock().unwrap().styles, slot);
+            if let Some(style) = style {
+                apply_dictation_style(app, state, style);
+            }
         }
         HotkeyEvent::Diag(_) => {}
     }
@@ -673,7 +681,7 @@ async fn retry_last_dictation(
     let saved = state.last_audio.lock().unwrap().clone();
     let existing_id = state.last_failed_item_id.lock().unwrap().clone();
     if let Some((wav_bytes, duration_ms)) = saved {
-        let default_style = state.config.lock().unwrap().polish_style;
+        let default_style = state.config.lock().unwrap().polish_style.clone();
         let (style, app_id) = state
             .last_dictation
             .lock()
@@ -803,28 +811,66 @@ fn set_overlay_hover(state: State<'_, Arc<SharedState>>, hovering: bool) {
     }
 }
 
-/// Tray menu ids for the "润色风格" submenu.
-fn tray_style_ids() -> [(&'static str, PolishStyle); 4] {
-    [
-        ("style:light", PolishStyle::Light),
-        ("style:natural", PolishStyle::Natural),
-        ("style:concise", PolishStyle::Concise),
-        ("style:custom", PolishStyle::Custom),
-    ]
+/// Tray menu id prefix for a style in the "润色风格" submenu.
+const TRAY_STYLE_PREFIX: &str = "style:";
+const TRAY_MANAGE_STYLES: &str = "styles-manage";
+
+/// What the tray's style submenu lists: the quick-switch styles, then the
+/// default style when it is not one of them. (menu id, label, checked)
+fn tray_style_entries(config: &AppConfig) -> Vec<(String, String, bool)> {
+    let mut ids = styles::quick(&config.styles);
+    if !ids.contains(&config.polish_style) {
+        ids.push(config.polish_style.clone());
+    }
+    ids.into_iter()
+        .map(|id| {
+            (
+                format!("{TRAY_STYLE_PREFIX}{}", id.as_str()),
+                styles::display_name(&config.styles, &id),
+                id == config.polish_style,
+            )
+        })
+        .collect()
 }
 
-/// Handles of the tray's style items, so config changes can move the check mark.
-struct TrayStyleItems(Vec<(PolishStyle, CheckMenuItem<tauri::Wry>)>);
+/// The style a tray menu id stands for, if it names one in the library.
+fn tray_style_from_id(config: &AppConfig, menu_id: &str) -> Option<PolishStyle> {
+    let id = menu_id.strip_prefix(TRAY_STYLE_PREFIX)?;
+    styles::find(&config.styles, &PolishStyle::new(id)).map(|d| d.id.clone())
+}
 
-/// Keep the tray's check mark and custom-style name in step with the config.
-fn sync_tray_styles(app: &AppHandle, config: &AppConfig) {
-    if let Some(items) = app.try_state::<TrayStyleItems>() {
-        for (style, item) in &items.0 {
-            let _ = item.set_checked(*style == config.polish_style);
-            if *style == PolishStyle::Custom {
-                let _ = item.set_text(style_label(PolishStyle::Custom, config));
-            }
+/// The tray's style submenu, rebuilt whenever the config changes.
+struct TrayStyleMenu(Submenu<tauri::Wry>);
+
+fn fill_tray_style_menu(app: &AppHandle, menu: &Submenu<tauri::Wry>, config: &AppConfig) -> tauri::Result<()> {
+    for item in menu.items()? {
+        menu.remove(&item)?;
+    }
+    let entries = tray_style_entries(config);
+    let quick_len = styles::quick(&config.styles).len();
+    for (i, (id, label, checked)) in entries.into_iter().enumerate() {
+        if i == quick_len {
+            menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
+        menu.append(&CheckMenuItem::with_id(app, id, label, true, checked, None::<&str>)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, TRAY_MANAGE_STYLES, "管理风格…", true, None::<&str>)?)?;
+    Ok(())
+}
+
+/// Keep the tray's style list and check mark in step with the config.
+fn sync_tray_styles(app: &AppHandle, config: &AppConfig) {
+    if let Some(menu) = app.try_state::<TrayStyleMenu>() {
+        let _ = fill_tray_style_menu(app, &menu.0, config);
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
     }
 }
 
@@ -850,17 +896,9 @@ fn config_for_style(config: &AppConfig, style: PolishStyle) -> AppConfig {
     out
 }
 
-/// Display name of a style; matches `styleTitle` in src/lib/providers.ts.
-fn style_label(style: PolishStyle, config: &AppConfig) -> String {
-    match style {
-        PolishStyle::Light => "轻度清理".to_string(),
-        PolishStyle::Natural => "自然书面".to_string(),
-        PolishStyle::Concise => "精炼要点".to_string(),
-        PolishStyle::Custom => {
-            let name = config.custom_style_name.trim();
-            if name.is_empty() { "自定义".to_string() } else { name.to_string() }
-        }
-    }
+/// Display name of a style.
+fn style_label(style: &PolishStyle, config: &AppConfig) -> String {
+    styles::display_name(&config.styles, style)
 }
 
 /// Fill the capsule's style chip; nothing when polishing is off.
@@ -868,8 +906,8 @@ fn overlay_style_fields(d: &DictationStyle, config: &AppConfig, payload: &mut Ov
     if config.skip_polish {
         return;
     }
-    payload.style = Some(d.style);
-    payload.style_label = Some(style_label(d.style, config));
+    payload.style = Some(d.style.clone());
+    payload.style_label = Some(style_label(&d.style, config));
     payload.style_source = d.source;
     payload.app_name = d.app.as_ref().map(|a| a.display_name.clone());
     payload.style_locked = d.locked;
@@ -884,7 +922,7 @@ fn retry_context(item: &HistoryItem) -> (PolishStyle, Option<AppIdentity>) {
             .clone()
             .unwrap_or_else(|| exe.trim_end_matches(".exe").to_string()),
     });
-    (item.style, app)
+    (item.style.clone(), app)
 }
 
 fn listening_payload(state: &SharedState) -> OverlayPayload {
@@ -919,9 +957,9 @@ fn apply_dictation_style(app: &AppHandle, state: &Arc<SharedState>, style: Polis
     if !state.is_recording.load(Ordering::SeqCst) {
         return false;
     }
-    let changed = state.dictation.lock().unwrap().select(style);
+    let changed = state.dictation.lock().unwrap().select(style.clone());
     if changed {
-        log_hotkey(state, &format!("style switched to {style:?}"));
+        log_hotkey(state, &format!("style switched to {}", style.as_str()));
         show_overlay(app, state, listening_payload(state), true);
     }
     changed
@@ -1113,9 +1151,9 @@ async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     let (locked_style, locked_app) = {
         let mut d = state.dictation.lock().unwrap();
         d.lock();
-        (d.style, d.app.clone())
+        (d.style.clone(), d.app.clone())
     };
-    *state.last_dictation.lock().unwrap() = Some((locked_style, locked_app.clone()));
+    *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
     let _ = app.emit_to("main", "recording-state", false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -1225,7 +1263,7 @@ async fn process_recorded_audio(
         (d.locked && d.style == style && d.app == app_id).then(|| d.clone())
     };
     let shown = live.clone().unwrap_or_else(|| DictationStyle {
-        style,
+        style: style.clone(),
         app: app_id.clone(),
         locked: true,
         ..Default::default()
@@ -1312,7 +1350,8 @@ async fn process_recorded_audio(
                             state.storage.delete_recording(&old_file);
                         }
                         existing.provider = config.effective_asr_provider();
-                        existing.style = config.polish_style;
+                        existing.style = config.polish_style.clone();
+                        existing.style_name = Some(style_label(&config.polish_style, &config));
                         existing.app_exe = app_exe.clone();
                         existing.app_name = app_name.clone();
                         existing.raw_text = result.raw_text;
@@ -1328,7 +1367,7 @@ async fn process_recorded_audio(
                             created_at: Utc::now().to_rfc3339(),
                             duration_ms,
                             provider: config.effective_asr_provider(),
-                            style: config.polish_style,
+                            style: config.polish_style.clone(),
                             raw_text: result.raw_text,
                             polished_text: result.polished_text.clone(),
                             status: RecordStatus::Success,
@@ -1336,6 +1375,7 @@ async fn process_recorded_audio(
                             error_message: None,
                             app_exe: app_exe.clone(),
                             app_name: app_name.clone(),
+                            style_name: Some(style_label(&config.polish_style, &config)),
                         };
                         history.insert(0, new_item.clone());
                         for audio in prune_history_by_retention(
@@ -1354,7 +1394,7 @@ async fn process_recorded_audio(
                         created_at: Utc::now().to_rfc3339(),
                         duration_ms,
                         provider: config.effective_asr_provider(),
-                        style: config.polish_style,
+                        style: config.polish_style.clone(),
                         raw_text: result.raw_text,
                         polished_text: result.polished_text.clone(),
                         status: RecordStatus::Success,
@@ -1362,6 +1402,7 @@ async fn process_recorded_audio(
                         error_message: None,
                         app_exe: app_exe.clone(),
                         app_name: app_name.clone(),
+                        style_name: Some(style_label(&config.polish_style, &config)),
                     };
                     history.insert(0, new_item.clone());
                     for audio in prune_history_by_retention(
@@ -1523,7 +1564,7 @@ async fn process_recorded_audio(
                             created_at: Utc::now().to_rfc3339(),
                             duration_ms,
                             provider: config.effective_asr_provider(),
-                            style: config.polish_style,
+                            style: config.polish_style.clone(),
                             raw_text: failure.raw_text.clone().unwrap_or_default(),
                             polished_text: String::new(),
                             status: RecordStatus::Failed,
@@ -1531,6 +1572,7 @@ async fn process_recorded_audio(
                             error_message: Some(failure.message.clone()),
                             app_exe: app_exe.clone(),
                             app_name: app_name.clone(),
+                            style_name: Some(style_label(&config.polish_style, &config)),
                         },
                     );
                 }
@@ -1589,7 +1631,7 @@ fn save_interrupted_dictation(
         created_at: Utc::now().to_rfc3339(),
         duration_ms,
         provider: config.effective_asr_provider(),
-        style: config.polish_style,
+        style: config.polish_style.clone(),
         raw_text: String::new(),
         polished_text: String::new(),
         status: RecordStatus::Failed,
@@ -1597,6 +1639,7 @@ fn save_interrupted_dictation(
         error_message: Some("转写被中断，可点击重试".to_string()),
         app_exe: app_id.map(|a| a.exe.clone()),
         app_name: app_id.map(|a| a.display_name.clone()),
+        style_name: Some(style_label(&config.polish_style, &config)),
     };
     match join_res {
         Ok(Ok(result)) => {
@@ -1859,22 +1902,9 @@ pub fn run() {
             let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 NeatSay", true, None::<&str>)?;
             let tray_config = shared.config.lock().unwrap().clone();
-            let mut style_items = Vec::new();
-            for (id, style) in tray_style_ids() {
-                let item = CheckMenuItem::with_id(
-                    app,
-                    id,
-                    style_label(style, &tray_config),
-                    true,
-                    style == tray_config.polish_style,
-                    None::<&str>,
-                )?;
-                style_items.push((style, item));
-            }
-            let style_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-                style_items.iter().map(|(_, i)| i as _).collect();
-            let style_menu = Submenu::with_items(app, "润色风格", true, &style_refs)?;
-            app.manage(TrayStyleItems(style_items));
+            let style_menu = Submenu::with_items(app, "润色风格", true, &[])?;
+            fill_tray_style_menu(app.handle(), &style_menu, &tray_config)?;
+            app.manage(TrayStyleMenu(style_menu.clone()));
             let sep = PredefinedMenuItem::separator(app)?;
             let tray_menu = Menu::with_items(app, &[&open_item, &style_menu, &sep, &quit_item])?;
 
@@ -1882,20 +1912,17 @@ pub fn run() {
                 .menu(&tray_menu)
                 .tooltip("NeatSay — AI 语音输入")
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
-                    }
+                    "open" => show_main_window(app),
                     "quit" => {
                         app.exit(0);
                     }
+                    TRAY_MANAGE_STYLES => {
+                        show_main_window(app);
+                        let _ = app.emit("navigate", "styles");
+                    }
                     other => {
-                        if let Some((_, style)) =
-                            tray_style_ids().into_iter().find(|(id, _)| *id == other)
-                        {
+                        let config = app.state::<Arc<SharedState>>().config.lock().unwrap().clone();
+                        if let Some(style) = tray_style_from_id(&config, other) {
                             set_default_style_from_tray(app, style);
                         }
                     }
@@ -2233,7 +2260,7 @@ mod uninstaller {
 #[cfg(test)]
 mod tests {
     use super::is_silent_launch;
-    use super::{config_for_style, overlay_style_fields, retry_context, style_label, tray_style_ids};
+    use super::{config_for_style, overlay_style_fields, retry_context, style_label, tray_style_entries, tray_style_from_id};
 
     #[test]
     fn done_offer_stays_while_hovered() {
@@ -2249,22 +2276,41 @@ mod tests {
         assert!(done_hide_due(true, 0, DONE_HOVER_MAX_MS));
     }
 
-    #[test]
-    fn tray_style_ids_round_trip() {
-        let ids = tray_style_ids();
-        for style in [
-            PolishStyle::Light,
-            PolishStyle::Natural,
-            PolishStyle::Concise,
-            PolishStyle::Custom,
-        ] {
-            assert_eq!(ids.iter().filter(|(_, s)| *s == style).count(), 1, "{style:?}");
-        }
-        let mut names: Vec<&str> = ids.iter().map(|(id, _)| *id).collect();
-        names.dedup();
-        assert_eq!(names.len(), 4);
-        assert!(names.iter().all(|id| id.starts_with("style:")));
+    fn user(id: &str, name: &str) -> crate::models::StyleDef {
+        crate::models::StyleDef { id: PolishStyle::new(id), name: name.into(), prompt: String::new() }
     }
+
+    #[test]
+    fn tray_lists_quick_styles_then_an_outside_default() {
+        let mut cfg = AppConfig::default();
+        cfg.styles.insert(0, user("u-1", "邮件"));
+        cfg.styles.push(user("u-2", "代码"));
+        cfg.polish_style = PolishStyle::Natural;
+        let entries = tray_style_entries(&cfg);
+        let labels: Vec<&str> = entries.iter().map(|(_, l, _)| l.as_str()).collect();
+        assert_eq!(labels, vec!["邮件", "轻度清理", "自然书面", "精炼要点"]);
+        assert_eq!(entries.iter().filter(|(_, _, c)| *c).count(), 1);
+        assert!(entries[2].2, "the default is checked");
+
+        cfg.polish_style = PolishStyle::new("u-2");
+        let entries = tray_style_entries(&cfg);
+        assert_eq!(entries.len(), 5, "default outside the quick four is added");
+        assert_eq!(entries[4].1, "代码");
+        assert!(entries[4].2);
+    }
+
+    #[test]
+    fn tray_ids_map_back_to_styles() {
+        let mut cfg = AppConfig::default();
+        cfg.styles.push(user("u-1", "邮件"));
+        for (id, _, _) in tray_style_entries(&cfg) {
+            assert!(tray_style_from_id(&cfg, &id).is_some(), "{id}");
+        }
+        assert_eq!(tray_style_from_id(&cfg, "style:u-1"), Some(PolishStyle::new("u-1")));
+        assert_eq!(tray_style_from_id(&cfg, "style:u-gone"), None);
+        assert_eq!(tray_style_from_id(&cfg, "open"), None);
+    }
+
     use crate::models::{
         AppConfig, HistoryItem, OverlayPayload, PolishStyle, ProviderId, RecordStatus,
     };
@@ -2273,22 +2319,20 @@ mod tests {
     #[test]
     fn config_for_style_overrides_only_style() {
         let mut cfg = AppConfig::default();
-        cfg.custom_style_name = "邮件".into();
+        cfg.styles.push(user("u-1", "邮件"));
         cfg.skip_polish = true;
         let out = config_for_style(&cfg, PolishStyle::Concise);
         assert_eq!(out.polish_style, PolishStyle::Concise);
-        assert_eq!(out.custom_style_name, "邮件");
+        assert_eq!(out.styles, cfg.styles);
         assert!(out.skip_polish);
     }
 
     #[test]
-    fn style_label_uses_custom_name() {
+    fn style_label_uses_the_library_name() {
         let mut cfg = AppConfig::default();
-        cfg.custom_style_name = "邮件".into();
-        assert_eq!(style_label(PolishStyle::Custom, &cfg), "邮件");
-        cfg.custom_style_name = "  ".into();
-        assert_eq!(style_label(PolishStyle::Custom, &cfg), "自定义");
-        assert_eq!(style_label(PolishStyle::Concise, &cfg), "精炼要点");
+        cfg.styles.push(user("u-1", "邮件"));
+        assert_eq!(style_label(&PolishStyle::new("u-1"), &cfg), "邮件");
+        assert_eq!(style_label(&PolishStyle::Concise, &cfg), "精炼要点");
     }
 
     #[test]
@@ -2324,6 +2368,7 @@ mod tests {
             error_message: None,
             app_exe: Some("wechat.exe".into()),
             app_name: Some("微信".into()),
+            style_name: None,
         };
         let (style, app) = retry_context(&item);
         assert_eq!(style, PolishStyle::Light);

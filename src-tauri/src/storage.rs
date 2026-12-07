@@ -83,7 +83,8 @@ impl Storage {
                     }
                 }
             }
-            if migrated_inline_key {
+            let styles_changed = crate::styles::normalize(&mut cfg);
+            if migrated_inline_key || styles_changed {
                 let _ = self.save_config(&cfg);
             }
             return cfg;
@@ -91,7 +92,8 @@ impl Storage {
 
         let legacy = self.legacy_config_path();
         if legacy.exists() {
-            let cfg: AppConfig = read_json_or_default(&legacy);
+            let mut cfg: AppConfig = read_json_or_default(&legacy);
+            crate::styles::normalize(&mut cfg);
             if self.save_config(&cfg).is_ok() {
                 let _ = fs::remove_file(&legacy);
             }
@@ -499,6 +501,42 @@ mod tests {
     use crate::models::{PolishStyle, ProviderCredential, ProviderId};
 
     #[test]
+    fn old_config_loads_into_the_style_library_and_is_saved_back() {
+        let dir = std::env::temp_dir().join(format!("neatsay_test_{}", uuid::Uuid::new_v4()));
+        let storage = Storage::new(dir.clone()).expect("create temp storage");
+        let mut old = toml::to_string(&AppConfig::default()).unwrap();
+        old = old
+            .lines()
+            .filter(|l| !l.starts_with("polish_style"))
+            .collect::<Vec<_>>()
+            .join("
+");
+        // The library is the last table; old configs have none of it.
+        let cut = old.find("[[styles]]").unwrap();
+        old.truncate(cut);
+        let old = format!(
+            "polish_style = \"custom\"
+custom_style_name = \"邮件\"
+{old}
+[custom_style_prompts]
+custom = \"整理成邮件\"
+"
+        );
+        fs::write(storage.config_path(), old).unwrap();
+
+        let cfg = storage.load_config();
+        let ids: Vec<&str> = cfg.styles.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["light", "natural", "concise", "custom"]);
+        assert_eq!(cfg.styles[3].name, "邮件");
+        assert_eq!(cfg.polish_style, PolishStyle::Custom);
+
+        let saved = fs::read_to_string(storage.config_path()).unwrap();
+        assert!(saved.contains("[[styles]]"), "migrated library is written back");
+        assert!(!saved.contains("custom_style_prompts"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn atomic_storage_toml_and_encrypted_round_trip() {
         let dir = std::env::temp_dir().join(format!("neatsay_test_{}", uuid::Uuid::new_v4()));
         let storage = Storage::new(dir.clone()).expect("create temp storage");
@@ -554,6 +592,7 @@ mod tests {
                 error_message: None,
                 app_exe: None,
                 app_name: None,
+                style_name: None,
             })
             .collect();
         storage.save_history(&items).expect("save history");
@@ -589,6 +628,7 @@ mod tests {
             error_message: None,
             app_exe: None,
             app_name: None,
+            style_name: None,
         };
 
         let original = vec![
@@ -649,6 +689,7 @@ mod tests {
                 error_message: None,
                 app_exe: None,
                 app_name: None,
+                style_name: None,
             },
             HistoryItem {
                 id: "fail-1".to_string(),
@@ -663,6 +704,7 @@ mod tests {
                 error_message: Some("timeout".to_string()),
                 app_exe: None,
                 app_name: None,
+                style_name: None,
             },
         ];
         fs::write(
