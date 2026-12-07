@@ -58,7 +58,7 @@ mod stub {
         let _ = window.hide();
     }
 
-    pub fn paste_text_preserving_clipboard(_text: &str) -> Result<(), String> {
+    pub fn paste_text_preserving_clipboard(_text: &str) -> Result<String, String> {
         Err("当前仅在 Windows 平台支持自动粘贴".to_string())
     }
 
