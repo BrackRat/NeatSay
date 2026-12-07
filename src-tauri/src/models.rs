@@ -208,6 +208,29 @@ pub struct AppConfig {
     pub typing_cpm: Option<u32>,
     #[serde(default = "default_history_retention_days")]
     pub history_retention_days: u32,
+    /// Per-app polish style, matched on lowercase exe name.
+    #[serde(default)]
+    pub app_style_rules: Vec<AppStyleRule>,
+    /// Keys 1-4 switch the style while listening.
+    #[serde(default)]
+    pub style_hotkeys_enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppStyleRule {
+    pub exe: String,
+    pub display_name: String,
+    pub style: PolishStyle,
+}
+
+/// Where the style of the current dictation came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StyleSource {
+    #[default]
+    Default,
+    App,
+    Manual,
 }
 
 impl Default for AppConfig {
@@ -235,6 +258,8 @@ impl Default for AppConfig {
             onboarding_completed: false,
             typing_cpm: None,
             history_retention_days: default_history_retention_days(),
+            app_style_rules: Vec::new(),
+            style_hotkeys_enabled: false,
         }
     }
 }
@@ -321,6 +346,11 @@ pub struct HistoryItem {
     pub audio_file: Option<String>,
     #[serde(default)]
     pub error_message: Option<String>,
+    /// Lowercase exe of the app in front when dictation started.
+    #[serde(default)]
+    pub app_exe: Option<String>,
+    #[serde(default)]
+    pub app_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,6 +379,21 @@ pub struct OverlayPayload {
     pub live_stage: Option<String>,
     #[serde(default)]
     pub gen: u64,
+    #[serde(default)]
+    pub style: Option<PolishStyle>,
+    #[serde(default)]
+    pub style_label: Option<String>,
+    #[serde(default)]
+    pub style_source: StyleSource,
+    #[serde(default)]
+    pub app_name: Option<String>,
+    #[serde(default)]
+    pub style_locked: bool,
+    #[serde(default)]
+    pub offer_rule: bool,
+    /// The app's icon as a PNG data URL, when known.
+    #[serde(default)]
+    pub app_icon: Option<String>,
 }
 
 impl Default for OverlayPayload {
@@ -363,6 +408,13 @@ impl Default for OverlayPayload {
             live_text: None,
             live_stage: None,
             gen: 0,
+            style: None,
+            style_label: None,
+            style_source: StyleSource::Default,
+            app_name: None,
+            style_locked: false,
+            offer_rule: false,
+            app_icon: None,
         }
     }
 }
@@ -497,11 +549,42 @@ mod tests {
                 status: RecordStatus::Success,
                 audio_file: None,
                 error_message: None,
+                app_exe: None,
+                app_name: None,
             }]),
             ..bundle_no_hist
         };
         let raw_with = serde_json::to_string(&bundle_with_hist).expect("serialize with hist");
         let decoded_with: BackupBundle = serde_json::from_str(&raw_with).expect("decode with hist");
         assert_eq!(decoded_with.history.as_ref().map(|v| v.len()), Some(1));
+    }
+}
+
+#[cfg(test)]
+mod style_fields_tests {
+    use super::*;
+
+    #[test]
+    fn old_config_without_style_fields_loads() {
+        let cfg: AppConfig = serde_json::from_str("{}").expect("decode empty config");
+        assert!(cfg.app_style_rules.is_empty());
+        assert!(!cfg.style_hotkeys_enabled);
+    }
+
+    #[test]
+    fn old_history_item_without_app_loads() {
+        let raw = r#"{"id":"1","created_at":"2026-12-07T00:00:00Z","duration_ms":1000,
+            "provider":"gemini","style":"natural","raw_text":"r","polished_text":"p"}"#;
+        let item: HistoryItem = serde_json::from_str(raw).expect("decode history item");
+        assert_eq!(item.app_exe, None);
+        assert_eq!(item.app_name, None);
+    }
+
+    #[test]
+    fn overlay_payload_default_has_no_style() {
+        let p = OverlayPayload::default();
+        assert_eq!(p.style, None);
+        assert!(!p.style_locked);
+        assert!(!p.offer_rule);
     }
 }

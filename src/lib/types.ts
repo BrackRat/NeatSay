@@ -9,6 +9,20 @@ export type ProviderId =
 
 export type SpeedTier = "balanced" | "fast";
 export type PolishStyle = "light" | "natural" | "concise" | "custom";
+/** Where the current dictation's style came from. */
+export type StyleSource = "default" | "app" | "manual";
+
+export interface AppStyleRule {
+  /** Lowercase exe name, e.g. "wechat.exe". */
+  exe: string;
+  display_name: string;
+  style: PolishStyle;
+}
+
+export interface AppIdentity {
+  exe: string;
+  display_name: string;
+}
 export type ThinkingMode = "off" | "auto" | "on";
 export type RecordStatus = "success" | "failed";
 export type LivePreviewMode = "asr" | "asr_and_polish" | "off";
@@ -61,6 +75,8 @@ export interface AppConfig {
   onboarding_completed: boolean;
   typing_cpm?: number | null;
   history_retention_days: number;
+  app_style_rules: AppStyleRule[];
+  style_hotkeys_enabled: boolean;
 }
 
 export interface HistoryItem {
@@ -74,6 +90,8 @@ export interface HistoryItem {
   status: RecordStatus;
   audio_file?: string | null;
   error_message?: string | null;
+  app_exe?: string | null;
+  app_name?: string | null;
 }
 
 export type OverlayState =
@@ -94,6 +112,14 @@ export interface OverlayPayload {
   live_text?: string | null;
   live_stage?: string | null;
   gen?: number;
+  style?: PolishStyle | null;
+  style_label?: string | null;
+  style_source?: StyleSource;
+  app_name?: string | null;
+  style_locked?: boolean;
+  offer_rule?: boolean;
+  /** PNG data URL of the app's icon, when known. */
+  app_icon?: string | null;
 }
 
 export interface BootstrapState {

@@ -552,6 +552,8 @@ mod tests {
                 status: RecordStatus::Success,
                 audio_file: None,
                 error_message: None,
+                app_exe: None,
+                app_name: None,
             })
             .collect();
         storage.save_history(&items).expect("save history");
@@ -585,6 +587,8 @@ mod tests {
             status: RecordStatus::Success,
             audio_file: audio.map(|s| s.to_string()),
             error_message: None,
+            app_exe: None,
+            app_name: None,
         };
 
         let original = vec![
@@ -643,6 +647,8 @@ mod tests {
                 status: RecordStatus::Success,
                 audio_file: None,
                 error_message: None,
+                app_exe: None,
+                app_name: None,
             },
             HistoryItem {
                 id: "fail-1".to_string(),
@@ -655,6 +661,8 @@ mod tests {
                 status: RecordStatus::Failed,
                 audio_file: Some("fail-1.wav.enc".to_string()),
                 error_message: Some("timeout".to_string()),
+                app_exe: None,
+                app_name: None,
             },
         ];
         fs::write(

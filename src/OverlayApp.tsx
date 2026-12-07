@@ -1,10 +1,14 @@
 import * as React from "react";
-import { ArrowClockwise, Copy, MicrophoneSlash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
-import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getOverlayState, isTauriRuntime, listenEvent, retryLastDictation } from "@/lib/tauri";
-import type { OverlayPayload, OverlayState } from "@/lib/types";
+import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
+import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
+import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint } from "@/lib/styleChip";
+import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
+import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { AppIcon } from "@/components/AppIcon";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -103,6 +107,20 @@ export function OverlayApp() {
   const [copied, setCopied] = React.useState(false);
   const [canvasW, setCanvasW] = React.useState(114);
   const [canvasOpen, setCanvasOpen] = React.useState(false);
+  const [config, setConfig] = React.useState<Pick<AppConfig, "custom_style_name" | "style_hotkeys_enabled"> | null>(null);
+  const [picker, dispatchPicker] = React.useReducer(pickerReducer, CLOSED_PICKER);
+  const pickerOpen = picker.open;
+  const closeTimer = React.useRef(0);
+  const pickerEvent = (event: PickerEvent) => {
+    window.clearTimeout(closeTimer.current);
+    if (event === "leave") {
+      closeTimer.current = window.setTimeout(() => dispatchPicker("leave"), PICKER_CLOSE_DELAY_MS);
+    } else {
+      dispatchPicker(event);
+    }
+  };
+  const [showHint, setShowHint] = React.useState(false);
+  const [remembered, setRemembered] = React.useState(false);
 
   const capsuleRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -224,6 +242,41 @@ export function OverlayApp() {
     };
   }, []);
 
+  // Custom style name and the digit-key setting, for the style picker.
+  React.useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    getBootstrapState()
+      .then((b) => {
+        if (!cancelled) setConfig(b.config);
+      })
+      .catch(() => {});
+    void listenEvent<AppConfig>("config-updated", (c) => setConfig(c)).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // Each dictation: close the picker, reset "remembered", count the digit hint.
+  React.useEffect(() => {
+    if (state !== "listening") {
+      window.clearTimeout(closeTimer.current);
+      dispatchPicker("leave");
+      return;
+    }
+    setRemembered(false);
+    const count = Number(localStorage.getItem(DIGIT_HINT_KEY) ?? "0") || 0;
+    const show = shouldShowDigitHint(count, !!config?.style_hotkeys_enabled);
+    setShowHint(show);
+    if (show) localStorage.setItem(DIGIT_HINT_KEY, String(count + 1));
+    // Count once per listening session, not on config changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
   // Dev only, outside Tauri: loop through a dictation so the capsule can be reviewed in a browser.
   React.useEffect(() => {
     if (!import.meta.env.DEV || isTauriRuntime()) return;
@@ -231,9 +284,9 @@ export function OverlayApp() {
     const base = { level: 0, duration_ms: 0, preview: null, raw_text: null, error: null };
     const steps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
-      [{ ...base, state: "listening" }, 4200],
-      [{ ...base, state: "polishing" }, 2400],
-      [{ ...base, state: "done", preview: "下午三点半先过一下界面细节，重点看胶囊动效。" }, 1900],
+      [{ ...base, state: "listening", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", app_icon: DEV_WECHAT_ICON }, 4200],
+      [{ ...base, state: "polishing", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", app_icon: DEV_WECHAT_ICON, style_locked: true }, 2400],
+      [{ ...base, state: "done", preview: "下午三点半先过一下界面细节，重点看胶囊动效。", style: "concise", app_name: "微信", app_icon: DEV_WECHAT_ICON, offer_rule: true }, 2600],
       [{ ...base, state: "hidden" }, 900],
       [{ ...base, state: "listening" }, 2600],
       [{ ...base, state: "polishing" }, 1400],
@@ -320,6 +373,33 @@ export function OverlayApp() {
   };
 
   const label = state === "hidden" ? "" : state === "error" ? payload.error ?? LABEL.error : LABEL[state];
+  const customName = config?.custom_style_name ?? "";
+  const styleShown = !!payload.style && (state === "listening" || state === "polishing");
+  const locked = !!payload.style_locked || state !== "listening";
+  const styleName = payload.style ? payload.style_label ?? styleTitle(payload.style, customName) : "";
+  // Just the style name: an app or icon beside it makes the chip busier than it helps.
+  const chip = styleName;
+  const offer = offerText(styleName, payload.app_name ?? "", !!payload.app_icon);
+  const pickStyle = (style: PolishStyle) => {
+    if (!isTauriRuntime()) {
+      setPayload((p) => ({ ...p, style, style_label: styleTitle(style, customName), style_source: "manual" }));
+    } else {
+      void selectDictationStyle(style);
+    }
+    pickerEvent("pick");
+  };
+  const offerShown = state === "done" && !!payload.offer_rule && !!payload.app_name;
+  const hoverReported = React.useRef(false);
+  const reportHover = (hovering: boolean) => {
+    if (hoverReported.current === hovering) return;
+    hoverReported.current = hovering;
+    void setOverlayHover(hovering);
+  };
+  // The offer went away (hidden, or a new dictation) while the pointer was on it.
+  React.useEffect(() => {
+    if (!offerShown) reportHover(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerShown]);
   const lampOn = state === "listening" || state === "polishing";
 
   return (
@@ -327,6 +407,9 @@ export function OverlayApp() {
       <div
         ref={capsuleRef}
         aria-live="polite"
+        onMouseEnter={() => offerShown && reportHover(true)}
+        onMouseMove={() => offerShown && reportHover(true)}
+        onMouseLeave={() => reportHover(false)}
         className="flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]"
         style={{
           background: "#111113",
@@ -437,6 +520,72 @@ export function OverlayApp() {
               <span className="inline-flex h-4 items-center font-sans text-[11.5px] leading-none">字</span>
             </>
           ) : null}
+        </Slot>
+
+        <Slot
+          open={styleShown}
+          contentKey={`style-${pickerOpen && !locked ? "open" : chip}-${showHint && state === "listening"}`}
+        >
+          <span
+            className="inline-flex items-center gap-1"
+            onMouseEnter={() => !locked && pickerEvent("enter")}
+            onMouseLeave={() => pickerEvent("leave")}
+          >
+            {pickerOpen && !locked ? (
+              ALL_POLISH_STYLES.map((s, i) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => pickStyle(s)}
+                  title={config?.style_hotkeys_enabled ? `按 ${i + 1}` : undefined}
+                  className={cn(
+                    "inline-flex h-6 items-center rounded-md px-2 text-[11.5px] font-medium transition-colors",
+                    s === payload.style
+                      ? "bg-[#2C2C31] text-[#F2F2F0]"
+                      : "text-[#8A8A90] hover:bg-[#222226] hover:text-[#F2F2F0]"
+                  )}
+                >
+                  {styleTitle(s, customName)}
+                </button>
+              ))
+            ) : (
+              <span
+                className={cn(
+                  "inline-flex h-6 items-center rounded-md px-2 text-[11.5px] font-medium",
+                  locked ? "text-[#6E6E74]" : "bg-[#1C1C1F] text-[#C8C8CC]"
+                )}
+              >
+                {chip}
+              </span>
+            )}
+            {showHint && state === "listening" && !pickerOpen ? (
+              <span className="text-[11px] text-[#6E6E74]">1–4 切换风格</span>
+            ) : null}
+          </span>
+        </Slot>
+
+        <Slot open={offerShown} contentKey={`offer-${remembered}`}>
+          {remembered ? (
+            <span className="text-[11.5px] text-[#8A8A90]">{REMEMBERED_TEXT}</span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                void rememberAppStyle().then(() => setRemembered(true));
+              }}
+              // The only orange control in the capsule, so it reads as something to click.
+              className="group inline-flex h-7 cursor-pointer items-center rounded-md border border-[#FF6A2B]/70 pl-2 pr-2.5 text-[11.5px] font-medium text-[#FF6A2B] transition-colors hover:border-[#FF6A2B] hover:bg-[#FF6A2B] hover:text-[#111113]"
+            >
+              <PushPin size={13} weight="fill" className="mr-1.5 shrink-0" />
+              {offer.before}
+              {offer.appName ? (
+                <span className="mx-1">{offer.appName}</span>
+              ) : (
+                <AppIcon src={payload.app_icon} name={payload.app_name ?? ""} size={14} className="mx-1 rounded-[3px]" />
+              )}
+              {offer.after}
+            </button>
+          )}
         </Slot>
 
         <Slot open={state === "listening" || state === "polishing"} contentKey="cancel">

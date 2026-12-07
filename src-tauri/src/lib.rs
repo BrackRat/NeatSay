@@ -1,3 +1,4 @@
+mod app_icons;
 mod audio;
 #[cfg(windows)]
 mod install_ops;
@@ -5,6 +6,7 @@ mod models;
 mod pipeline;
 mod platform;
 mod storage;
+mod style_select;
 
 use audio::{list_input_devices, AudioRecorder};
 use chrono::{Local, Utc};
@@ -22,10 +24,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use style_select::{AppIdentity, DictationStyle};
 use storage::{
     backfill_stats_from_history, prune_history_by_retention, record_daily_stat, Storage,
 };
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use uuid::Uuid;
@@ -52,6 +55,15 @@ struct SharedState {
     overlay_payload: std::sync::Mutex<OverlayPayload>,
     /// (time, source) of the last start/toggle trigger; see `claim_trigger`.
     last_trigger: std::sync::Mutex<(u64, TriggerSource)>,
+    /// Style of the dictation being recorded; locked when recording stops.
+    dictation: std::sync::Mutex<DictationStyle>,
+    /// Locked style and app of the last recording, for retry and "remember".
+    last_dictation: std::sync::Mutex<Option<(PolishStyle, Option<AppIdentity>)>>,
+    /// Pointer is over the done capsule's "remember" offer; keeps it from hiding.
+    overlay_hover: AtomicBool,
+    /// monotonic_ms() when the pointer last left it; 0 = never entered.
+    overlay_hover_left_at: AtomicU64,
+    icons: app_icons::IconCache,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,6 +193,9 @@ fn save_config(
     state
         .hotkey_ctrl
         .update_binding(config.hotkey.clone(), config.trigger_mode);
+    state
+        .hotkey_ctrl
+        .set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
     let next_retention = config.history_retention_days;
     *state.config.lock().unwrap() = config;
 
@@ -200,6 +215,7 @@ fn save_config(
 
     let res = get_bootstrap_state(state);
     let _ = app.emit("config-updated", &res.config);
+    sync_tray_styles(&app, &res.config);
     Ok(res)
 }
 
@@ -262,6 +278,9 @@ fn import_backup(
     state
         .hotkey_ctrl
         .update_binding(bundle.config.hotkey.clone(), bundle.config.trigger_mode);
+    state.hotkey_ctrl.set_style_keys_enabled(
+        bundle.config.style_hotkeys_enabled && !bundle.config.skip_polish,
+    );
     let retention_days = bundle.config.history_retention_days;
     *state.config.lock().unwrap() = bundle.config.clone();
 
@@ -317,6 +336,7 @@ fn import_backup(
 
     let res = get_bootstrap_state(state);
     let _ = app.emit("config-updated", &res.config);
+    sync_tray_styles(&app, &res.config);
     Ok(res)
 }
 
@@ -465,6 +485,7 @@ async fn retry_history_item(
         (found, cfg, dict)
     };
 
+    let (retry_style, retry_app) = retry_context(&item);
     if let Some(ref audio_file) = item.audio_file {
         if let Ok(wav_bytes) = state.storage.load_recording(audio_file) {
             return process_recorded_audio(
@@ -474,6 +495,8 @@ async fn retry_history_item(
                 item.duration_ms,
                 Some(id),
                 false,
+                retry_style,
+                retry_app,
             )
             .await;
         }
@@ -482,7 +505,7 @@ async fn retry_history_item(
     // Fallback when WAV file was pruned/missing but ASR raw_text exists
     if !item.raw_text.trim().is_empty() {
         let new_text =
-            pipeline::repolish_text(&config, &dictionary, &item.raw_text, config.polish_style)
+            pipeline::repolish_text(&config, &dictionary, &item.raw_text, retry_style)
                 .await?;
         let updated = {
             let mut history = state.history.lock().unwrap();
@@ -567,6 +590,9 @@ fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, evt: HotkeyE
         HotkeyEvent::Cancel => {
             cancel_active_dictation(app, state);
         }
+        HotkeyEvent::SelectStyle(style) => {
+            apply_dictation_style(app, state, style);
+        }
         HotkeyEvent::Diag(_) => {}
     }
 }
@@ -647,6 +673,13 @@ async fn retry_last_dictation(
     let saved = state.last_audio.lock().unwrap().clone();
     let existing_id = state.last_failed_item_id.lock().unwrap().clone();
     if let Some((wav_bytes, duration_ms)) = saved {
+        let default_style = state.config.lock().unwrap().polish_style;
+        let (style, app_id) = state
+            .last_dictation
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or((default_style, None));
         let _ = process_recorded_audio(
             app,
             state.inner().clone(),
@@ -654,6 +687,8 @@ async fn retry_last_dictation(
             duration_ms,
             existing_id,
             true,
+            style,
+            app_id,
         )
         .await;
     } else {
@@ -727,6 +762,7 @@ fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>) {
     state.pipeline_gen.fetch_add(1, Ordering::SeqCst);
     cancel_pending_mic_init(state);
     if state.is_recording.swap(false, Ordering::SeqCst) {
+        state.hotkey_ctrl.set_listening(false);
         let _ = state.recorder.lock().unwrap().take();
         let _ = app.emit_to("main", "recording-state", false);
     }
@@ -747,16 +783,189 @@ where
         .any(|arg| matches!(arg.as_ref(), "--autostart" | "--silent"))
 }
 
+/// After the pointer leaves the "remember" capsule, it stays this long before hiding.
+const DONE_HOVER_GRACE_MS: u64 = 1200;
+/// Safety cap: a lost mouse-leave can't keep the done capsule up longer than this.
+const DONE_HOVER_MAX_MS: u64 = 30_000;
+
+/// Whether the done capsule with the "remember" offer should hide now.
+/// `waited_ms` counts from when it was shown; the caller has already waited the normal delay.
+fn done_hide_due(hovering: bool, ms_since_leave: u64, waited_ms: u64) -> bool {
+    waited_ms >= DONE_HOVER_MAX_MS || (!hovering && ms_since_leave >= DONE_HOVER_GRACE_MS)
+}
+
+/// The overlay reports the pointer entering/leaving the done capsule.
+#[tauri::command]
+fn set_overlay_hover(state: State<'_, Arc<SharedState>>, hovering: bool) {
+    state.overlay_hover.store(hovering, Ordering::SeqCst);
+    if !hovering {
+        state.overlay_hover_left_at.store(monotonic_ms(), Ordering::SeqCst);
+    }
+}
+
+/// Tray menu ids for the "润色风格" submenu.
+fn tray_style_ids() -> [(&'static str, PolishStyle); 4] {
+    [
+        ("style:light", PolishStyle::Light),
+        ("style:natural", PolishStyle::Natural),
+        ("style:concise", PolishStyle::Concise),
+        ("style:custom", PolishStyle::Custom),
+    ]
+}
+
+/// Handles of the tray's style items, so config changes can move the check mark.
+struct TrayStyleItems(Vec<(PolishStyle, CheckMenuItem<tauri::Wry>)>);
+
+/// Keep the tray's check mark and custom-style name in step with the config.
+fn sync_tray_styles(app: &AppHandle, config: &AppConfig) {
+    if let Some(items) = app.try_state::<TrayStyleItems>() {
+        for (style, item) in &items.0 {
+            let _ = item.set_checked(*style == config.polish_style);
+            if *style == PolishStyle::Custom {
+                let _ = item.set_text(style_label(PolishStyle::Custom, config));
+            }
+        }
+    }
+}
+
+/// Tray pick: changes the saved default style, like the settings page does.
+fn set_default_style_from_tray(app: &AppHandle, style: PolishStyle) {
+    let state = app.state::<Arc<SharedState>>();
+    let config = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.polish_style = style;
+        if let Err(err) = state.storage.save_config(&cfg) {
+            log_hotkey(&state, &format!("tray style save failed: {err}"));
+        }
+        cfg.clone()
+    };
+    let _ = app.emit("config-updated", &config);
+    sync_tray_styles(app, &config);
+}
+
+/// The config the pipeline runs with: everything as saved, except this dictation's style.
+fn config_for_style(config: &AppConfig, style: PolishStyle) -> AppConfig {
+    let mut out = config.clone();
+    out.polish_style = style;
+    out
+}
+
+/// Display name of a style; matches `styleTitle` in src/lib/providers.ts.
+fn style_label(style: PolishStyle, config: &AppConfig) -> String {
+    match style {
+        PolishStyle::Light => "轻度清理".to_string(),
+        PolishStyle::Natural => "自然书面".to_string(),
+        PolishStyle::Concise => "精炼要点".to_string(),
+        PolishStyle::Custom => {
+            let name = config.custom_style_name.trim();
+            if name.is_empty() { "自定义".to_string() } else { name.to_string() }
+        }
+    }
+}
+
+/// Fill the capsule's style chip; nothing when polishing is off.
+fn overlay_style_fields(d: &DictationStyle, config: &AppConfig, payload: &mut OverlayPayload) {
+    if config.skip_polish {
+        return;
+    }
+    payload.style = Some(d.style);
+    payload.style_label = Some(style_label(d.style, config));
+    payload.style_source = d.source;
+    payload.app_name = d.app.as_ref().map(|a| a.display_name.clone());
+    payload.style_locked = d.locked;
+}
+
+/// Style and app to reuse when re-running a history item.
+fn retry_context(item: &HistoryItem) -> (PolishStyle, Option<AppIdentity>) {
+    let app = item.app_exe.as_ref().filter(|e| !e.is_empty()).map(|exe| AppIdentity {
+        exe: exe.clone(),
+        display_name: item
+            .app_name
+            .clone()
+            .unwrap_or_else(|| exe.trim_end_matches(".exe").to_string()),
+    });
+    (item.style, app)
+}
+
+fn listening_payload(state: &SharedState) -> OverlayPayload {
+    let mut payload = OverlayPayload {
+        state: OverlayState::Listening,
+        ..Default::default()
+    };
+    let config = state.config.lock().unwrap().clone();
+    let dictation = state.dictation.lock().unwrap().clone();
+    overlay_style_fields(&dictation, &config, &mut payload);
+    attach_app_icon(state, dictation.app.as_ref(), &mut payload);
+    payload
+}
+
+/// Put the app's cached icon on a payload that shows the style chip.
+fn attach_app_icon(state: &SharedState, app: Option<&AppIdentity>, payload: &mut OverlayPayload) {
+    if payload.app_name.is_some() {
+        payload.app_icon = app.and_then(|a| state.icons.get(&a.exe));
+    }
+}
+
+/// Cached icons for these exes (missing ones are left out), for settings and history.
+#[tauri::command]
+fn get_app_icons(state: State<'_, Arc<SharedState>>, exes: Vec<String>) -> HashMap<String, String> {
+    exes.into_iter()
+        .filter_map(|exe| state.icons.get(&exe).map(|url| (exe, url)))
+        .collect()
+}
+
+/// Manual style change for the dictation being recorded. False once locked.
+fn apply_dictation_style(app: &AppHandle, state: &Arc<SharedState>, style: PolishStyle) -> bool {
+    if !state.is_recording.load(Ordering::SeqCst) {
+        return false;
+    }
+    let changed = state.dictation.lock().unwrap().select(style);
+    if changed {
+        log_hotkey(state, &format!("style switched to {style:?}"));
+        show_overlay(app, state, listening_payload(state), true);
+    }
+    changed
+}
+
+/// Apps NeatSay has dictated into, newest first, for the "按应用" picker.
+#[tauri::command]
+fn list_recent_apps(state: State<'_, Arc<SharedState>>) -> Vec<AppIdentity> {
+    style_select::recent_apps(&state.history.lock().unwrap(), 20)
+}
+
+#[tauri::command]
+fn select_dictation_style(app: AppHandle, state: State<'_, Arc<SharedState>>, style: PolishStyle) -> bool {
+    apply_dictation_style(&app, state.inner(), style)
+}
+
+/// "Always use this in <app>": save the last dictation's style as that app's rule.
+#[tauri::command]
+fn remember_app_style(app: AppHandle, state: State<'_, Arc<SharedState>>) -> Result<AppConfig, String> {
+    let (style, app_id) = state
+        .last_dictation
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "没有可记住的听写".to_string())?;
+    let app_id = app_id.ok_or_else(|| "未识别到应用".to_string())?;
+    let config = {
+        let mut cfg = state.config.lock().unwrap();
+        style_select::upsert_rule(&mut cfg.app_style_rules, &app_id, style);
+        state.storage.save_config(&cfg)?;
+        cfg.clone()
+    };
+    let _ = app.emit("config-updated", &config);
+    sync_tray_styles(&app, &config);
+    Ok(config)
+}
+
 fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), String> {
     if state.is_recording.swap(true, Ordering::SeqCst) {
         // Re-surface the capsule in case an AV/OS prompt covered it or an earlier key-up was missed.
         show_overlay(
             app,
             state,
-            OverlayPayload {
-                state: OverlayState::Listening,
-                ..Default::default()
-            },
+            listening_payload(state),
             true,
         );
         return Ok(());
@@ -773,6 +982,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
     let config = state.config.lock().unwrap().clone();
     if !config.is_active_provider_ready() {
         state.is_recording.store(false, Ordering::SeqCst);
+        state.hotkey_ctrl.set_listening(false);
         state.hotkey_ctrl.set_active(false);
         let _ = app.emit_to("main", "recording-state", false);
         if let Some(win) = app.get_webview_window("main") {
@@ -795,18 +1005,20 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
         prev.store(true, Ordering::SeqCst);
     }
 
+    let foreground = platform::foreground_app();
+    if let Some((fg_app, fg_path)) = &foreground {
+        state.icons.get_or_extract(&fg_app.exe, fg_path);
+    }
+    *state.dictation.lock().unwrap() = DictationStyle::begin(
+        &config.app_style_rules,
+        foreground.map(|(fg_app, _)| fg_app),
+        config.polish_style,
+    );
     state.hotkey_ctrl.set_active(true);
+    state.hotkey_ctrl.set_listening(true);
     let _ = app.emit_to("main", "recording-state", true);
 
-    show_overlay(
-        app,
-        state,
-        OverlayPayload {
-            state: OverlayState::Listening,
-            ..Default::default()
-        },
-        true,
-    );
+    show_overlay(app, state, listening_payload(state), true);
 
     let app_async = app.clone();
     let state_async = state.clone();
@@ -850,10 +1062,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                     show_overlay(
                         &app_async,
                         &state_async,
-                        OverlayPayload {
-                            state: OverlayState::Listening,
-                            ..Default::default()
-                        },
+                        listening_payload(&state_async),
                         true,
                     );
                 }
@@ -862,6 +1071,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                 if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
                     && state_async.is_recording.swap(false, Ordering::SeqCst)
                 {
+                    state_async.hotkey_ctrl.set_listening(false);
                     log_hotkey(&state_async, &format!("start failed: {err}"));
                     state_async.hotkey_ctrl.set_active(false);
                     let _ = app_async.emit_to("main", "recording-state", false);
@@ -882,6 +1092,7 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                 if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
                     && state_async.is_recording.swap(false, Ordering::SeqCst)
                 {
+                    state_async.hotkey_ctrl.set_listening(false);
                     state_async.hotkey_ctrl.set_active(false);
                     let _ = app_async.emit_to("main", "recording-state", false);
                     hide_overlay(&app_async, &state_async);
@@ -898,6 +1109,13 @@ async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     if !state.is_recording.swap(false, Ordering::SeqCst) {
         return;
     }
+    state.hotkey_ctrl.set_listening(false);
+    let (locked_style, locked_app) = {
+        let mut d = state.dictation.lock().unwrap();
+        d.lock();
+        (d.style, d.app.clone())
+    };
+    *state.last_dictation.lock().unwrap() = Some((locked_style, locked_app.clone()));
     let _ = app.emit_to("main", "recording-state", false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -983,6 +1201,8 @@ async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         recorded.duration_ms,
         None,
         true,
+        locked_style,
+        locked_app,
     )
     .await;
 }
@@ -994,7 +1214,22 @@ async fn process_recorded_audio(
     duration_ms: u64,
     existing_item_id: Option<String>,
     auto_paste: bool,
+    style: PolishStyle,
+    app_id: Option<AppIdentity>,
 ) -> Result<HistoryItem, String> {
+    let app_exe = app_id.as_ref().map(|a| a.exe.clone());
+    let app_name = app_id.as_ref().map(|a| a.display_name.clone());
+    // The live dictation's style state, when this run is that dictation.
+    let live = {
+        let d = state.dictation.lock().unwrap();
+        (d.locked && d.style == style && d.app == app_id).then(|| d.clone())
+    };
+    let shown = live.clone().unwrap_or_else(|| DictationStyle {
+        style,
+        app: app_id.clone(),
+        locked: true,
+        ..Default::default()
+    });
     let my_gen = state.pipeline_gen.fetch_add(1, Ordering::SeqCst) + 1;
     if let Some(prev) = state.active_pipeline.lock().unwrap().take() {
         prev.abort();
@@ -1006,17 +1241,22 @@ async fn process_recorded_audio(
         show_overlay(
             &app,
             &state,
-            OverlayPayload {
-                state: OverlayState::Polishing,
-                duration_ms,
-                ..Default::default()
+            {
+                let mut p = OverlayPayload {
+                    state: OverlayState::Polishing,
+                    duration_ms,
+                    ..Default::default()
+                };
+                overlay_style_fields(&shown, &state.config.lock().unwrap(), &mut p);
+                attach_app_icon(&state, shown.app.as_ref(), &mut p);
+                p
             },
             true,
         );
     }
 
     let (config, dictionary) = {
-        let c = state.config.lock().unwrap().clone();
+        let c = config_for_style(&state.config.lock().unwrap(), style);
         let d = state.dictionary.lock().unwrap().clone();
         (c, d)
     };
@@ -1041,7 +1281,7 @@ async fn process_recorded_audio(
         // vanish: keep a retryable record (with its audio) in history.
         log_hotkey(&state, &format!("transcription interrupted ({duration_ms} ms audio), kept in history"));
         if existing_item_id.is_none() {
-            save_interrupted_dictation(&app, &state, &config, &wav_bytes, duration_ms, join_res);
+            save_interrupted_dictation(&app, &state, &config, app_id.as_ref(), &wav_bytes, duration_ms, join_res);
         }
         return Err("已取消".to_string());
     }
@@ -1073,6 +1313,8 @@ async fn process_recorded_audio(
                         }
                         existing.provider = config.effective_asr_provider();
                         existing.style = config.polish_style;
+                        existing.app_exe = app_exe.clone();
+                        existing.app_name = app_name.clone();
                         existing.raw_text = result.raw_text;
                         existing.polished_text = result.polished_text.clone();
                         existing.status = RecordStatus::Success;
@@ -1092,6 +1334,8 @@ async fn process_recorded_audio(
                             status: RecordStatus::Success,
                             audio_file: None,
                             error_message: None,
+                            app_exe: app_exe.clone(),
+                            app_name: app_name.clone(),
                         };
                         history.insert(0, new_item.clone());
                         for audio in prune_history_by_retention(
@@ -1116,6 +1360,8 @@ async fn process_recorded_audio(
                         status: RecordStatus::Success,
                         audio_file: None,
                         error_message: None,
+                        app_exe: app_exe.clone(),
+                        app_name: app_name.clone(),
                     };
                     history.insert(0, new_item.clone());
                     for audio in prune_history_by_retention(
@@ -1161,22 +1407,52 @@ async fn process_recorded_audio(
                 }
 
                 let preview = updated_item.polished_text.clone();
+                let offered_rule =
+                    !config.skip_polish && live.as_ref().is_some_and(|d| d.offer_rule());
                 let done_gen = show_overlay(
                     &app,
                     &state,
-                    OverlayPayload {
-                        state: OverlayState::Done,
-                        duration_ms,
-                        preview: Some(preview),
-                        ..Default::default()
+                    {
+                        let mut p = OverlayPayload {
+                            state: OverlayState::Done,
+                            duration_ms,
+                            preview: Some(preview),
+                            ..Default::default()
+                        };
+                        overlay_style_fields(&shown, &config, &mut p);
+                        attach_app_icon(&state, shown.app.as_ref(), &mut p);
+                        p.offer_rule = offered_rule;
+                        p
                     },
                     false,
                 );
 
+                // Leave time to click "以后在 X 里都这样" when it is offered, and
+                // don't hide while the pointer rests on the capsule.
+                let hide_ms = if offered_rule { 2600 } else { 780 };
+                if offered_rule {
+                    state.overlay_hover.store(false, Ordering::SeqCst);
+                    state.overlay_hover_left_at.store(0, Ordering::SeqCst);
+                }
                 let app_hide = app.clone();
                 let state_hide = state.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(780)).await;
+                    tokio::time::sleep(Duration::from_millis(hide_ms)).await;
+                    let mut waited = hide_ms;
+                    while offered_rule && state_hide.overlay_gen.load(Ordering::SeqCst) == done_gen {
+                        let left_at = state_hide.overlay_hover_left_at.load(Ordering::SeqCst);
+                        let since_leave = if left_at == 0 {
+                            u64::MAX
+                        } else {
+                            monotonic_ms().saturating_sub(left_at)
+                        };
+                        let hovering = state_hide.overlay_hover.load(Ordering::SeqCst);
+                        if done_hide_due(hovering, since_leave, waited) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        waited += 150;
+                    }
                     if state_hide.overlay_gen.load(Ordering::SeqCst) == done_gen {
                         hide_overlay(&app_hide, &state_hide);
                     }
@@ -1253,6 +1529,8 @@ async fn process_recorded_audio(
                             status: RecordStatus::Failed,
                             audio_file: saved_audio,
                             error_message: Some(failure.message.clone()),
+                            app_exe: app_exe.clone(),
+                            app_name: app_name.clone(),
                         },
                     );
                 }
@@ -1297,6 +1575,7 @@ fn save_interrupted_dictation(
     app: &AppHandle,
     state: &Arc<SharedState>,
     config: &AppConfig,
+    app_id: Option<&AppIdentity>,
     wav_bytes: &[u8],
     duration_ms: u64,
     join_res: Result<
@@ -1316,6 +1595,8 @@ fn save_interrupted_dictation(
         status: RecordStatus::Failed,
         audio_file: None,
         error_message: Some("转写被中断，可点击重试".to_string()),
+        app_exe: app_id.map(|a| a.exe.clone()),
+        app_name: app_id.map(|a| a.display_name.clone()),
     };
     match join_res {
         Ok(Ok(result)) => {
@@ -1372,7 +1653,11 @@ fn show_overlay(
 ) -> u64 {
     let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     payload.gen = gen;
-    let width_logical = if payload.state == OverlayState::Error {
+    // The style chip/picker and the "remember" button need room beside the capsule.
+    let width_logical = if payload.state == OverlayState::Error
+        || payload.style.is_some()
+        || payload.offer_rule
+    {
         640.0
     } else {
         360.0
@@ -1531,8 +1816,14 @@ pub fn run() {
             }
             apply_history_retention(&storage, &mut history, config.history_retention_days);
 
+            let icons_dir = storage
+                .history_path()
+                .parent()
+                .map(|d| d.join("icons"))
+                .unwrap_or_else(|| std::env::temp_dir().join("neatsay-icons"));
             let (hotkey_ctrl, hotkey_rx) =
                 start_hotkey_listener(config.hotkey.clone(), config.trigger_mode)?;
+            hotkey_ctrl.set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
 
             let shared = Arc::new(SharedState {
                 storage,
@@ -1555,6 +1846,11 @@ pub fn run() {
                 overlay_acked_gen: AtomicU64::new(0),
                 overlay_payload: std::sync::Mutex::new(OverlayPayload::default()),
                 last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
+                dictation: std::sync::Mutex::new(DictationStyle::default()),
+                last_dictation: std::sync::Mutex::new(None),
+                overlay_hover: AtomicBool::new(false),
+                overlay_hover_left_at: AtomicU64::new(0),
+                icons: app_icons::IconCache::new(icons_dir),
             });
 
             app.manage(shared.clone());
@@ -1562,7 +1858,25 @@ pub fn run() {
             // Tray setup
             let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 NeatSay", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let tray_config = shared.config.lock().unwrap().clone();
+            let mut style_items = Vec::new();
+            for (id, style) in tray_style_ids() {
+                let item = CheckMenuItem::with_id(
+                    app,
+                    id,
+                    style_label(style, &tray_config),
+                    true,
+                    style == tray_config.polish_style,
+                    None::<&str>,
+                )?;
+                style_items.push((style, item));
+            }
+            let style_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+                style_items.iter().map(|(_, i)| i as _).collect();
+            let style_menu = Submenu::with_items(app, "润色风格", true, &style_refs)?;
+            app.manage(TrayStyleItems(style_items));
+            let sep = PredefinedMenuItem::separator(app)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &style_menu, &sep, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
@@ -1578,7 +1892,13 @@ pub fn run() {
                     "quit" => {
                         app.exit(0);
                     }
-                    _ => {}
+                    other => {
+                        if let Some((_, style)) =
+                            tray_style_ids().into_iter().find(|(id, _)| *id == other)
+                        {
+                            set_default_style_from_tray(app, style);
+                        }
+                    }
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -1717,6 +2037,11 @@ pub fn run() {
             cancel_dictation,
             open_url,
             retry_last_dictation,
+            select_dictation_style,
+            list_recent_apps,
+            set_overlay_hover,
+            get_app_icons,
+            remember_app_style,
             start_manual_dictation,
             stop_manual_dictation,
             export_backup,
@@ -1908,6 +2233,105 @@ mod uninstaller {
 #[cfg(test)]
 mod tests {
     use super::is_silent_launch;
+    use super::{config_for_style, overlay_style_fields, retry_context, style_label, tray_style_ids};
+
+    #[test]
+    fn done_offer_stays_while_hovered() {
+        use super::{done_hide_due, DONE_HOVER_GRACE_MS, DONE_HOVER_MAX_MS};
+        // Pointer on the capsule: never hide (until the safety cap).
+        assert!(!done_hide_due(true, u64::MAX, 5_000));
+        // Pointer just left: wait out the grace period first.
+        assert!(!done_hide_due(false, DONE_HOVER_GRACE_MS - 1, 5_000));
+        assert!(done_hide_due(false, DONE_HOVER_GRACE_MS, 5_000));
+        // Never hovered: hide as soon as the normal delay is over.
+        assert!(done_hide_due(false, u64::MAX, 2_600));
+        // A lost mouse-leave can't keep the capsule up forever.
+        assert!(done_hide_due(true, 0, DONE_HOVER_MAX_MS));
+    }
+
+    #[test]
+    fn tray_style_ids_round_trip() {
+        let ids = tray_style_ids();
+        for style in [
+            PolishStyle::Light,
+            PolishStyle::Natural,
+            PolishStyle::Concise,
+            PolishStyle::Custom,
+        ] {
+            assert_eq!(ids.iter().filter(|(_, s)| *s == style).count(), 1, "{style:?}");
+        }
+        let mut names: Vec<&str> = ids.iter().map(|(id, _)| *id).collect();
+        names.dedup();
+        assert_eq!(names.len(), 4);
+        assert!(names.iter().all(|id| id.starts_with("style:")));
+    }
+    use crate::models::{
+        AppConfig, HistoryItem, OverlayPayload, PolishStyle, ProviderId, RecordStatus,
+    };
+    use crate::style_select::{AppIdentity, DictationStyle};
+
+    #[test]
+    fn config_for_style_overrides_only_style() {
+        let mut cfg = AppConfig::default();
+        cfg.custom_style_name = "邮件".into();
+        cfg.skip_polish = true;
+        let out = config_for_style(&cfg, PolishStyle::Concise);
+        assert_eq!(out.polish_style, PolishStyle::Concise);
+        assert_eq!(out.custom_style_name, "邮件");
+        assert!(out.skip_polish);
+    }
+
+    #[test]
+    fn style_label_uses_custom_name() {
+        let mut cfg = AppConfig::default();
+        cfg.custom_style_name = "邮件".into();
+        assert_eq!(style_label(PolishStyle::Custom, &cfg), "邮件");
+        cfg.custom_style_name = "  ".into();
+        assert_eq!(style_label(PolishStyle::Custom, &cfg), "自定义");
+        assert_eq!(style_label(PolishStyle::Concise, &cfg), "精炼要点");
+    }
+
+    #[test]
+    fn overlay_fields_hidden_when_skip_polish() {
+        let mut cfg = AppConfig::default();
+        cfg.skip_polish = true;
+        let d = DictationStyle::begin(&[], None, PolishStyle::Natural);
+        let mut p = OverlayPayload::default();
+        overlay_style_fields(&d, &cfg, &mut p);
+        assert_eq!(p.style, None);
+
+        cfg.skip_polish = false;
+        let app = AppIdentity { exe: "wechat.exe".into(), display_name: "微信".into() };
+        let d = DictationStyle::begin(&[], Some(app), PolishStyle::Light);
+        overlay_style_fields(&d, &cfg, &mut p);
+        assert_eq!(p.style, Some(PolishStyle::Light));
+        assert_eq!(p.style_label.as_deref(), Some("轻度清理"));
+        assert_eq!(p.app_name.as_deref(), Some("微信"));
+    }
+
+    #[test]
+    fn retry_style_uses_item_style() {
+        let item = HistoryItem {
+            id: "1".into(),
+            created_at: String::new(),
+            duration_ms: 1,
+            provider: ProviderId::Gemini,
+            style: PolishStyle::Light,
+            raw_text: String::new(),
+            polished_text: String::new(),
+            status: RecordStatus::Failed,
+            audio_file: None,
+            error_message: None,
+            app_exe: Some("wechat.exe".into()),
+            app_name: Some("微信".into()),
+        };
+        let (style, app) = retry_context(&item);
+        assert_eq!(style, PolishStyle::Light);
+        assert_eq!(
+            app,
+            Some(AppIdentity { exe: "wechat.exe".into(), display_name: "微信".into() })
+        );
+    }
 
     #[test]
     fn silent_launch_detects_autostart_and_silent_flags() {

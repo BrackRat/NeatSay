@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppConfig,
+  AppIdentity,
   BackupBundle,
   BootstrapState,
   ConnectionCheckResult,
@@ -54,6 +55,8 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     onboarding_completed: typeof location === "undefined" || !new URLSearchParams(location.search).has("onboarding"),
     typing_cpm: null,
     history_retention_days: 30,
+    app_style_rules: [],
+    style_hotkeys_enabled: false,
   },
   default_prompts: {
     light:
@@ -426,6 +429,55 @@ export async function cancelDictation(): Promise<void> {
 export async function retryLastDictation(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("retry_last_dictation");
+}
+
+/** Change the style of the dictation being recorded. False once it is locked. */
+export async function selectDictationStyle(style: PolishStyle): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("select_dictation_style", { style });
+}
+
+/** Save the last dictation's style as its app's rule. */
+export async function rememberAppStyle(): Promise<AppConfig | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AppConfig>("remember_app_style");
+}
+
+/** Pointer over the done capsule's "remember" offer: keep it from hiding. */
+export async function setOverlayHover(hovering: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("set_overlay_hover", { hovering });
+}
+
+const MOCK_ICON = (color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${color}"/></svg>`)}`;
+const MOCK_ICONS: Record<string, string> = {
+  "wechat.exe": MOCK_ICON("#07C160"),
+  "winword.exe": MOCK_ICON("#2B579A"),
+  "code.exe": MOCK_ICON("#0078D4"),
+};
+
+/** Cached app icons (PNG data URLs) by exe; exes without one are left out. */
+export async function getAppIcons(exes: string[]): Promise<Record<string, string>> {
+  if (!isTauriRuntime()) {
+    return Object.fromEntries(exes.filter((e) => MOCK_ICONS[e]).map((e) => [e, MOCK_ICONS[e]]));
+  }
+  return invoke<Record<string, string>>("get_app_icons", { exes });
+}
+
+/** Mock icon for the overlay's dev loop. */
+export const DEV_WECHAT_ICON = MOCK_ICONS["wechat.exe"];
+
+/** Apps NeatSay has recently dictated into, newest first. */
+export async function listRecentApps(): Promise<AppIdentity[]> {
+  if (!isTauriRuntime()) {
+    return [
+      { exe: "wechat.exe", display_name: "微信" },
+      { exe: "winword.exe", display_name: "Microsoft Word" },
+      { exe: "code.exe", display_name: "Visual Studio Code" },
+    ];
+  }
+  return invoke<AppIdentity[]>("list_recent_apps");
 }
 
 export async function startManualDictation(): Promise<void> {

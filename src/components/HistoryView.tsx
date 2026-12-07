@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AppIcon, useAppIcons } from "@/components/AppIcon";
 import {
   ArrowClockwise,
   Copy,
@@ -79,6 +80,8 @@ interface HistoryRowProps {
   onCopy: (text: string) => void;
   onRepolish: (id: string, style: PolishStyle) => void;
   customStyleName: string;
+  /** App icons by exe, for "在 X 中". */
+  appIcons: Record<string, string>;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
 }
@@ -96,6 +99,7 @@ const HistoryRow = React.memo(function HistoryRow({
   onCopy,
   onRepolish,
   customStyleName,
+  appIcons,
   onRetry,
   onDelete,
 }: HistoryRowProps) {
@@ -174,6 +178,17 @@ const HistoryRow = React.memo(function HistoryRow({
             {ALL_PROVIDER_LABELS[item.provider]}
           </Badge>
           {isFailed ? null : <Badge variant="neutral">{styleTitle(item.style, customStyleName)}</Badge>}
+          {item.app_name ? (
+            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              在
+              {item.app_exe && appIcons[item.app_exe] ? (
+                <AppIcon src={appIcons[item.app_exe]} name={item.app_name} size={13} className="rounded-[3px]" />
+              ) : (
+                item.app_name
+              )}
+              中
+            </span>
+          ) : null}
 
           <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             {isFailed ? (
@@ -257,6 +272,7 @@ export function HistoryView({
   onRetryItem,
 }: HistoryViewProps) {
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const appIcons = useAppIcons(history.map((i) => i.app_exe));
   const sentinelRef = React.useRef<HTMLDivElement>(null);
 
   const [query, setQuery] = React.useState("");
@@ -528,6 +544,7 @@ export function HistoryView({
                     isRepolishing={repolishingId === entry.item.id}
                     isRetrying={retryingId === entry.item.id}
                     onToggleDiff={handleToggleDiff}
+                    appIcons={appIcons}
                     onCopy={handleCopy}
                     onRepolish={handleRepolish}
                     customStyleName={config.custom_style_name}
