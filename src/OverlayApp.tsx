@@ -5,6 +5,7 @@ import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsule
 import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover } from "@/lib/tauri";
 import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
 import { chipText, DIGIT_HINT_KEY, shouldShowDigitHint } from "@/lib/styleChip";
+import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -106,7 +107,17 @@ export function OverlayApp() {
   const [canvasW, setCanvasW] = React.useState(114);
   const [canvasOpen, setCanvasOpen] = React.useState(false);
   const [config, setConfig] = React.useState<Pick<AppConfig, "custom_style_name" | "style_hotkeys_enabled"> | null>(null);
-  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [picker, dispatchPicker] = React.useReducer(pickerReducer, CLOSED_PICKER);
+  const pickerOpen = picker.open;
+  const closeTimer = React.useRef(0);
+  const pickerEvent = (event: PickerEvent) => {
+    window.clearTimeout(closeTimer.current);
+    if (event === "leave") {
+      closeTimer.current = window.setTimeout(() => dispatchPicker("leave"), PICKER_CLOSE_DELAY_MS);
+    } else {
+      dispatchPicker(event);
+    }
+  };
   const [showHint, setShowHint] = React.useState(false);
   const [remembered, setRemembered] = React.useState(false);
 
@@ -252,7 +263,8 @@ export function OverlayApp() {
   // Each dictation: close the picker, reset "remembered", count the digit hint.
   React.useEffect(() => {
     if (state !== "listening") {
-      setPickerOpen(false);
+      window.clearTimeout(closeTimer.current);
+      dispatchPicker("leave");
       return;
     }
     setRemembered(false);
@@ -372,7 +384,7 @@ export function OverlayApp() {
     } else {
       void selectDictationStyle(style);
     }
-    setPickerOpen(false);
+    pickerEvent("pick");
   };
   const offerShown = state === "done" && !!payload.offer_rule && !!payload.app_name;
   const hoverReported = React.useRef(false);
@@ -514,8 +526,8 @@ export function OverlayApp() {
         >
           <span
             className="inline-flex items-center gap-1"
-            onMouseEnter={() => !locked && setPickerOpen(true)}
-            onMouseLeave={() => setPickerOpen(false)}
+            onMouseEnter={() => !locked && pickerEvent("enter")}
+            onMouseLeave={() => pickerEvent("leave")}
           >
             {pickerOpen && !locked ? (
               ALL_POLISH_STYLES.map((s, i) => (
