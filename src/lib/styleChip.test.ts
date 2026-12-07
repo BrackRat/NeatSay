@@ -1,4 +1,4 @@
-import { chipText, shouldShowDigitHint } from "./styleChip.ts";
+import { offerText, REMEMBERED_TEXT, shouldShowDigitHint } from "./styleChip.ts";
 
 function assertEq<T>(actual: T, expected: T, msg: string): void {
   if (actual !== expected) {
@@ -6,10 +6,18 @@ function assertEq<T>(actual: T, expected: T, msg: string): void {
   }
 }
 
-assertEq(chipText("精炼要点", "app", "微信"), "精炼要点 · 微信", "app rule shows app name");
-assertEq(chipText("精炼要点", "manual", "微信"), "精炼要点", "manual choice hides app name");
-assertEq(chipText("自然书面", "default", null), "自然书面", "default shows label only");
-assertEq(chipText("自然书面", "app", null), "自然书面", "app source without name shows label");
+// With an icon the app name is left out; the icon goes between the two parts.
+const withIcon = offerText("精炼要点", "微信", true);
+assertEq(withIcon.before, "以后在", "offer starts with 以后在");
+assertEq(withIcon.appName, null, "icon shown: no app name");
+assertEq(withIcon.after, "中都用「精炼要点」", "offer names the style");
+
+// No icon: fall back to the name so the sentence still says which app.
+const noIcon = offerText("自然书面", "微信", false);
+assertEq(noIcon.appName, "微信", "no icon: app name shown");
+assertEq(noIcon.after, "中都用「自然书面」", "offer names the style");
+
+assertEq(REMEMBERED_TEXT, "记住了", "confirmation wording");
 
 assertEq(shouldShowDigitHint(2, true), true, "hint shown for first 3 sessions");
 assertEq(shouldShowDigitHint(3, true), false, "hint hidden after 3 sessions");

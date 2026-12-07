@@ -4,7 +4,7 @@ import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
 import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
 import { ALL_POLISH_STYLES, styleTitle } from "@/lib/providers";
-import { chipText, DIGIT_HINT_KEY, shouldShowDigitHint } from "@/lib/styleChip";
+import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint } from "@/lib/styleChip";
 import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -377,13 +377,9 @@ export function OverlayApp() {
   const styleShown = !!payload.style && (state === "listening" || state === "polishing");
   const locked = !!payload.style_locked || state !== "listening";
   const styleName = payload.style ? payload.style_label ?? styleTitle(payload.style, customName) : "";
-  // An app rule picked the style: show the app's icon next to it (name as fallback).
-  const chipIcon = payload.style_source === "app" && payload.app_icon ? payload.app_icon : null;
-  const chip = payload.style
-    ? chipIcon
-      ? styleName
-      : chipText(styleName, payload.style_source ?? "default", payload.app_name ?? null)
-    : "";
+  // Just the style name: an app or icon beside it makes the chip busier than it helps.
+  const chip = styleName;
+  const offer = offerText(styleName, payload.app_name ?? "", !!payload.app_icon);
   const pickStyle = (style: PolishStyle) => {
     if (!isTauriRuntime()) {
       setPayload((p) => ({ ...p, style, style_label: styleTitle(style, customName), style_source: "manual" }));
@@ -560,9 +556,6 @@ export function OverlayApp() {
                 )}
               >
                 {chip}
-                {chipIcon ? (
-                  <AppIcon src={chipIcon} name={payload.app_name ?? ""} size={14} className="ml-1.5 rounded-[3px]" />
-                ) : null}
               </span>
             )}
             {showHint && state === "listening" && !pickerOpen ? (
@@ -573,7 +566,7 @@ export function OverlayApp() {
 
         <Slot open={offerShown} contentKey={`offer-${remembered}`}>
           {remembered ? (
-            <span className="text-[11.5px] text-[#8A8A90]">已记住</span>
+            <span className="text-[11.5px] text-[#8A8A90]">{REMEMBERED_TEXT}</span>
           ) : (
             <button
               type="button"
@@ -582,9 +575,13 @@ export function OverlayApp() {
               }}
               className="inline-flex h-7 items-center rounded-md bg-[#222226] px-2.5 text-[11.5px] font-medium text-[#F2F2F0] transition-colors hover:bg-[#2C2C31]"
             >
-              以后在
-              <AppIcon src={payload.app_icon} name={payload.app_name ?? ""} size={14} className="mx-1 rounded-[3px]" />
-              {payload.app_name} 里都这样
+              {offer.before}
+              {offer.appName ? (
+                <span className="mx-1">{offer.appName}</span>
+              ) : (
+                <AppIcon src={payload.app_icon} name={payload.app_name ?? ""} size={14} className="mx-1 rounded-[3px]" />
+              )}
+              {offer.after}
             </button>
           )}
         </Slot>

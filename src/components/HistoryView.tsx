@@ -181,8 +181,12 @@ const HistoryRow = React.memo(function HistoryRow({
           {item.app_name ? (
             <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
               在
-              <AppIcon src={item.app_exe ? appIcons[item.app_exe] : null} name={item.app_name} size={13} className="rounded-[3px]" />
-              {item.app_name} 中
+              {item.app_exe && appIcons[item.app_exe] ? (
+                <AppIcon src={appIcons[item.app_exe]} name={item.app_name} size={13} className="rounded-[3px]" />
+              ) : (
+                item.app_name
+              )}
+              中
             </span>
           ) : null}
 
