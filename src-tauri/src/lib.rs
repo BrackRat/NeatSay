@@ -5,6 +5,7 @@ mod models;
 mod pipeline;
 mod platform;
 mod storage;
+mod style_select;
 
 use audio::{list_input_devices, AudioRecorder};
 use chrono::{Local, Utc};
