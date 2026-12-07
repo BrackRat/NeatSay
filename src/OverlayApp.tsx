@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowClockwise, Copy, MicrophoneSlash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
 import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
@@ -573,8 +573,10 @@ export function OverlayApp() {
               onClick={() => {
                 void rememberAppStyle().then(() => setRemembered(true));
               }}
-              className="inline-flex h-7 items-center rounded-md bg-[#222226] px-2.5 text-[11.5px] font-medium text-[#F2F2F0] transition-colors hover:bg-[#2C2C31]"
+              // The only orange control in the capsule, so it reads as something to click.
+              className="group inline-flex h-7 cursor-pointer items-center rounded-md border border-[#FF6A2B]/70 pl-2 pr-2.5 text-[11.5px] font-medium text-[#FF6A2B] transition-colors hover:border-[#FF6A2B] hover:bg-[#FF6A2B] hover:text-[#111113]"
             >
+              <PushPin size={13} weight="fill" className="mr-1.5 shrink-0" />
               {offer.before}
               {offer.appName ? (
                 <span className="mx-1">{offer.appName}</span>
