@@ -292,9 +292,18 @@
 
 @keyframes ns-wipe { to { clip-path: inset(0 0 0 0); } }
 @keyframes ns-head { 0% { left: 0; opacity: 1; } 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+@keyframes ns-roll-in-up { from { opacity: 0; transform: translateY(55%); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ns-roll-out-up { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-55%); } }
+@keyframes ns-roll-in-down { from { opacity: 0; transform: translateY(-55%); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ns-roll-out-down { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(55%); } }
 @keyframes ns-blink { 50% { opacity: 0; } }
 @keyframes ns-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.75); } 50% { opacity: 1; transform: scale(1); } }
 @keyframes ns-ellip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0.25; } }
+
+.ns-style-roll-in-up { animation: ns-roll-in-up 0.24s var(--ease-out-quint) forwards; }
+.ns-style-roll-out-up { animation: ns-roll-out-up 0.2s var(--ease-out-quint) forwards; }
+.ns-style-roll-in-down { animation: ns-roll-in-down 0.24s var(--ease-out-quint) forwards; }
+.ns-style-roll-out-down { animation: ns-roll-out-down 0.2s var(--ease-out-quint) forwards; }
 
 .ellip { display: inline-flex; gap: 3px; margin-left: 4px; }
 .ellip i { width: 3px; height: 3px; background: currentColor; opacity: 0.25; animation: ns-ellip 1.2s steps(1) infinite; }
@@ -304,6 +313,10 @@
 @media (prefers-reduced-motion: reduce) {
   .print .ink-in { animation: none; clip-path: none; }
   .print .head { display: none; }
+  .ns-style-roll-in-up,
+  .ns-style-roll-in-down { animation: none; }
+  .ns-style-roll-out-up,
+  .ns-style-roll-out-down { display: none; }
   .odo .d i { transition: none; }
   .ellip i { animation: none; opacity: 1; }
 }

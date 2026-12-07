@@ -33,6 +33,18 @@ export function quickStyles(styles: StyleDef[], quickCount = QUICK_COUNT): Polis
   return styles.slice(0, effectiveQuickCount(styles, quickCount)).map((s) => s.id);
 }
 
+/** Steps one slot forward (+1) or backward (-1) across `quick` with wrap-around. */
+export function stepStyle(
+  quick: PolishStyle[],
+  current: PolishStyle | null | undefined,
+  dir: 1 | -1
+): PolishStyle | null {
+  if (quick.length < 2) return null;
+  const idx = current ? quick.indexOf(current) : -1;
+  if (idx < 0) return dir > 0 ? quick[0] : quick[quick.length - 1];
+  return quick[(idx + dir + quick.length) % quick.length];
+}
+
 /** Moves a style to `toIndex` (its index in the result). */
 export function moveStyle(styles: StyleDef[], id: PolishStyle, toIndex: number): StyleDef[] {
   const from = styles.findIndex((s) => s.id === id);

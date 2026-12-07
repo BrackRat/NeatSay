@@ -3,8 +3,8 @@ import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
 import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
-import { quickStyles, styleName as nameOf } from "@/lib/styleLibrary";
-import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint } from "@/lib/styleChip";
+import { quickStyles, stepStyle, styleName as nameOf } from "@/lib/styleLibrary";
+import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint, shouldShowWheelHint, WHEEL_HINT_LIMIT } from "@/lib/styleChip";
 import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -42,20 +42,27 @@ function formatTimer(ms: number): string {
 function Slot({
   open,
   contentKey,
+  snap,
   className,
   children,
 }: {
   open: boolean;
   contentKey: string;
+  snap?: boolean;
   className?: string;
   children?: React.ReactNode;
 }) {
   const outer = React.useRef<HTMLSpanElement>(null);
   const inner = React.useRef<HTMLSpanElement>(null);
+  const noAnim = !open && !!snap;
   React.useLayoutEffect(() => {
     const el = outer.current;
     const content = inner.current;
     if (!el || !content) return;
+    if (noAnim) {
+      el.style.width = "0px";
+      return;
+    }
     const sync = () => {
       const w0 = el.offsetWidth;
       const w1 = open ? content.offsetWidth : 0;
@@ -69,12 +76,15 @@ function Slot({
     const ro = new ResizeObserver(sync);
     ro.observe(content);
     return () => ro.disconnect();
-  }, [open, contentKey]);
+  }, [open, contentKey, noAnim]);
   return (
     <span
       ref={outer}
       className={cn("inline-flex shrink-0 items-center overflow-hidden", open ? "ml-3 opacity-100" : "ml-0 opacity-0", className)}
-      style={{ width: 0, transition: `width .24s ${EASE}, margin .24s ${EASE}, opacity .18s` }}
+      style={{
+        width: 0,
+        transition: noAnim ? "none" : `width .24s ${EASE}, margin .24s ${EASE}, opacity .18s`,
+      }}
     >
       <span ref={inner} className="inline-flex w-max items-center gap-1.5 whitespace-nowrap">
         {children}
@@ -93,22 +103,24 @@ function PrintLabel({ text, className }: { text: string; className?: string }) {
   );
 }
 
+const HIDDEN_PAYLOAD: OverlayPayload = {
+  state: "hidden",
+  level: 0,
+  duration_ms: 0,
+  preview: null,
+  raw_text: null,
+  error: null,
+};
+
 export function OverlayApp() {
-  const [payload, setPayload] = React.useState<OverlayPayload>({
-    state: "hidden",
-    level: 0,
-    duration_ms: 0,
-    preview: null,
-    raw_text: null,
-    error: null,
-  });
+  const [payload, setPayload] = React.useState<OverlayPayload>(HIDDEN_PAYLOAD);
+  const [exiting, setExiting] = React.useState<OverlayPayload | null>(null);
   const [liveMs, setLiveMs] = React.useState(0);
   const [elapsed, setElapsed] = React.useState(0);
   const [copied, setCopied] = React.useState(false);
   const [canvasW, setCanvasW] = React.useState(114);
-  const [canvasOpen, setCanvasOpen] = React.useState(false);
   const [config, setConfig] = React.useState<
-    Pick<AppConfig, "styles" | "quick_count" | "style_hotkeys_enabled"> | null
+    Pick<AppConfig, "styles" | "quick_count" | "style_hotkeys_enabled" | "wheel_style_hint_count"> | null
   >(null);
   const [picker, dispatchPicker] = React.useReducer(pickerReducer, CLOSED_PICKER);
   const pickerOpen = picker.open;
@@ -122,21 +134,65 @@ export function OverlayApp() {
     }
   };
   const [showHint, setShowHint] = React.useState(false);
+  const [showWheelHint, setShowWheelHint] = React.useState(false);
   const [remembered, setRemembered] = React.useState(false);
+  const [styleRoll, setStyleRoll] = React.useState<{ prev: string; dir: 1 | -1; seq: number } | null>(null);
+  const [pillRect, setPillRect] = React.useState<{ left: number; width: number; animate: boolean } | null>(null);
 
   const capsuleRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const lampRef = React.useRef<HTMLSpanElement>(null);
+  const pickerRowRef = React.useRef<HTMLSpanElement>(null);
   const engineRef = React.useRef<ReturnType<typeof createCapsuleMotion> | null>(null);
+  const payloadRef = React.useRef<OverlayPayload>(HIDDEN_PAYLOAD);
   const stateRef = React.useRef<OverlayState>("hidden");
+  const exitTimerRef = React.useRef(0);
+  const wheelAccRef = React.useRef(0);
+  const pendingDirRef = React.useRef<1 | -1 | null>(null);
+  const prevChipRef = React.useRef("");
+  const prevIdxRef = React.useRef(-1);
+  const wasPickerOpenRef = React.useRef(false);
+  const rollSeqRef = React.useRef(0);
+  const rollTimerRef = React.useRef(0);
+  const wheelHintLockedRef = React.useRef(false);
   const syncingRef = React.useRef(false);
+
+  const commitPayload = React.useCallback(
+    (nextOrUpdater: OverlayPayload | ((prev: OverlayPayload) => OverlayPayload)) => {
+      window.clearTimeout(exitTimerRef.current);
+      const prev = payloadRef.current;
+      const next = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+      payloadRef.current = next;
+      stateRef.current = next.state;
+      setPayload(next);
+      if (next.state === "hidden") {
+        if (prev.state !== "hidden") {
+          // Freeze the outgoing snapshot during the 220ms exit fade-out so slots don't collapse/empty mid-fade.
+          setExiting(prev);
+          exitTimerRef.current = window.setTimeout(() => setExiting(null), 240);
+        }
+      } else {
+        setExiting(null);
+      }
+    },
+    []
+  );
+
+  React.useEffect(() => () => {
+    window.clearTimeout(exitTimerRef.current);
+    window.clearTimeout(rollTimerRef.current);
+  }, []);
 
   const { state } = payload;
   stateRef.current = state;
   const visible = state !== "hidden";
+  const shown = visible ? payload : (exiting ?? payload);
+  const shownState = shown.state;
+  const snapSlots = !visible && shownState === "hidden";
+  const canvasOpen = shownState === "listening" || shownState === "polishing";
   const timerText = formatTimer(liveMs);
   const elapsedText = `${elapsed.toFixed(1)}s`;
-  const doneCount = payload.preview ? String(Array.from(payload.preview).length) : "0";
+  const doneCount = shown.preview ? String(Array.from(shown.preview).length) : "0";
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
@@ -150,13 +206,13 @@ export function OverlayApp() {
   React.useEffect(() => {
     let cancelled = false;
     let receivedEvent = false;
+    let stateSeq = 0;
     let unlistenState: (() => void) | undefined;
     let unlistenLevel: (() => void) | undefined;
 
     const applyPayload = (next: OverlayPayload) => {
       const wasListening = stateRef.current === "listening";
-      stateRef.current = next.state;
-      setPayload(next);
+      commitPayload(next);
       setCopied(false);
       if (next.state === "listening") {
         // Style switches and re-focuses emit a fresh listening payload with duration_ms=0;
@@ -177,9 +233,10 @@ export function OverlayApp() {
     const pullState = (force = true) => {
       if (!isTauriRuntime() || syncingRef.current) return;
       syncingRef.current = true;
+      const seqAtStart = stateSeq;
       getOverlayState()
         .then((current) => {
-          if (cancelled) return;
+          if (cancelled || stateSeq !== seqAtStart) return;
           if (force || !receivedEvent) {
             applyPayload(current);
           }
@@ -192,6 +249,7 @@ export function OverlayApp() {
 
     const pState = listenEvent<OverlayPayload>("overlay-state", (next) => {
       receivedEvent = true;
+      stateSeq += 1;
       applyPayload(next);
     }).then((fn) => {
       if (cancelled) {
@@ -203,8 +261,7 @@ export function OverlayApp() {
 
     const pLevel = listenEvent<{ level: number; duration_ms: number }>("overlay-level", (data) => {
       if (stateRef.current === "hidden") {
-        stateRef.current = "listening";
-        setPayload((prev) =>
+        commitPayload((prev) =>
           prev.state === "hidden"
             ? { ...prev, state: "listening", level: data.level, duration_ms: data.duration_ms }
             : prev
@@ -271,6 +328,7 @@ export function OverlayApp() {
   // Each dictation: close the picker, reset "remembered", count the digit hint.
   React.useEffect(() => {
     if (state !== "listening") {
+      wheelAccRef.current = 0;
       window.clearTimeout(closeTimer.current);
       dispatchPicker("leave");
       return;
@@ -305,7 +363,7 @@ export function OverlayApp() {
     const next = () => {
       const [p, ms] = steps[i++ % steps.length];
       if (p.state === "listening") listenStart = performance.now();
-      setPayload(p);
+      commitPayload(p);
       timer = window.setTimeout(next, ms);
     };
     next();
@@ -324,7 +382,6 @@ export function OverlayApp() {
     engine?.setState(motion);
     if (state !== "listening") engine?.setLevel(0);
 
-    setCanvasOpen(state === "listening" || state === "polishing");
     if (state === "error") {
       const el = capsuleRef.current;
       el?.animate(
@@ -373,31 +430,120 @@ export function OverlayApp() {
   }, [state]);
 
   const handleCopyRaw = async () => {
-    if (!payload.raw_text) return;
-    await copyText(payload.raw_text);
+    if (!shown.raw_text) return;
+    await copyText(shown.raw_text);
     setCopied(true);
     setTimeout(() => dismissOverlay(), 700);
   };
 
-  const label = state === "hidden" ? "" : state === "error" ? payload.error ?? LABEL.error : LABEL[state];
+  const label = shownState === "hidden" ? "" : shownState === "error" ? shown.error ?? LABEL.error : LABEL[shownState];
   const library = config?.styles ?? [];
   const quick = quickStyles(library, config?.quick_count);
-  const styleShown = !!payload.style && (state === "listening" || state === "polishing");
-  const locked = !!payload.style_locked || state !== "listening";
+  React.useEffect(() => {
+    if (state !== "listening") {
+      wheelHintLockedRef.current = false;
+      return;
+    }
+    if (!config || wheelHintLockedRef.current) return;
+    wheelHintLockedRef.current = true;
+    setShowWheelHint(shouldShowWheelHint(config.wheel_style_hint_count ?? 0, quick.length));
+  }, [state, config, quick.length]);
+  const styleShown = !!shown.style && (shownState === "listening" || shownState === "polishing");
+  const locked = !!shown.style_locked || shownState !== "listening";
   const canPick = !locked && quick.length > 0;
-  const styleName = payload.style ? payload.style_label ?? nameOf(library, payload.style) : "";
+  const styleName = shown.style ? shown.style_label ?? nameOf(library, shown.style) : "";
   // Just the style name: an app or icon beside it makes the chip busier than it helps.
   const chip = styleName;
-  const offer = offerText(styleName, payload.app_name ?? "", !!payload.app_icon);
-  const pickStyle = (style: PolishStyle) => {
-    if (!isTauriRuntime()) {
-      setPayload((p) => ({ ...p, style, style_label: nameOf(library, style), style_source: "manual" }));
+  const offer = offerText(styleName, shown.app_name ?? "", !!shown.app_icon);
+  const applyStyle = (style: PolishStyle, viaWheel: boolean) => {
+    commitPayload((p) =>
+      p.state === "listening"
+        ? { ...p, style, style_label: nameOf(library, style), style_source: "manual" }
+        : p
+    );
+    if (isTauriRuntime()) {
+      void selectDictationStyle(style, viaWheel);
     } else {
-      void selectDictationStyle(style);
+      setConfig((c) => {
+        if (!c) return c;
+        const cur = c.wheel_style_hint_count ?? 0;
+        const next = viaWheel ? WHEEL_HINT_LIMIT : Math.min(WHEEL_HINT_LIMIT, cur + 1);
+        return next === cur ? c : { ...c, wheel_style_hint_count: next };
+      });
     }
+  };
+  const pickStyle = (style: PolishStyle) => {
+    applyStyle(style, false);
     pickerEvent("pick");
   };
-  const offerShown = state === "done" && !!payload.offer_rule && !!payload.app_name;
+  const handleWheel = (e: React.WheelEvent) => {
+    if (!visible || !canPick || !styleShown || quick.length < 2) return;
+    const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!raw) return;
+    const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 120 : 1;
+    const delta = raw * scale;
+    if (wheelAccRef.current * delta < 0) wheelAccRef.current = 0;
+    wheelAccRef.current += delta;
+    if (Math.abs(wheelAccRef.current) < 40) return;
+    const dir: 1 | -1 = wheelAccRef.current > 0 ? 1 : -1;
+    wheelAccRef.current = 0;
+    const next = stepStyle(quick, shown.style, dir);
+    if (next && next !== shown.style) {
+      pendingDirRef.current = dir;
+      applyStyle(next, true);
+    }
+  };
+  const pickerExpanded = pickerOpen && canPick;
+  const curStyleIdx = shown.style ? quick.indexOf(shown.style) : -1;
+  React.useLayoutEffect(() => {
+    const wasPickerOpen = wasPickerOpenRef.current;
+    wasPickerOpenRef.current = pickerExpanded;
+    if (!styleShown) {
+      prevChipRef.current = "";
+      prevIdxRef.current = -1;
+      pendingDirRef.current = null;
+      window.clearTimeout(rollTimerRef.current);
+      setStyleRoll(null);
+      return;
+    }
+    if (pickerExpanded) {
+      prevChipRef.current = chip;
+      prevIdxRef.current = curStyleIdx;
+      pendingDirRef.current = null;
+      window.clearTimeout(rollTimerRef.current);
+      setStyleRoll(null);
+      return;
+    }
+    if (!wasPickerOpen && prevChipRef.current && prevChipRef.current !== chip) {
+      const dir = pendingDirRef.current ?? (curStyleIdx >= 0 && prevIdxRef.current >= 0 && curStyleIdx < prevIdxRef.current ? -1 : 1);
+      const seq = ++rollSeqRef.current;
+      window.clearTimeout(rollTimerRef.current);
+      setStyleRoll({ prev: prevChipRef.current, dir, seq });
+      rollTimerRef.current = window.setTimeout(() => {
+        setStyleRoll((cur) => (cur?.seq === seq ? null : cur));
+      }, 260);
+    }
+    pendingDirRef.current = null;
+    prevChipRef.current = chip;
+    prevIdxRef.current = curStyleIdx;
+  }, [styleShown, shownState, pickerExpanded, chip, curStyleIdx]);
+
+  React.useLayoutEffect(() => {
+    if (!pickerExpanded) {
+      setPillRect(null);
+      return;
+    }
+    const row = pickerRowRef.current;
+    const activeBtn = row?.querySelector<HTMLButtonElement>("[data-active='true']");
+    if (!activeBtn) {
+      setPillRect(null);
+      return;
+    }
+    const left = activeBtn.offsetLeft;
+    const width = activeBtn.offsetWidth;
+    setPillRect((prev) => ({ left, width, animate: prev !== null }));
+  }, [pickerExpanded, shown.style, quick.length]);
+  const offerShown = shownState === "done" && !!shown.offer_rule && !!shown.app_name;
   const hoverReported = React.useRef(false);
   const reportHover = (hovering: boolean) => {
     if (hoverReported.current === hovering) return;
@@ -406,20 +552,30 @@ export function OverlayApp() {
   };
   // The offer went away (hidden, or a new dictation) while the pointer was on it.
   React.useEffect(() => {
-    if (!offerShown) reportHover(false);
+    if (!offerShown || !visible) reportHover(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offerShown]);
-  const lampOn = state === "listening" || state === "polishing";
+  }, [offerShown, visible]);
+  const lampOn = shownState === "listening" || shownState === "polishing";
 
   return (
     <div className="flex h-screen w-screen items-end justify-center bg-transparent pb-10 select-none">
       <div
         ref={capsuleRef}
         aria-live="polite"
-        onMouseEnter={() => offerShown && reportHover(true)}
-        onMouseMove={() => offerShown && reportHover(true)}
-        onMouseLeave={() => reportHover(false)}
-        className="flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]"
+        onMouseEnter={() => {
+          if (offerShown && visible) reportHover(true);
+          if (pickerOpen) window.clearTimeout(closeTimer.current);
+        }}
+        onMouseMove={() => offerShown && visible && reportHover(true)}
+        onMouseLeave={() => {
+          reportHover(false);
+          if (pickerOpen) pickerEvent("leave");
+        }}
+        onWheel={handleWheel}
+        className={cn(
+          "flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]",
+          !visible && "pointer-events-none"
+        )}
         style={{
           background: "#111113",
           color: INK,
@@ -445,8 +601,8 @@ export function OverlayApp() {
               ref={lampRef}
               className="block h-2 w-2 rounded-[2px]"
               style={{
-                background: state === "polishing" ? INK : ACC,
-                animation: state === "polishing" ? "ns-breathe 1.6s ease-in-out infinite" : undefined,
+                background: shownState === "polishing" ? INK : ACC,
+                animation: shownState === "polishing" ? "ns-breathe 1.6s ease-in-out infinite" : undefined,
                 transition: "background-color .2s",
               }}
             />
@@ -456,7 +612,7 @@ export function OverlayApp() {
             width="20"
             height="20"
             className="absolute"
-            style={{ opacity: state === "done" ? 1 : 0, transition: "opacity .18s" }}
+            style={{ opacity: shownState === "done" ? 1 : 0, transition: "opacity .18s" }}
           >
             <path
               d="M40 144l56 56L224 72"
@@ -467,34 +623,34 @@ export function OverlayApp() {
               strokeLinejoin="round"
               style={{
                 strokeDasharray: 300,
-                strokeDashoffset: state === "done" ? 0 : 300,
-                transition: state === "done" ? `stroke-dashoffset .22s ${EASE}` : "none",
+                strokeDashoffset: shownState === "done" ? 0 : 300,
+                transition: shownState === "done" ? `stroke-dashoffset .22s ${EASE}` : "none",
               }}
             />
           </svg>
           <span
             className="absolute flex"
             style={{
-              color: state === "error" ? ERR : "#8A8A90",
-              opacity: state === "error" || state === "silent" ? 1 : 0,
-              transform: state === "error" || state === "silent" ? "scale(1)" : "scale(.5)",
+              color: shownState === "error" ? ERR : "#8A8A90",
+              opacity: shownState === "error" || shownState === "silent" ? 1 : 0,
+              transform: shownState === "error" || shownState === "silent" ? "scale(1)" : "scale(.5)",
               transition: "opacity .18s, transform .32s cubic-bezier(.16,1,.3,1)",
             }}
           >
-            {state === "silent" ? <MicrophoneSlash size={20} /> : <WarningCircle size={20} />}
+            {shownState === "silent" ? <MicrophoneSlash size={20} /> : <WarningCircle size={20} />}
           </span>
         </span>
 
-        <Slot open={visible} contentKey={label}>
+        <Slot open={shownState !== "hidden"} snap={snapSlots} contentKey={label}>
           <span
-            title={state === "error" ? label : undefined}
+            title={shownState === "error" ? label : undefined}
             className="block max-w-[260px] truncate font-medium leading-none"
           >
             {label ? <PrintLabel text={label} /> : null}
           </span>
         </Slot>
 
-        <Slot open={canvasOpen} contentKey={`cv-${canvasW}`}>
+        <Slot open={canvasOpen} snap={snapSlots} contentKey={`cv-${canvasW}`}>
           <canvas
             ref={canvasRef}
             className="block"
@@ -507,23 +663,24 @@ export function OverlayApp() {
         </Slot>
 
         <Slot
-          open={state === "listening" || state === "polishing" || state === "done"}
+          open={shownState === "listening" || shownState === "polishing" || shownState === "done"}
+          snap={snapSlots}
           contentKey={
-            state === "done"
+            shownState === "done"
               ? `done-${doneCount}`
-              : state === "listening"
+              : shownState === "listening"
                 ? `listening-${timerText.length}`
-                : state === "polishing"
+                : shownState === "polishing"
                   ? `polishing-${elapsedText.length}`
-                  : state
+                  : shownState
           }
           className="font-mono text-[12px] leading-none text-[#8A8A90]"
         >
-          {state === "listening" ? (
+          {shownState === "listening" ? (
             <Odometer text={timerText} />
-          ) : state === "polishing" ? (
+          ) : shownState === "polishing" ? (
             <span className="inline-flex h-4 items-center leading-none tabular-nums">{elapsedText}</span>
-          ) : state === "done" ? (
+          ) : shownState === "done" ? (
             <>
               <Odometer text={doneCount} />
               <span className="inline-flex h-4 items-center font-sans text-[11.5px] leading-none">字</span>
@@ -533,42 +690,83 @@ export function OverlayApp() {
 
         <Slot
           open={styleShown}
-          contentKey={`style-${pickerOpen && canPick ? "open" : chip}-${showHint && state === "listening" && quick.length > 0}`}
+          snap={snapSlots}
+          contentKey={`style-${pickerExpanded ? `open-${showWheelHint}` : chip}-${showHint && shownState === "listening" && quick.length > 0}`}
         >
           <span
-            className="inline-flex items-center gap-1"
+            ref={pickerRowRef}
+            className="relative inline-flex items-center gap-1"
             onMouseEnter={() => canPick && pickerEvent("enter")}
-            onMouseLeave={() => pickerEvent("leave")}
+            onMouseLeave={() => {
+              if (!pickerOpen) pickerEvent("leave");
+            }}
           >
-            {pickerOpen && canPick ? (
-              // Only the quick-switch styles: the same ones as keys 1–4 and the tray.
-              quick.map((s, i) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => pickStyle(s)}
-                  title={config?.style_hotkeys_enabled ? `按 ${i + 1}` : undefined}
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md px-2 text-[11.5px] font-medium transition-colors",
-                    s === payload.style
-                      ? "bg-[#2C2C31] text-[#F2F2F0]"
-                      : "text-[#8A8A90] hover:bg-[#222226] hover:text-[#F2F2F0]"
-                  )}
-                >
-                  {nameOf(library, s)}
-                </button>
-              ))
+            {pickerExpanded ? (
+              <>
+                {pillRect ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-md bg-[#2C2C31]"
+                    style={{
+                      width: pillRect.width,
+                      transform: `translateX(${pillRect.left}px)`,
+                      transition: pillRect.animate ? `transform .24s ${EASE}, width .24s ${EASE}` : "none",
+                    }}
+                  />
+                ) : null}
+                {/* Only the quick-switch styles: the same ones as keys 1–4 and the tray. */}
+                {quick.map((s, i) => (
+                  <button
+                    key={s}
+                    type="button"
+                    data-active={s === shown.style ? "true" : undefined}
+                    onClick={() => pickStyle(s)}
+                    title={config?.style_hotkeys_enabled ? `按 ${i + 1}` : undefined}
+                    className={cn(
+                      "relative z-10 inline-flex h-6 items-center rounded-md px-2 text-[11.5px] font-medium transition-colors",
+                      s === shown.style
+                        ? "text-[#F2F2F0]"
+                        : "text-[#8A8A90] hover:bg-[#222226]/70 hover:text-[#F2F2F0]"
+                    )}
+                  >
+                    {nameOf(library, s)}
+                  </button>
+                ))}
+                {showWheelHint ? (
+                  <span className="pointer-events-none ml-1 text-[11px] text-[#6E6E74]">可滚轮切换</span>
+                ) : null}
+              </>
             ) : (
               <span
                 className={cn(
-                  "inline-flex h-6 items-center rounded-md px-2 text-[11.5px] font-medium",
+                  "relative inline-flex h-6 items-center overflow-hidden rounded-md px-2 text-[11.5px] font-medium transition-colors duration-200",
                   locked ? "text-[#6E6E74]" : "bg-[#1C1C1F] text-[#C8C8CC]"
                 )}
               >
-                {chip}
+                {styleRoll ? (
+                  <span
+                    key={`out-${styleRoll.seq}`}
+                    aria-hidden="true"
+                    className={cn(
+                      "pointer-events-none absolute inset-x-2 inset-y-0 inline-flex items-center justify-center whitespace-nowrap",
+                      styleRoll.dir > 0 ? "ns-style-roll-out-up" : "ns-style-roll-out-down"
+                    )}
+                  >
+                    {styleRoll.prev}
+                  </span>
+                ) : null}
+                <span
+                  key={styleRoll ? `in-${styleRoll.seq}` : "static"}
+                  className={cn(
+                    "inline-flex items-center whitespace-nowrap",
+                    styleRoll && (styleRoll.dir > 0 ? "ns-style-roll-in-up" : "ns-style-roll-in-down")
+                  )}
+                >
+                  {chip}
+                </span>
               </span>
             )}
-            {showHint && state === "listening" && !pickerOpen && quick.length > 0 ? (
+            {showHint && shownState === "listening" && !pickerOpen && quick.length > 0 ? (
               <span className="text-[11px] text-[#6E6E74]">
                 {quick.length === 1 ? "按 1 切换风格" : `1–${quick.length} 切换风格`}
               </span>
@@ -576,7 +774,7 @@ export function OverlayApp() {
           </span>
         </Slot>
 
-        <Slot open={offerShown} contentKey={`offer-${remembered}`}>
+        <Slot open={offerShown} snap={snapSlots} contentKey={`offer-${remembered}`}>
           {remembered ? (
             <span className="text-[11.5px] text-[#8A8A90]">{REMEMBERED_TEXT}</span>
           ) : (
@@ -593,19 +791,19 @@ export function OverlayApp() {
               {offer.appName ? (
                 <span className="mx-1">{offer.appName}</span>
               ) : (
-                <AppIcon src={payload.app_icon} name={payload.app_name ?? ""} size={14} className="mx-1 rounded-[3px]" />
+                <AppIcon src={shown.app_icon} name={shown.app_name ?? ""} size={14} className="mx-1 rounded-[3px]" />
               )}
               {offer.after}
             </button>
           )}
         </Slot>
 
-        <Slot open={state === "listening" || state === "polishing"} contentKey="cancel">
+        <Slot open={shownState === "listening" || shownState === "polishing"} snap={snapSlots} contentKey="cancel">
           <button
             type="button"
             onClick={() => {
               if (!isTauriRuntime()) {
-                setPayload((p) => ({ ...p, state: "hidden" }));
+                commitPayload((p) => ({ ...p, state: "hidden" }));
                 return;
               }
               void cancelDictation();
@@ -617,7 +815,7 @@ export function OverlayApp() {
           </button>
         </Slot>
 
-        <Slot open={state === "error"} contentKey={`act-${payload.raw_text ? 1 : 0}-${copied}`}>
+        <Slot open={shownState === "error"} snap={snapSlots} contentKey={`act-${shown.raw_text ? 1 : 0}-${copied}`}>
           <button
             type="button"
             onClick={() => retryLastDictation()}
@@ -626,7 +824,7 @@ export function OverlayApp() {
             <ArrowClockwise size={14} />
             重试
           </button>
-          {payload.raw_text ? (
+          {shown.raw_text ? (
             <button
               type="button"
               onClick={handleCopyRaw}
