@@ -38,6 +38,7 @@ import {
   saveConfig,
   triggerWebviewHotkey,
 } from "@/lib/tauri";
+import { withConfig } from "@/lib/bootstrapState";
 import type {
   AppConfig,
   BootstrapState,
@@ -81,6 +82,7 @@ export function App() {
     let unlistenStats: (() => void) | undefined;
     let unlistenToast: (() => void) | undefined;
     let unlistenRecording: (() => void) | undefined;
+    let unlistenConfig: (() => void) | undefined;
 
     listenEvent<HistoryItem[]>("history-updated", (items) => {
       setState((prev) => (prev ? { ...prev, history: items } : prev));
@@ -106,7 +108,14 @@ export function App() {
       unlistenRecording = fn;
     });
 
+    listenEvent<AppConfig>("config-updated", (config) => {
+      setState((prev) => withConfig(prev, config));
+    }).then((fn) => {
+      unlistenConfig = fn;
+    });
+
     return () => {
+      unlistenConfig?.();
       unlistenHistory?.();
       unlistenStats?.();
       unlistenToast?.();
