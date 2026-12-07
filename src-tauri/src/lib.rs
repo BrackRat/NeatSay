@@ -27,7 +27,7 @@ use style_select::{AppIdentity, DictationStyle};
 use storage::{
     backfill_stats_from_history, prune_history_by_retention, record_daily_stat, Storage,
 };
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use uuid::Uuid;
@@ -209,6 +209,7 @@ fn save_config(
 
     let res = get_bootstrap_state(state);
     let _ = app.emit("config-updated", &res.config);
+    sync_tray_styles(&app, &res.config);
     Ok(res)
 }
 
@@ -329,6 +330,7 @@ fn import_backup(
 
     let res = get_bootstrap_state(state);
     let _ = app.emit("config-updated", &res.config);
+    sync_tray_styles(&app, &res.config);
     Ok(res)
 }
 
@@ -775,6 +777,46 @@ where
         .any(|arg| matches!(arg.as_ref(), "--autostart" | "--silent"))
 }
 
+/// Tray menu ids for the "润色风格" submenu.
+fn tray_style_ids() -> [(&'static str, PolishStyle); 4] {
+    [
+        ("style:light", PolishStyle::Light),
+        ("style:natural", PolishStyle::Natural),
+        ("style:concise", PolishStyle::Concise),
+        ("style:custom", PolishStyle::Custom),
+    ]
+}
+
+/// Handles of the tray's style items, so config changes can move the check mark.
+struct TrayStyleItems(Vec<(PolishStyle, CheckMenuItem<tauri::Wry>)>);
+
+/// Keep the tray's check mark and custom-style name in step with the config.
+fn sync_tray_styles(app: &AppHandle, config: &AppConfig) {
+    if let Some(items) = app.try_state::<TrayStyleItems>() {
+        for (style, item) in &items.0 {
+            let _ = item.set_checked(*style == config.polish_style);
+            if *style == PolishStyle::Custom {
+                let _ = item.set_text(style_label(PolishStyle::Custom, config));
+            }
+        }
+    }
+}
+
+/// Tray pick: changes the saved default style, like the settings page does.
+fn set_default_style_from_tray(app: &AppHandle, style: PolishStyle) {
+    let state = app.state::<Arc<SharedState>>();
+    let config = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.polish_style = style;
+        if let Err(err) = state.storage.save_config(&cfg) {
+            log_hotkey(&state, &format!("tray style save failed: {err}"));
+        }
+        cfg.clone()
+    };
+    let _ = app.emit("config-updated", &config);
+    sync_tray_styles(app, &config);
+}
+
 /// The config the pipeline runs with: everything as saved, except this dictation's style.
 fn config_for_style(config: &AppConfig, style: PolishStyle) -> AppConfig {
     let mut out = config.clone();
@@ -870,6 +912,7 @@ fn remember_app_style(app: AppHandle, state: State<'_, Arc<SharedState>>) -> Res
         cfg.clone()
     };
     let _ = app.emit("config-updated", &config);
+    sync_tray_styles(&app, &config);
     Ok(config)
 }
 
@@ -1738,7 +1781,25 @@ pub fn run() {
             // Tray setup
             let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 NeatSay", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let tray_config = shared.config.lock().unwrap().clone();
+            let mut style_items = Vec::new();
+            for (id, style) in tray_style_ids() {
+                let item = CheckMenuItem::with_id(
+                    app,
+                    id,
+                    style_label(style, &tray_config),
+                    true,
+                    style == tray_config.polish_style,
+                    None::<&str>,
+                )?;
+                style_items.push((style, item));
+            }
+            let style_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+                style_items.iter().map(|(_, i)| i as _).collect();
+            let style_menu = Submenu::with_items(app, "润色风格", true, &style_refs)?;
+            app.manage(TrayStyleItems(style_items));
+            let sep = PredefinedMenuItem::separator(app)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &style_menu, &sep, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
@@ -1754,7 +1815,13 @@ pub fn run() {
                     "quit" => {
                         app.exit(0);
                     }
-                    _ => {}
+                    other => {
+                        if let Some((_, style)) =
+                            tray_style_ids().into_iter().find(|(id, _)| *id == other)
+                        {
+                            set_default_style_from_tray(app, style);
+                        }
+                    }
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -2087,7 +2154,24 @@ mod uninstaller {
 #[cfg(test)]
 mod tests {
     use super::is_silent_launch;
-    use super::{config_for_style, overlay_style_fields, retry_context, style_label};
+    use super::{config_for_style, overlay_style_fields, retry_context, style_label, tray_style_ids};
+
+    #[test]
+    fn tray_style_ids_round_trip() {
+        let ids = tray_style_ids();
+        for style in [
+            PolishStyle::Light,
+            PolishStyle::Natural,
+            PolishStyle::Concise,
+            PolishStyle::Custom,
+        ] {
+            assert_eq!(ids.iter().filter(|(_, s)| *s == style).count(), 1, "{style:?}");
+        }
+        let mut names: Vec<&str> = ids.iter().map(|(id, _)| *id).collect();
+        names.dedup();
+        assert_eq!(names.len(), 4);
+        assert!(names.iter().all(|id| id.starts_with("style:")));
+    }
     use crate::models::{
         AppConfig, HistoryItem, OverlayPayload, PolishStyle, ProviderId, RecordStatus,
     };
