@@ -1,4 +1,4 @@
-import { offerText, REMEMBERED_TEXT, shouldShowDigitHint } from "./styleChip.ts";
+import { offerText, REMEMBERED_TEXT, shouldShowDigitHint, shouldShowWheelHint, WHEEL_HINT_LIMIT } from "./styleChip.ts";
 
 function assertEq<T>(actual: T, expected: T, msg: string): void {
   if (actual !== expected) {
@@ -22,5 +22,10 @@ assertEq(REMEMBERED_TEXT, "记住了", "confirmation wording");
 assertEq(shouldShowDigitHint(2, true), true, "hint shown for first 3 sessions");
 assertEq(shouldShowDigitHint(3, true), false, "hint hidden after 3 sessions");
 assertEq(shouldShowDigitHint(0, false), false, "hint hidden when keys disabled");
+
+assertEq(shouldShowWheelHint(0, 3), true, "wheel hint shown before first use");
+assertEq(shouldShowWheelHint(2, 2), true, "wheel hint shown up to 3 hover-picks");
+assertEq(shouldShowWheelHint(WHEEL_HINT_LIMIT, 3), false, "wheel hint retires after limit or wheel use");
+assertEq(shouldShowWheelHint(0, 1), false, "wheel hint hidden when fewer than 2 quick styles");
 
 console.log("styleChip.test.ts: all checks passed");

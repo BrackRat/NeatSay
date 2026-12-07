@@ -252,6 +252,9 @@ pub struct AppConfig {
     /// Keys 1-4 switch the style while listening.
     #[serde(default)]
     pub style_hotkeys_enabled: bool,
+    /// Click-picks in the capsule style picker (retires at 3, or immediately on wheel).
+    #[serde(default)]
+    pub wheel_style_hint_count: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -300,6 +303,7 @@ impl Default for AppConfig {
             history_retention_days: default_history_retention_days(),
             app_style_rules: Vec::new(),
             style_hotkeys_enabled: false,
+            wheel_style_hint_count: 0,
         }
     }
 }
