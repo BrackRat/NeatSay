@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from "@/components/ui/menu";
+import { SimpleTooltip } from "@/components/ui/tooltip";
 import {
   filterIndexedHistory,
   indexHistoryItems,
@@ -81,7 +82,7 @@ interface HistoryRowProps {
   onCopy: (text: string) => void;
   onRepolish: (id: string, style: PolishStyle) => void;
   styles: StyleDef[];
-  /** App icons by exe, for "在 X 中". */
+  /** App icons by exe. */
   appIcons: Record<string, string>;
   onRetry: (id: string) => void;
   onDelete: (id: string) => void;
@@ -180,15 +181,15 @@ const HistoryRow = React.memo(function HistoryRow({
           </Badge>
           {isFailed ? null : <Badge variant="neutral">{item.style_name ?? styleName(styles, item.style)}</Badge>}
           {item.app_name ? (
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-              在
-              {item.app_exe && appIcons[item.app_exe] ? (
-                <AppIcon src={appIcons[item.app_exe]} name={item.app_name} size={13} className="rounded-[3px]" />
-              ) : (
-                item.app_name
-              )}
-              中
-            </span>
+            item.app_exe && appIcons[item.app_exe] ? (
+              <SimpleTooltip content={item.app_name}>
+                <span className="ml-0.5 inline-flex items-center">
+                  <AppIcon src={appIcons[item.app_exe]} name={item.app_name} size={13} className="rounded-[3px]" />
+                </span>
+              </SimpleTooltip>
+            ) : (
+              <span className="ml-0.5 text-[11px] text-muted-foreground">{item.app_name}</span>
+            )
           ) : null}
 
           <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">

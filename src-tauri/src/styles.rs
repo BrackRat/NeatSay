@@ -41,14 +41,14 @@ pub fn display_name(styles: &[StyleDef], id: &PolishStyle) -> String {
     }
 }
 
-/// The quick-switch styles, in order.
-pub fn quick(styles: &[StyleDef]) -> Vec<PolishStyle> {
-    styles.iter().take(QUICK_COUNT).map(|s| s.id.clone()).collect()
+/// The quick-switch styles, in order (up to `quick_count`, capped at `QUICK_COUNT`).
+pub fn quick(styles: &[StyleDef], quick_count: usize) -> Vec<PolishStyle> {
+    styles.iter().take(quick_count.min(QUICK_COUNT)).map(|s| s.id.clone()).collect()
 }
 
 /// The style in quick-switch slot `index` (0-based), if there is one.
-pub fn quick_slot(styles: &[StyleDef], index: usize) -> Option<PolishStyle> {
-    if index >= QUICK_COUNT {
+pub fn quick_slot(styles: &[StyleDef], quick_count: usize, index: usize) -> Option<PolishStyle> {
+    if index >= quick_count.min(QUICK_COUNT) {
         return None;
     }
     styles.get(index).map(|s| s.id.clone())
@@ -61,6 +61,7 @@ pub fn quick_slot(styles: &[StyleDef], index: usize) -> Option<PolishStyle> {
 pub fn normalize(cfg: &mut AppConfig) -> bool {
     let before = (
         cfg.styles.clone(),
+        cfg.quick_count,
         cfg.polish_style.clone(),
         cfg.app_style_rules.clone(),
         cfg.custom_style_prompts.len(),
@@ -70,6 +71,7 @@ pub fn normalize(cfg: &mut AppConfig) -> bool {
     if cfg.styles.is_empty() {
         cfg.styles = migrate_legacy(cfg);
     }
+    cfg.quick_count = cfg.quick_count.min(QUICK_COUNT);
     cfg.custom_style_prompts.clear();
     cfg.custom_style_name.clear();
 
@@ -96,6 +98,7 @@ pub fn normalize(cfg: &mut AppConfig) -> bool {
     before
         != (
             cfg.styles.clone(),
+            cfg.quick_count,
             cfg.polish_style.clone(),
             cfg.app_style_rules.clone(),
             cfg.custom_style_prompts.len(),
@@ -232,16 +235,29 @@ mod tests {
     }
 
     #[test]
-    fn quick_switch_is_the_first_four() {
+    fn quick_switch_respects_quick_count_up_to_four() {
         let mut cfg = AppConfig::default();
         cfg.styles.insert(0, user("u-1", "邮件", ""));
         cfg.styles.push(user("u-2", "代码", ""));
         assert_eq!(
-            quick(&cfg.styles).iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            quick(&cfg.styles, 4).iter().map(|s| s.as_str()).collect::<Vec<_>>(),
             vec!["u-1", "light", "natural", "concise"]
         );
-        assert_eq!(quick_slot(&cfg.styles, 0), Some(PolishStyle::new("u-1")));
-        assert_eq!(quick_slot(&cfg.styles, 4), None, "slot 5 is not a quick slot");
+        assert_eq!(
+            quick(&cfg.styles, 3).iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            vec!["u-1", "light", "natural"]
+        );
+        assert!(quick(&cfg.styles, 0).is_empty());
+        assert_eq!(quick(&cfg.styles, 9).len(), 4, "capped at QUICK_COUNT");
+
+        assert_eq!(quick_slot(&cfg.styles, 3, 0), Some(PolishStyle::new("u-1")));
+        assert_eq!(quick_slot(&cfg.styles, 3, 2), Some(PolishStyle::Natural));
+        assert_eq!(quick_slot(&cfg.styles, 3, 3), None, "slot 4 is outside quick_count=3");
+        assert_eq!(quick_slot(&cfg.styles, 4, 4), None, "slot 5 is not a quick slot");
+
+        cfg.quick_count = 99;
+        assert!(normalize(&mut cfg));
+        assert_eq!(cfg.quick_count, 4);
     }
 
     #[test]

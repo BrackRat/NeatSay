@@ -193,6 +193,10 @@ fn default_history_retention_days() -> u32 {
     30
 }
 
+fn default_quick_count() -> usize {
+    crate::styles::QUICK_COUNT
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -225,10 +229,13 @@ pub struct AppConfig {
     /// Before the style library: name of the one user style. Migration only.
     #[serde(default, skip_serializing)]
     pub custom_style_name: String,
-    /// The style library, in the user's order; the first four are the quick
-    /// switch (capsule picker, keys 1-4, tray).
+    /// The style library, in the user's order; the leading `quick_count`
+    /// (up to four) are the quick switch (capsule picker, keys 1-4, tray).
     #[serde(default)]
     pub styles: Vec<StyleDef>,
+    /// How many leading styles in `styles` appear in the quick switch (0..=4).
+    #[serde(default = "default_quick_count")]
+    pub quick_count: usize,
     #[serde(default)]
     pub microphone: Option<String>,
     pub theme: ThemeMode,
@@ -283,6 +290,7 @@ impl Default for AppConfig {
             custom_style_note: String::new(),
             custom_style_name: String::new(),
             styles: crate::styles::builtin_defs(),
+            quick_count: crate::styles::QUICK_COUNT,
             microphone: None,
             theme: ThemeMode::Light,
             sound_cue: true,
@@ -606,6 +614,7 @@ mod style_fields_tests {
         let cfg: AppConfig = serde_json::from_str("{}").expect("decode empty config");
         assert!(cfg.app_style_rules.is_empty());
         assert!(!cfg.style_hotkeys_enabled);
+        assert_eq!(cfg.quick_count, crate::styles::QUICK_COUNT);
     }
 
     #[test]

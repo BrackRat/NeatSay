@@ -596,7 +596,10 @@ fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, evt: HotkeyE
             cancel_active_dictation(app, state);
         }
         HotkeyEvent::SelectSlot(slot) => {
-            let style = styles::quick_slot(&state.config.lock().unwrap().styles, slot);
+            let style = {
+                let guard = state.config.lock().unwrap();
+                styles::quick_slot(&guard.styles, guard.quick_count, slot)
+            };
             if let Some(style) = style {
                 apply_dictation_style(app, state, style);
             }
@@ -818,7 +821,7 @@ const TRAY_MANAGE_STYLES: &str = "styles-manage";
 /// What the tray's style submenu lists: the quick-switch styles, then the
 /// default style when it is not one of them. (menu id, label, checked)
 fn tray_style_entries(config: &AppConfig) -> Vec<(String, String, bool)> {
-    let mut ids = styles::quick(&config.styles);
+    let mut ids = styles::quick(&config.styles, config.quick_count);
     if !ids.contains(&config.polish_style) {
         ids.push(config.polish_style.clone());
     }
@@ -847,9 +850,9 @@ fn fill_tray_style_menu(app: &AppHandle, menu: &Submenu<tauri::Wry>, config: &Ap
         menu.remove(&item)?;
     }
     let entries = tray_style_entries(config);
-    let quick_len = styles::quick(&config.styles).len();
+    let quick_len = styles::quick(&config.styles, config.quick_count).len();
     for (i, (id, label, checked)) in entries.into_iter().enumerate() {
-        if i == quick_len {
+        if quick_len > 0 && i == quick_len {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
         menu.append(&CheckMenuItem::with_id(app, id, label, true, checked, None::<&str>)?)?;
@@ -2297,6 +2300,11 @@ mod tests {
         assert_eq!(entries.len(), 5, "default outside the quick four is added");
         assert_eq!(entries[4].1, "代码");
         assert!(entries[4].2);
+
+        cfg.quick_count = 2;
+        let entries = tray_style_entries(&cfg);
+        let labels: Vec<&str> = entries.iter().map(|(_, l, _)| l.as_str()).collect();
+        assert_eq!(labels, vec!["邮件", "轻度清理", "代码"]);
     }
 
     #[test]

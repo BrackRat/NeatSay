@@ -107,7 +107,9 @@ export function OverlayApp() {
   const [copied, setCopied] = React.useState(false);
   const [canvasW, setCanvasW] = React.useState(114);
   const [canvasOpen, setCanvasOpen] = React.useState(false);
-  const [config, setConfig] = React.useState<Pick<AppConfig, "styles" | "style_hotkeys_enabled"> | null>(null);
+  const [config, setConfig] = React.useState<
+    Pick<AppConfig, "styles" | "quick_count" | "style_hotkeys_enabled"> | null
+  >(null);
   const [picker, dispatchPicker] = React.useReducer(pickerReducer, CLOSED_PICKER);
   const pickerOpen = picker.open;
   const closeTimer = React.useRef(0);
@@ -152,12 +154,17 @@ export function OverlayApp() {
     let unlistenLevel: (() => void) | undefined;
 
     const applyPayload = (next: OverlayPayload) => {
+      const wasListening = stateRef.current === "listening";
       stateRef.current = next.state;
       setPayload(next);
       setCopied(false);
       if (next.state === "listening") {
-        setLiveMs(next.duration_ms);
-        engineRef.current?.setLevel(next.level);
+        // Style switches and re-focuses emit a fresh listening payload with duration_ms=0;
+        // keep the running timer monotonic instead of jumping the odometer back to 0:00.
+        setLiveMs((cur) => (wasListening ? Math.max(cur, next.duration_ms) : next.duration_ms));
+        if (!wasListening || next.level > 0) {
+          engineRef.current?.setLevel(next.level);
+        }
       }
       if (next.state !== "hidden" && typeof next.gen === "number" && next.gen > 0) {
         const ackGen = next.gen;
@@ -374,8 +381,10 @@ export function OverlayApp() {
 
   const label = state === "hidden" ? "" : state === "error" ? payload.error ?? LABEL.error : LABEL[state];
   const library = config?.styles ?? [];
+  const quick = quickStyles(library, config?.quick_count);
   const styleShown = !!payload.style && (state === "listening" || state === "polishing");
   const locked = !!payload.style_locked || state !== "listening";
+  const canPick = !locked && quick.length > 0;
   const styleName = payload.style ? payload.style_label ?? nameOf(library, payload.style) : "";
   // Just the style name: an app or icon beside it makes the chip busier than it helps.
   const chip = styleName;
@@ -524,16 +533,16 @@ export function OverlayApp() {
 
         <Slot
           open={styleShown}
-          contentKey={`style-${pickerOpen && !locked ? "open" : chip}-${showHint && state === "listening"}`}
+          contentKey={`style-${pickerOpen && canPick ? "open" : chip}-${showHint && state === "listening" && quick.length > 0}`}
         >
           <span
             className="inline-flex items-center gap-1"
-            onMouseEnter={() => !locked && pickerEvent("enter")}
+            onMouseEnter={() => canPick && pickerEvent("enter")}
             onMouseLeave={() => pickerEvent("leave")}
           >
-            {pickerOpen && !locked ? (
-              // Only the quick-switch styles: the same four as keys 1–4 and the tray.
-              quickStyles(library).map((s, i) => (
+            {pickerOpen && canPick ? (
+              // Only the quick-switch styles: the same ones as keys 1–4 and the tray.
+              quick.map((s, i) => (
                 <button
                   key={s}
                   type="button"
@@ -559,8 +568,10 @@ export function OverlayApp() {
                 {chip}
               </span>
             )}
-            {showHint && state === "listening" && !pickerOpen ? (
-              <span className="text-[11px] text-[#6E6E74]">1–4 切换风格</span>
+            {showHint && state === "listening" && !pickerOpen && quick.length > 0 ? (
+              <span className="text-[11px] text-[#6E6E74]">
+                {quick.length === 1 ? "按 1 切换风格" : `1–${quick.length} 切换风格`}
+              </span>
             ) : null}
           </span>
         </Slot>

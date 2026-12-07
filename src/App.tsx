@@ -51,8 +51,8 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type NavTab = "history" | "dashboard" | "dictionary" | "styles" | "settings";
-const NAV_TABS: NavTab[] = ["history", "dashboard", "dictionary", "styles", "settings"];
+type NavTab = "dashboard" | "styles" | "dictionary" | "history" | "settings";
+const NAV_TABS: NavTab[] = ["dashboard", "styles", "dictionary", "history", "settings"];
 
 function applyThemeClass(theme: ThemeMode) {
   const root = document.documentElement;
@@ -276,9 +276,9 @@ export function App() {
 
   const navItems: { id: NavTab; label: string; icon: Icon }[] = [
     { id: "dashboard", label: "统计", icon: ChartBar },
-    { id: "history", label: "记录", icon: ClockCounterClockwise },
-    { id: "dictionary", label: "词典", icon: BookBookmark },
     { id: "styles", label: "风格", icon: PaintBrushBroad },
+    { id: "dictionary", label: "词典", icon: BookBookmark },
+    { id: "history", label: "记录", icon: ClockCounterClockwise },
     { id: "settings", label: "设置", icon: GearSix },
   ];
 
@@ -444,7 +444,7 @@ export function App() {
         {/* Main Content Canvas */}
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
-          <main className="flex-1 overflow-y-auto px-5 pb-5 [scrollbar-gutter:stable]">
+          <main className="flex-1 overflow-y-auto overflow-x-clip px-5 pb-5 [scrollbar-gutter:stable]">
             {state ? (
               <AnimatePresence mode="wait">
                 <motion.div

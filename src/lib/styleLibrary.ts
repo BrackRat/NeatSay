@@ -23,9 +23,14 @@ export function styleName(styles: StyleDef[], id: PolishStyle): string {
   return styles.find((s) => s.id === id)?.name.trim() || UNNAMED;
 }
 
+/** Effective number of quick-switch styles (0..=min(QUICK_COUNT, styles.length)). */
+export function effectiveQuickCount(styles: StyleDef[], quickCount = QUICK_COUNT): number {
+  return Math.max(0, Math.min(quickCount, QUICK_COUNT, styles.length));
+}
+
 /** Ids of the quick-switch styles, in order. */
-export function quickStyles(styles: StyleDef[]): PolishStyle[] {
-  return styles.slice(0, QUICK_COUNT).map((s) => s.id);
+export function quickStyles(styles: StyleDef[], quickCount = QUICK_COUNT): PolishStyle[] {
+  return styles.slice(0, effectiveQuickCount(styles, quickCount)).map((s) => s.id);
 }
 
 /** Moves a style to `toIndex` (its index in the result). */
@@ -36,6 +41,49 @@ export function moveStyle(styles: StyleDef[], id: PolishStyle, toIndex: number):
   const [item] = next.splice(from, 1);
   next.splice(Math.max(0, Math.min(toIndex, next.length)), 0, item);
   return next;
+}
+
+/**
+ * Reorders `activeId` within or between the "quick" and "rest" sections,
+ * updating `quick_count` when a style crosses the boundary.
+ */
+export function reorderStyle(
+  styles: StyleDef[],
+  quickCount: number,
+  activeId: PolishStyle,
+  target: { container: "quick" | "rest"; overId?: PolishStyle }
+): { styles: StyleDef[]; quick_count: number } {
+  const from = styles.findIndex((s) => s.id === activeId);
+  const qCount = effectiveQuickCount(styles, quickCount);
+  if (from < 0) return { styles, quick_count: quickCount };
+
+  const fromInQuick = from < qCount;
+  const overIndex = target.overId ? styles.findIndex((s) => s.id === target.overId) : -1;
+
+  if (fromInQuick && target.container === "quick") {
+    const to = overIndex >= 0 && overIndex < qCount ? overIndex : Math.max(0, qCount - 1);
+    return { styles: moveStyle(styles, activeId, to), quick_count: quickCount };
+  }
+
+  if (!fromInQuick && target.container === "rest") {
+    const to = overIndex >= qCount ? overIndex : Math.max(0, styles.length - 1);
+    return { styles: moveStyle(styles, activeId, to), quick_count: quickCount };
+  }
+
+  if (fromInQuick && target.container === "rest") {
+    // Removing from quick into rest shrinks quick_count by 1; dropping on a
+    // rest card places the moved card before it (overIndex - 1 after removal).
+    const to = overIndex >= qCount ? overIndex - 1 : Math.max(0, styles.length - 1);
+    return { styles: moveStyle(styles, activeId, to), quick_count: Math.max(0, qCount - 1) };
+  }
+
+  // Moving from rest into quick expands quick_count up to QUICK_COUNT.
+  const nextCount = Math.min(QUICK_COUNT, qCount + 1);
+  const to =
+    overIndex >= 0 && overIndex < qCount
+      ? overIndex
+      : Math.min(qCount, QUICK_COUNT - 1);
+  return { styles: moveStyle(styles, activeId, to), quick_count: nextCount };
 }
 
 function newId(styles: StyleDef[], now: number): PolishStyle {
@@ -82,9 +130,14 @@ export function affectedApps(config: AppConfig, id: PolishStyle): string[] {
  */
 export function deleteStyle(config: AppConfig, id: PolishStyle): AppConfig {
   if (isBuiltin(id)) return config;
+  const idx = config.styles.findIndex((s) => s.id === id);
+  const qCount = effectiveQuickCount(config.styles, config.quick_count);
+  const nextQuickCount =
+    idx >= 0 && idx < qCount ? Math.max(0, qCount - 1) : (config.quick_count ?? QUICK_COUNT);
   return {
     ...config,
     styles: config.styles.filter((s) => s.id !== id),
+    quick_count: nextQuickCount,
     polish_style: config.polish_style === id ? FALLBACK : config.polish_style,
     app_style_rules: config.app_style_rules.filter((r) => r.style !== id),
   };

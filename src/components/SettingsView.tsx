@@ -600,13 +600,8 @@ export function SettingsView({
 
           {config.skip_polish ? null : (
             <div className="flex items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-medium text-foreground">
-                  聆听时按 1–4 切换润色风格
-                </div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  切换到「风格」页排在前 4 个的风格；按键不会输入到其他应用
-                </div>
+              <div className="text-xs font-medium text-foreground">
+                聆听时按 1–4 切换润色风格
               </div>
               <Switch
                 checked={config.style_hotkeys_enabled}

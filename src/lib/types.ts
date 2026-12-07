@@ -73,8 +73,10 @@ export interface AppConfig {
   polish_style: PolishStyle;
   thinking_mode: ThinkingMode;
   custom_style_note: string;
-  /** The style library in the user's order; the first four are the quick switch. */
+  /** The style library in the user's order; the leading `quick_count` (up to 4) are the quick switch. */
   styles: StyleDef[];
+  /** How many leading styles in `styles` appear in the quick switch (0..=4). */
+  quick_count: number;
   microphone: string | null;
   theme: ThemeMode;
   sound_cue: boolean;

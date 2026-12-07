@@ -6,6 +6,7 @@ import {
   isBuiltin,
   moveStyle,
   quickStyles,
+  reorderStyle,
   styleName,
   updateStyle,
 } from "./styleLibrary.ts";
@@ -34,13 +35,45 @@ eq(styleName([{ id: "u-3", name: "  ", prompt: "" }], "u-3"), "自定义", "blan
 eq(isBuiltin("natural"), true, "natural is built-in");
 eq(isBuiltin("custom"), false, "the old custom style is a user style");
 
-// Quick switch is the first four.
+// Quick switch is the first four by default, or fewer when quickCount is reduced.
 eq(quickStyles(lib), ["light", "natural", "concise", "u-1"], "first four");
+eq(quickStyles(lib, 3), ["light", "natural", "concise"], "first three");
+eq(quickStyles(lib, 0), [], "empty quick switch");
+eq(quickStyles(lib, 9), ["light", "natural", "concise", "u-1"], "capped at four");
 
 // Moving.
 eq(ids(moveStyle(lib, "u-2", 0)), ["u-2", "light", "natural", "concise", "u-1"], "move to front");
 eq(ids(moveStyle(lib, "light", 4)), ["natural", "concise", "u-1", "u-2", "light"], "move to end");
 eq(moveStyle(lib, "nope", 0), lib, "unknown id leaves the list alone");
+
+// Cross-container reordering updates quick_count.
+const fourOnly = [...builtins, mail];
+const draggedOut = reorderStyle(fourOnly, 4, "u-1", { container: "rest" });
+eq(ids(draggedOut.styles), ["light", "natural", "concise", "u-1"], "dragged 4th out stays at end");
+eq(draggedOut.quick_count, 3, "quick_count shrinks from 4 to 3");
+
+const draggedBack = reorderStyle(draggedOut.styles, draggedOut.quick_count, "u-1", {
+  container: "quick",
+  overId: "natural",
+});
+eq(ids(draggedBack.styles), ["light", "u-1", "natural", "concise"], "dragged into slot 2");
+eq(draggedBack.quick_count, 4, "quick_count expands from 3 to 4");
+
+const swapFullQuick = reorderStyle(lib, 4, "u-2", { container: "quick", overId: "natural" });
+eq(ids(swapFullQuick.styles), ["light", "u-2", "natural", "concise", "u-1"], "displaces 4th into rest");
+eq(swapFullQuick.quick_count, 4, "full quick stays capped at 4");
+
+const dropBeforeRestCard = reorderStyle(lib, 4, "u-1", { container: "rest", overId: "u-2" });
+eq(ids(dropBeforeRestCard.styles), ["light", "natural", "concise", "u-1", "u-2"], "drops before rest card");
+eq(dropBeforeRestCard.quick_count, 3, "quick_count shrinks to 3");
+
+const dropAllOut = reorderStyle(builtins, 4, "concise", { container: "rest" });
+eq(dropAllOut.quick_count, 2, "3 builtins dragging 1 out gives quick_count=2");
+const emptyQuick = reorderStyle(dropAllOut.styles, 1, "light", { container: "rest" });
+eq(emptyQuick.quick_count, 0, "can drag last quick style out");
+const backIntoEmpty = reorderStyle(emptyQuick.styles, 0, "concise", { container: "quick" });
+eq(ids(backIntoEmpty.styles), ["concise", "natural", "light"], "dragged into empty quick");
+eq(backIntoEmpty.quick_count, 1, "quick_count becomes 1");
 
 // Adding: unique id, empty prompt, placed last.
 const added = addStyle(lib, 1_700_000_000_000);
