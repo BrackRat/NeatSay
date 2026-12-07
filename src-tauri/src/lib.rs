@@ -842,6 +842,12 @@ fn apply_dictation_style(app: &AppHandle, state: &Arc<SharedState>, style: Polis
     changed
 }
 
+/// Apps NeatSay has dictated into, newest first, for the "按应用" picker.
+#[tauri::command]
+fn list_recent_apps(state: State<'_, Arc<SharedState>>) -> Vec<AppIdentity> {
+    style_select::recent_apps(&state.history.lock().unwrap(), 20)
+}
+
 #[tauri::command]
 fn select_dictation_style(app: AppHandle, state: State<'_, Arc<SharedState>>, style: PolishStyle) -> bool {
     apply_dictation_style(&app, state.inner(), style)
@@ -1888,6 +1894,7 @@ pub fn run() {
             open_url,
             retry_last_dictation,
             select_dictation_style,
+            list_recent_apps,
             remember_app_style,
             start_manual_dictation,
             stop_manual_dictation,

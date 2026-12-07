@@ -16,6 +16,7 @@ import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
+import { AppStyleRules } from "@/components/AppStyleRules";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -640,6 +641,26 @@ export function SettingsView({
             />
           </div>
 
+          {config.skip_polish ? null : (
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-medium text-foreground">
+                  聆听时按 1–4 切换润色风格
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  1 轻度清理 · 2 自然书面 · 3 精炼要点 · 4 {styleTitle("custom", config.custom_style_name)}；按键不会输入到其他应用
+                </div>
+              </div>
+              <Switch
+                checked={config.style_hotkeys_enabled}
+                onCheckedChange={(checked) =>
+                  onSaveConfig({ ...config, style_hotkeys_enabled: checked })
+                }
+                aria-label="聆听时按 1–4 切换润色风格"
+              />
+            </div>
+          )}
+
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-foreground">
@@ -822,6 +843,12 @@ export function SettingsView({
               className="min-h-[70px] text-xs"
             />
           </CollapsibleSection>
+
+          {config.skip_polish ? null : (
+            <div className="border-t border-border/60 pt-3.5">
+              <AppStyleRules config={config} onSaveConfig={onSaveConfig} />
+            </div>
+          )}
         </Card>
       </section>
 

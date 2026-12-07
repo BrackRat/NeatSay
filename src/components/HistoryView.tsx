@@ -174,6 +174,9 @@ const HistoryRow = React.memo(function HistoryRow({
             {ALL_PROVIDER_LABELS[item.provider]}
           </Badge>
           {isFailed ? null : <Badge variant="neutral">{styleTitle(item.style, customStyleName)}</Badge>}
+          {item.app_name ? (
+            <span className="text-[11px] text-muted-foreground">在 {item.app_name} 中</span>
+          ) : null}
 
           <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             {isFailed ? (
