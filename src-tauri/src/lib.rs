@@ -1893,10 +1893,20 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
             let storage = Storage::new(data_dir)?;
-            let config = storage.load_config();
+            #[allow(unused_mut)]
+            let mut config = storage.load_config();
             #[cfg(not(debug_assertions))]
-            if config.autostart {
-                let _ = set_autostart(true);
+            {
+                let reg_autostart = platform::is_autostart_enabled();
+                if config.autostart != reg_autostart {
+                    config.autostart = reg_autostart;
+                    if storage.config_path().exists() {
+                        let _ = storage.save_config(&config);
+                    }
+                }
+                if config.autostart {
+                    let _ = set_autostart(true);
+                }
             }
             let mut history = storage.load_history();
             let dictionary = storage.load_dictionary();

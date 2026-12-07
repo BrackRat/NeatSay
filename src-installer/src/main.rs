@@ -87,6 +87,7 @@ fn run_install_pipeline(
     app: &AppHandle,
     install_dir: &str,
     create_desktop_shortcut: bool,
+    autostart: bool,
 ) -> Result<(), String> {
     emit_progress(app, 5, "检查安装路径", install_dir);
     let target_dir = install_ops::validate_install_dir(install_dir)?;
@@ -182,18 +183,29 @@ fn run_install_pipeline(
         }
     }
 
-    emit_progress(app, 95, "注册系统信息", "配置 Windows 应用列表与卸载入口");
+    emit_progress(app, 95, "注册系统信息", "配置 Windows 应用列表与系统选项");
     install_ops::write_uninstall_registry(&target_dir, env!("CARGO_PKG_VERSION"), total_bytes)?;
+    install_ops::set_autostart_for_exe(&final_exe, autostart)?;
 
     emit_progress(app, 100, "安装已完成", "NeatSay 已就绪");
     Ok(())
 }
 
 #[tauri::command]
-fn start_install(app: AppHandle, install_dir: String, create_desktop_shortcut: bool) {
+fn start_install(
+    app: AppHandle,
+    install_dir: String,
+    create_desktop_shortcut: bool,
+    autostart: bool,
+) {
     let app_handle = app.clone();
     std::thread::spawn(move || {
-        match run_install_pipeline(&app_handle, &install_dir, create_desktop_shortcut) {
+        match run_install_pipeline(
+            &app_handle,
+            &install_dir,
+            create_desktop_shortcut,
+            autostart,
+        ) {
             Ok(()) => {
                 let _ = app_handle.emit(
                     "setup-done",

@@ -438,6 +438,37 @@ pub fn create_shortcut(
     Ok(())
 }
 
+pub fn autostart_command(exe: &Path) -> String {
+    format!("\"{}\" --autostart", exe.display())
+}
+
+pub fn set_autostart_for_exe(exe: &Path, enabled: bool) -> Result<(), String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if enabled {
+        let (run_key, _) = hkcu
+            .create_subkey_with_flags(RUN_REG_KEY, KEY_WRITE)
+            .map_err(|e| format!("打开开机自启注册表失败: {e}"))?;
+        let cmd = autostart_command(exe);
+        run_key
+            .set_value(APP_NAME, &cmd)
+            .map_err(|e| format!("写入开机自启注册表失败: {e}"))?;
+    } else if let Ok(run_key) = hkcu.open_subkey_with_flags(RUN_REG_KEY, KEY_WRITE) {
+        let _ = run_key.delete_value(APP_NAME);
+    }
+    Ok(())
+}
+
+pub fn is_autostart_enabled() -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(run_key) = hkcu.open_subkey_with_flags(RUN_REG_KEY, KEY_READ) else {
+        return false;
+    };
+    run_key
+        .get_value::<String, _>(APP_NAME)
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+}
+
 pub fn write_uninstall_registry(
     inst_dir: &Path,
     version: &str,
@@ -654,5 +685,14 @@ mod tests {
         let (sz, rest) = parse_payload_header(&buf).unwrap();
         assert_eq!(sz, 12345);
         assert_eq!(rest, &[0xaa, 0xbb, 0xcc]);
+    }
+
+    #[test]
+    fn autostart_command_quotes_exe_and_appends_flag() {
+        let cmd = autostart_command(Path::new(r"C:\Program Files\NeatSay\neatsay.exe"));
+        assert_eq!(
+            cmd,
+            "\"C:\\Program Files\\NeatSay\\neatsay.exe\" --autostart"
+        );
     }
 }
