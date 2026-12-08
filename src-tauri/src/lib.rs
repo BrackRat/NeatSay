@@ -1849,11 +1849,27 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
             let storage = Storage::new(data_dir)?;
-            let config = storage.load_config();
+            let mut config = storage.load_config();
             #[cfg(not(debug_assertions))]
             if config.autostart {
                 let _ = set_autostart(true);
             }
+            let (whats_new_from, record_version) =
+                updater::whats_new_from(&config.last_seen_version, updater::runtime::CURRENT_VERSION);
+            if record_version {
+                config.last_seen_version = updater::runtime::CURRENT_VERSION.to_string();
+                if storage.config_path().exists() {
+                    let _ = storage.save_config(&config);
+                }
+            }
+            let updates_dir = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("无法获取本地数据目录: {e}"))?
+                .join("updates");
+            let updater_state = updater::runtime::UpdaterState::new(updates_dir, whats_new_from);
+            updater_state.load_cache();
+            app.manage(updater_state);
             let mut history = storage.load_history();
             let dictionary = storage.load_dictionary();
             let mut daily_stats = storage.load_daily_stats();
@@ -1901,6 +1917,7 @@ pub fn run() {
             });
 
             app.manage(shared.clone());
+            updater::runtime::spawn_update_loop(app.handle().clone());
 
             // Tray setup
             let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;
@@ -2077,6 +2094,10 @@ pub fn run() {
             stop_manual_dictation,
             export_backup,
             import_backup,
+            updater::runtime::get_update_status,
+            updater::runtime::check_for_updates,
+            updater::runtime::get_release_notes,
+            updater::runtime::ack_whats_new,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NeatSay");

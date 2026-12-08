@@ -2,6 +2,7 @@
 
 pub mod manifest;
 pub mod payload;
+pub mod runtime;
 
 /// The release signing public key, or `None` until `pnpm release keygen` has run.
 pub fn public_key() -> Option<[u8; 32]> {
