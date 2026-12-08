@@ -17,7 +17,12 @@ export function WhatsNewDialog({ open, version, releases, onClose }: WhatsNewDia
   React.useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      // Focus the dialog itself, not the button: showModal() would otherwise focus
+      // the button and draw its focus ring without any keyboard use.
+      dialog.setAttribute("autofocus", "");
+      dialog.showModal();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
