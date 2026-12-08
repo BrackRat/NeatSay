@@ -5,6 +5,8 @@
  */
 import * as React from "react";
 import katex from "katex";
+import { useOdometer } from "@/lib/countUp";
+import { rollColumns } from "@/lib/rollingDigits";
 import { cn } from "@/lib/utils";
 
 /* ---------------- Numbers ---------------- */
@@ -199,6 +201,78 @@ export function Odometer({ text, className }: { text: string; className?: string
     </span>
   );
 }
+
+/**
+ * A counter on mechanical wheels: it counts through every value to the new one
+ * and each digit rolls as its figure changes, carries included, so the number
+ * only gains or loses a digit when the count crosses that place. Fast wheels blur.
+ */
+export function RollingNumber({
+  value,
+  decimals = 0,
+  className,
+}: {
+  value: number;
+  decimals?: number;
+  className?: string;
+}) {
+  const turns = useOdometer(value, decimals);
+  const prevRef = React.useRef(turns);
+  const prev = prevRef.current;
+  React.useEffect(() => {
+    prevRef.current = turns;
+  });
+  const cols = rollColumns(turns, decimals);
+  const label = decimals > 0 ? value.toFixed(decimals) : fmt(value);
+  const grow = (on: number): React.CSSProperties | undefined =>
+    on >= 1 ? undefined : { width: `${on}ch`, opacity: on };
+
+  return (
+    <span className={cn("odo odo-roll", className)} aria-label={label}>
+      {cols.map((c) => {
+        if (c.kind === "sep") {
+          return c.on > 0 ? (
+            <span key={c.key} className="sep" aria-hidden="true" style={grow(c.on)}>
+              {c.ch}
+            </span>
+          ) : null;
+        }
+        if (c.on <= 0) return null;
+        // A settled wheel is a plain glyph: no strip offset or compositing layer to blur it
+        // or nudge it off the baseline shared with its neighbours.
+        if (Number.isInteger(c.pos)) {
+          return (
+            <span key={`d${c.place}`} className="d" aria-hidden="true" style={grow(c.on)}>
+              <i>
+                <b>{c.pos % 10}</b>
+              </i>
+            </span>
+          );
+        }
+        // Digits per frame: a wheel spinning past several figures blurs; a stepping one stays sharp.
+        const speed = Math.abs((turns[c.place] ?? 0) - (prev[c.place] ?? 0));
+        const blur = Math.min(1, Math.max(0, speed - 0.5) * 0.4);
+        return (
+          <span key={`d${c.place}`} className="d" aria-hidden="true" style={grow(c.on)}>
+            <i
+              className="spin"
+              style={{
+                transform: `translateY(${(-c.pos / 11) * 100}%)`,
+                filter: blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : undefined,
+              }}
+            >
+              {ROLL_CELLS.map((d, idx) => (
+                <b key={idx}>{d}</b>
+              ))}
+            </i>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+const ROLL_CELLS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
 /* ---------------- Graphics ---------------- */
 
