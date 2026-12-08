@@ -5,12 +5,14 @@ export function hasUpdateBadge(s: UpdateStatus | null): boolean {
   return Boolean(s && s.latest_version !== null);
 }
 
-export function statusLine(s: UpdateStatus): string {
+/** `size`: the new version's download size in bytes, shown while it is still to be downloaded. */
+export function statusLine(s: UpdateStatus, size?: number | null): string {
+  const withSize = (text: string) => (size ? `${text} · ${formatSize(size)}` : text);
   switch (s.phase) {
     case "checking":
       return "正在检查…";
     case "available":
-      return `发现新版本 ${s.latest_version ?? ""}`.trim();
+      return withSize(`发现新版本 ${s.latest_version ?? ""}`.trim());
     case "downloading":
       return `正在下载 ${s.progress ?? 0}%`;
     case "ready":
@@ -38,6 +40,16 @@ export function downloadSpeed(samples: { t: number; bytes: number }[], windowMs 
   const dt = last.t - first.t;
   if (dt < 200) return null;
   return Math.max(0, ((last.bytes - first.bytes) * 1000) / dt);
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** "3.2 / 8.0 MB" */
+export function formatProgress(downloaded: number, total: number): string {
+  return `${(downloaded / 1024 / 1024).toFixed(1)} / ${formatSize(total)}`;
 }
 
 export function formatSpeed(bytesPerSec: number): string {

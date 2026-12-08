@@ -535,7 +535,7 @@ let mockUpdate: UpdateStatus = {
  */
 function mockUpdateListen(handler: (s: UpdateStatus) => void): UnlistenFn {
   if (typeof location === "undefined" || !new URLSearchParams(location.search).has("updating")) return () => {};
-  const total = 8_400_000;
+  const total = MOCK_RELEASES[0].payload.size;
   let downloaded = 0;
   const emit = (next: Partial<UpdateStatus>) => {
     mockUpdate = { ...mockUpdate, ...next };
@@ -569,7 +569,7 @@ const MOCK_RELEASES: Release[] = [
       improved: ["风格切换更顺手"],
       fixed: ["修复托盘菜单偶尔不响应的问题"],
     },
-    payload: { url: "", size: 0, sha256: "" },
+    payload: { url: "", size: 8_400_000, sha256: "" },
   },
   {
     version: "0.1.0",

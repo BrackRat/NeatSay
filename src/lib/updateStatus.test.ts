@@ -4,6 +4,8 @@ import {
   notesSections,
   notesSince,
   downloadSpeed,
+  formatProgress,
+  formatSize,
   formatSpeed,
   primaryAction,
   statusLine,
@@ -41,6 +43,10 @@ assert(statusLine(s({ phase: "checking" })) === "正在检查…", "checking lin
 assert(statusLine(s({ phase: "available", latest_version: "0.3.0" })) === "发现新版本 0.3.0", "available line");
 assert(statusLine(s({ phase: "downloading", progress: 45 })) === "正在下载 45%", "downloading line");
 assert(statusLine(s({ phase: "ready", latest_version: "0.3.0" })) === "0.3.0 已下载", "ready line");
+assert(statusLine(s({ phase: "ready", latest_version: "0.3.0" }), 8_388_608) === "0.3.0 已下载", "no size once downloaded");
+assert(statusLine(s({ phase: "available", latest_version: "0.3.0" }), 8_388_608) === "发现新版本 0.3.0 · 8.0 MB", "available line with size");
+assert(formatSize(512 * 1024) === "512 KB", "KB size");
+assert(formatProgress(3_355_443, 8_388_608) === "3.2 / 8.0 MB", "progress text");
 assert(statusLine(s({ phase: "error", error: "网络请求失败" })) === "检查失败：网络请求失败", "error line");
 
 assert(primaryAction(s({ phase: "available", latest_version: "0.3.0" })) === "install", "install when available");

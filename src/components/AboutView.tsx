@@ -5,7 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import type { AppConfig, Release, UpdateStatus } from "@/lib/types";
-import { downloadSpeed, formatSpeed, notesSections, primaryAction, statusLine } from "@/lib/updateStatus";
+import {
+  downloadSpeed,
+  formatProgress,
+  formatSpeed,
+  notesSections,
+  primaryAction,
+  statusLine,
+} from "@/lib/updateStatus";
 import { cn } from "@/lib/utils";
 
 interface AboutViewProps {
@@ -40,6 +47,7 @@ export function AboutView({ config, status, releases, onSaveConfig, onCheck, onI
   const action = primaryAction(status);
   const downloading = status.phase === "downloading";
   const speed = useDownloadSpeed(status);
+  const size = releases.find((r) => r.version === status.latest_version)?.payload.size ?? null;
 
   const run = async (fn: () => Promise<void> | void) => {
     setBusy(true);
@@ -73,13 +81,14 @@ export function AboutView({ config, status, releases, onSaveConfig, onCheck, onI
                       status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
                     )}
                   >
-                    {statusLine(status)}
+                    {statusLine(status, size)}
                   </div>
                 </div>
               </div>
               {downloading ? (
                 <span className="font-mono text-xs tabular-nums text-ink-3">
-                  {speed !== null ? formatSpeed(speed) : ""}
+                  {status.downloaded !== null && status.total ? formatProgress(status.downloaded, status.total) : ""}
+                  {speed !== null ? ` · ${formatSpeed(speed)}` : ""}
                 </span>
               ) : (
                 <Button
