@@ -299,8 +299,17 @@
   .odo-roll .d i { transition: none; will-change: auto; }
   .odo-roll .d i.spin { will-change: transform; }
   .ns-delta { transition: color 0.9s var(--ease-out-quint); }
+  /* Incoming amount beside a readout: rises in, drains, then lifts away. */
+  .ns-incoming {
+    display: inline-flex;
+    align-items: baseline;
+    animation: ns-incoming-in 0.32s var(--ease-out-quint) both;
+  }
+  .ns-incoming.is-out { animation: ns-incoming-out 0.3s var(--ease-out-quint) both; }
 }
 
+@keyframes ns-incoming-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ns-incoming-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-4px); } }
 @keyframes ns-wipe { to { clip-path: inset(0 0 0 0); } }
 @keyframes ns-head { 0% { left: 0; opacity: 1; } 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
 @keyframes ns-roll-in-up { from { opacity: 0; transform: translateY(55%); } to { opacity: 1; transform: translateY(0); } }
@@ -372,6 +381,8 @@
   .ns-swap-in { animation: none; }
   .ns-swap-out { display: none; }
   .ns-collapse { transition: none; }
+  .ns-incoming { animation: none; }
+  .ns-incoming.is-out { animation: none; opacity: 0; }
 }
 
 html.overlay-root,
