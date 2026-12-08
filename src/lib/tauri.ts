@@ -11,6 +11,8 @@ import type {
   OverlayPayload,
   PolishStyle,
   ProviderId,
+  Release,
+  UpdateStatus,
 } from "./types";
 
 declare global {
@@ -63,6 +65,8 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     history_retention_days: 30,
     app_style_rules: [],
     style_hotkeys_enabled: false,
+    auto_update: true,
+    last_seen_version: "0.1.0",
     wheel_style_hint_count: 0,
   },
   default_prompts: {
@@ -502,6 +506,66 @@ export async function listenEvent<T>(
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<T>(event, (e) => handler(e.payload));
+}
+
+// ---- updates --------------------------------------------------------------
+
+// Browser mock: an update is available; add ?whatsnew to preview the dialog.
+let mockUpdate: UpdateStatus = {
+  current_version: "0.1.0",
+  latest_version: "0.2.0",
+  phase: "available",
+  progress: null,
+  error: null,
+  whats_new_from:
+    typeof location !== "undefined" && new URLSearchParams(location.search).has("whatsnew") ? "0.0.9" : null,
+};
+
+const MOCK_RELEASES: Release[] = [
+  {
+    version: "0.2.0",
+    date: "2026-12-20",
+    notes: {
+      new: ["支持自动更新，可在“关于”中查看历史更新日志"],
+      improved: ["风格切换更顺手"],
+      fixed: ["修复托盘菜单偶尔不响应的问题"],
+    },
+    payload: { url: "", size: 0, sha256: "" },
+  },
+  {
+    version: "0.1.0",
+    date: "2026-12-08",
+    notes: { new: ["NeatSay 首个版本"], improved: [], fixed: [] },
+    payload: { url: "", size: 0, sha256: "" },
+  },
+];
+
+export async function getUpdateStatus(): Promise<UpdateStatus> {
+  if (!isTauriRuntime()) return structuredClone(mockUpdate);
+  return invoke<UpdateStatus>("get_update_status");
+}
+
+export async function checkForUpdates(): Promise<UpdateStatus> {
+  if (!isTauriRuntime()) return structuredClone(mockUpdate);
+  return invoke<UpdateStatus>("check_for_updates");
+}
+
+export async function installUpdateNow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("install_update_now");
+}
+
+export async function getReleaseNotes(): Promise<Release[]> {
+  if (!isTauriRuntime()) return structuredClone(MOCK_RELEASES);
+  return invoke<Release[]>("get_release_notes");
+}
+
+export async function ackWhatsNew(): Promise<void> {
+  if (!isTauriRuntime()) {
+    mockUpdate = { ...mockUpdate, whats_new_from: null };
+    return;
+  }
+  return invoke("ack_whats_new");
 }
 
 /** Opens an external link in the default browser (the webview ignores target="_blank"). */

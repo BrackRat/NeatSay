@@ -5,7 +5,7 @@ mod windows;
 pub use windows::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
     extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart,
-    start_hotkey_listener, HotkeyController,
+    start_hotkey_listener, system_idle_ms, wait_for_pid_exit, HotkeyController,
 };
 #[cfg(all(windows, not(debug_assertions)))]
 pub use windows::is_autostart_enabled;
@@ -85,13 +85,19 @@ mod stub {
     pub fn set_autostart(_enabled: bool) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn system_idle_ms() -> u64 {
+        0
+    }
+
+    pub fn wait_for_pid_exit(_pid: u32, _timeout_ms: u32) {}
 }
 
 #[cfg(not(windows))]
 pub use stub::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
     extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart,
-    start_hotkey_listener, HotkeyController,
+    start_hotkey_listener, system_idle_ms, wait_for_pid_exit, HotkeyController,
 };
 #[cfg(all(not(windows), not(debug_assertions)))]
 pub use stub::is_autostart_enabled;

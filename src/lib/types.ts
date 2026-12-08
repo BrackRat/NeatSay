@@ -86,6 +86,8 @@ export interface AppConfig {
   history_retention_days: number;
   app_style_rules: AppStyleRule[];
   style_hotkeys_enabled: boolean;
+  auto_update: boolean;
+  last_seen_version: string;
   wheel_style_hint_count?: number;
 }
 
@@ -156,4 +158,28 @@ export interface BackupBundle {
   dictionary: string[];
   history?: HistoryItem[] | null;
   daily_stats?: Record<string, DailyStat> | null;
+}
+
+export type UpdatePhase = "idle" | "checking" | "available" | "downloading" | "ready" | "error";
+
+export interface UpdateStatus {
+  current_version: string;
+  latest_version: string | null;
+  phase: UpdatePhase;
+  progress: number | null;
+  error: string | null;
+  whats_new_from: string | null;
+}
+
+export interface ReleaseNotes {
+  new: string[];
+  improved: string[];
+  fixed: string[];
+}
+
+export interface Release {
+  version: string;
+  date: string;
+  notes: ReleaseNotes;
+  payload: { url: string; size: number; sha256: string };
 }

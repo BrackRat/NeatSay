@@ -438,6 +438,20 @@ pub fn create_shortcut(
     Ok(())
 }
 
+/// After a self-update: refresh the version shown in "Apps & features".
+/// Does nothing when NeatSay was not installed by the setup program.
+pub fn update_registry_version(version: &str, exe_bytes: u64) -> Result<(), String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey_with_flags(UNINSTALL_REG_KEY, KEY_WRITE) else {
+        return Ok(());
+    };
+    key.set_value("DisplayVersion", &version)
+        .map_err(|e| format!("写入 DisplayVersion 失败: {e}"))?;
+    key.set_value("EstimatedSize", &((exe_bytes / 1024) as u32))
+        .map_err(|e| format!("写入 EstimatedSize 失败: {e}"))?;
+    Ok(())
+}
+
 pub fn autostart_command(exe: &Path) -> String {
     format!("\"{}\" --autostart", exe.display())
 }
@@ -579,9 +593,10 @@ where
             fs::remove_file(&exe_path)
                 .map_err(|e| format!("无法删除主程序文件（可能仍被占用）: {e}"))?;
         }
-        let legacy_uninst = inst_dir.join("uninstall.exe");
-        if legacy_uninst.exists() {
-            let _ = fs::remove_file(&legacy_uninst);
+        for path in uninstall_file_targets(inst_dir) {
+            if path != exe_path && path.exists() {
+                let _ = fs::remove_file(&path);
+            }
         }
         if inst_dir.exists() {
             let _ = fs::remove_dir(inst_dir);
@@ -605,19 +620,31 @@ where
         }
     }
 
+    // Update leftovers go regardless of "delete data": they are not user data.
+    if let Some(dir) = app_data_dirs().1.map(|d| d.join("updates")).filter(|d| d.exists()) {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let _ = fs::remove_file(inst_dir.join(format!("{APP_EXE_NAME}.old")));
+
     emit(100, "卸载已完成", "NeatSay 已从您的设备移除");
     Ok(())
 }
 
+/// Files the uninstaller removes from the install directory.
+pub fn uninstall_file_targets(inst_dir: &Path) -> Vec<PathBuf> {
+    vec![
+        inst_dir.join(APP_EXE_NAME),
+        inst_dir.join(format!("{APP_EXE_NAME}.old")),
+        inst_dir.join("uninstall.exe"),
+    ]
+}
+
 pub fn schedule_self_delete(inst_dir: &Path, delete_local_webview_data: bool) {
-    let exe_path = inst_dir.join(APP_EXE_NAME);
-    let legacy_uninst = inst_dir.join("uninstall.exe");
-    let mut cmds = vec![
-        "ping 127.0.0.1 -n 3 >NUL".to_string(),
-        format!("del /F /Q \"{}\"", exe_path.display()),
-        format!("del /F /Q \"{}\"", legacy_uninst.display()),
-        format!("rmdir \"{}\"", inst_dir.display()),
-    ];
+    let mut cmds = vec!["ping 127.0.0.1 -n 3 >NUL".to_string()];
+    for path in uninstall_file_targets(inst_dir) {
+        cmds.push(format!("del /F /Q \"{}\"", path.display()));
+    }
+    cmds.push(format!("rmdir \"{}\"", inst_dir.display()));
     if delete_local_webview_data {
         let (_, local) = app_data_dirs();
         if let Some(dir) = local {
@@ -645,6 +672,15 @@ pub fn launch_installed_app(exe_path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstall_paths_include_update_leftovers() {
+        let dir = Path::new(r"D:\我的 软件\NeatSay");
+        let targets = uninstall_file_targets(dir);
+        assert!(targets.contains(&dir.join("neatsay.exe")));
+        assert!(targets.contains(&dir.join("neatsay.exe.old")));
+        assert!(targets.contains(&dir.join("uninstall.exe")));
+    }
 
     #[test]
     fn rejects_empty_and_drive_root_paths() {
