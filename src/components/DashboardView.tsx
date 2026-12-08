@@ -63,12 +63,52 @@ function DurationReadout({ ms }: { ms: number }) {
   return <Readout value={<Roll key={d.unit} value={d.value} decimals={d.decimals} />} unit={d.unit} className="mt-auto" />;
 }
 
+/** Characters in the last seven days (today included). */
+function weekChars(stats: Record<string, DailyStat>): number {
+  let n = 0;
+  for (let i = 0; i < 7; i++) n += stats[dateKey(dayOffset(-i))]?.chars ?? 0;
+  return n;
+}
+
+function allChars(stats: Record<string, DailyStat>): number {
+  let n = 0;
+  for (const s of Object.values(stats)) n += s.chars;
+  return n;
+}
+
+/**
+ * The characters about to land on a readout, shown beside it: appears with the
+ * full amount, then drains to 0 on the same count that adds it to the readout.
+ */
+function IncomingChars({ amount, active }: { amount: number; active: boolean }) {
+  const [phase, setPhase] = React.useState<"off" | "in" | "out">("off");
+  const hasAmount = amount > 0;
+  React.useEffect(() => {
+    if (active && hasAmount) {
+      setPhase("in");
+      return;
+    }
+    if (active) return;
+    setPhase((p) => (p === "in" ? "out" : p));
+    const t = window.setTimeout(() => setPhase((p) => (p === "out" ? "off" : p)), 320);
+    return () => window.clearTimeout(t);
+  }, [active, hasAmount]);
+
+  if (phase === "off") return null;
+  return (
+    <span className={cn("ns-incoming ml-auto font-mono text-[17px] font-medium text-acc", phase === "out" && "is-out")}>
+      +<Roll value={amount} />
+    </span>
+  );
+}
+
 export function DashboardView({
   dailyStats: latestStats,
   typingCpm,
   onUpdateTypingCpm,
 }: DashboardViewProps) {
-  const { stats: dailyStats, fresh } = useSettledStats(latestStats);
+  const { stats: dailyStats, incoming, fresh } = useSettledStats(latestStats);
+  const landing = incoming !== null || fresh;
   const stat = React.useCallback((d: Date) => dailyStats[dateKey(d)] ?? EMPTY, [dailyStats]);
   const effectiveTypingCpm = resolveTypingCpm(typingCpm);
 
@@ -211,7 +251,10 @@ export function DashboardView({
         >
           {range === "all" ? (
             <>
-              <Readout size="xl" value={<Roll value={totals.chars} />} unit="字" className="mt-4" />
+              <div className="mt-4 flex items-baseline gap-3">
+                <Readout size="xl" value={<Roll value={totals.chars} />} unit="字" />
+                <IncomingChars amount={incoming ? allChars(incoming) - totals.chars : 0} active={landing} />
+              </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
                 <span className="inline-flex items-baseline gap-1">
                   <MathTex tex="\Delta_{\text{本月}}" className="text-ink-3" />
@@ -257,7 +300,10 @@ export function DashboardView({
             </>
           ) : (
             <>
-              <Readout size="xl" value={<Roll value={week.total} />} unit="字" className="mt-4" />
+              <div className="mt-4 flex items-baseline gap-3">
+                <Readout size="xl" value={<Roll value={week.total} />} unit="字" />
+                <IncomingChars amount={incoming ? weekChars(incoming) - week.total : 0} active={landing} />
+              </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
                 <span className="inline-flex items-baseline gap-1">
                   <MathTex tex="\Delta_{\text{今日}}" className="text-ink-3" />
