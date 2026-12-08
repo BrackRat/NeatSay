@@ -9,6 +9,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { Toaster, toast } from "sonner";
+import { AboutView } from "@/components/AboutView";
 import { BrandMark } from "@/components/BrandMark";
 import { DashboardView } from "@/components/DashboardView";
 import { DictionaryView } from "@/components/DictionaryView";
@@ -18,6 +19,7 @@ import { ProviderIcon } from "@/components/ProviderIcon";
 import { SettingsView } from "@/components/SettingsView";
 import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
+import { WhatsNewDialog } from "@/components/WhatsNewDialog";
 import { SimpleTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import {
   ALL_PROVIDER_LABELS,
@@ -27,10 +29,15 @@ import {
   keyBelongsToHotkey,
 } from "@/lib/providers";
 import {
+  ackWhatsNew,
   addDictionaryWord,
+  checkForUpdates,
   clearHistory,
   deleteHistoryItem,
   getBootstrapState,
+  getReleaseNotes,
+  getUpdateStatus,
+  installUpdateNow,
   importBackup,
   isTauriRuntime,
   listenEvent,
@@ -47,12 +54,15 @@ import type {
   DailyStat,
   HistoryItem,
   PolishStyle,
+  Release,
   ThemeMode,
+  UpdateStatus,
 } from "@/lib/types";
+import { hasUpdateBadge, notesSince } from "@/lib/updateStatus";
 import { cn } from "@/lib/utils";
 
-type NavTab = "dashboard" | "styles" | "dictionary" | "history" | "settings";
-const NAV_TABS: NavTab[] = ["dashboard", "styles", "dictionary", "history", "settings"];
+type NavTab = "dashboard" | "styles" | "dictionary" | "history" | "settings" | "about";
+const NAV_TABS: NavTab[] = ["dashboard", "styles", "dictionary", "history", "settings", "about"];
 
 function applyThemeClass(theme: ThemeMode) {
   const root = document.documentElement;
@@ -70,6 +80,44 @@ function applyThemeClass(theme: ThemeMode) {
 
 export function App() {
   const [tab, setTab] = React.useState<NavTab>("dashboard");
+  const [updateStatus, setUpdateStatus] = React.useState<UpdateStatus | null>(null);
+  const [releases, setReleases] = React.useState<Release[]>([]);
+  const [whatsNewOpen, setWhatsNewOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getUpdateStatus().then(setUpdateStatus);
+    getReleaseNotes().then(setReleases);
+    listenEvent<UpdateStatus>("update-status", (s) => {
+      setUpdateStatus(s);
+      getReleaseNotes().then(setReleases);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  // After an update the window is usually hidden; show "what’s new" once it is seen.
+  const whatsNewFrom = updateStatus?.whats_new_from ?? null;
+  React.useEffect(() => {
+    if (!whatsNewFrom) return;
+    const maybeOpen = () => {
+      if (document.visibilityState === "visible" && document.hasFocus()) setWhatsNewOpen(true);
+    };
+    maybeOpen();
+    window.addEventListener("focus", maybeOpen);
+    document.addEventListener("visibilitychange", maybeOpen);
+    return () => {
+      window.removeEventListener("focus", maybeOpen);
+      document.removeEventListener("visibilitychange", maybeOpen);
+    };
+  }, [whatsNewFrom]);
+
+  const closeWhatsNew = () => {
+    setWhatsNewOpen(false);
+    setUpdateStatus((prev) => (prev ? { ...prev, whats_new_from: null } : prev));
+    void ackWhatsNew();
+  };
   const [state, setState] = React.useState<BootstrapState | null>(null);
   const [isRecording, setIsRecording] = React.useState(false);
   const isRecordingRef = React.useRef(isRecording);
@@ -349,6 +397,22 @@ export function App() {
           <div data-tauri-drag-region className="flex items-center gap-2.5 px-2 pb-5 pt-1">
             <BrandMark size={26} />
             <span className="text-sm font-semibold tracking-[-0.02em] text-ink">NeatSay</span>
+            {updateStatus ? (
+              <button
+                type="button"
+                onClick={() => setTab("about")}
+                aria-label={hasUpdateBadge(updateStatus) ? "关于（有新版本）" : "关于"}
+                className={cn(
+                  "relative -ml-1 cursor-default rounded px-1 py-0.5 text-[11px] tabular-nums transition-colors",
+                  tab === "about" ? "text-ink" : "text-ink-3 hover:text-ink"
+                )}
+              >
+                {updateStatus.current_version}
+                {hasUpdateBadge(updateStatus) ? (
+                  <i className="absolute -right-0.5 top-0 block h-1.5 w-1.5 rounded-full bg-err" />
+                ) : null}
+              </button>
+            ) : null}
           </div>
 
           <nav className="space-y-0.5">
@@ -485,6 +549,23 @@ export function App() {
                       onSaveConfig={handleSaveConfig}
                       onOpenSettings={() => setTab("settings")}
                     />
+                  ) : tab === "about" && updateStatus ? (
+                    <AboutView
+                      config={state.config}
+                      status={updateStatus}
+                      releases={releases}
+                      onSaveConfig={handleSaveConfig}
+                      onCheck={async () => {
+                        setUpdateStatus(await checkForUpdates());
+                      }}
+                      onInstall={async () => {
+                        try {
+                          await installUpdateNow();
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                    />
                   ) : (
                     <SettingsView
                       config={state.config}
@@ -509,6 +590,17 @@ export function App() {
             )}
           </main>
         </div>
+
+        {updateStatus ? (
+          <WhatsNewDialog
+            open={whatsNewOpen}
+            version={updateStatus.current_version}
+            releases={
+              whatsNewFrom ? notesSince(releases, whatsNewFrom, updateStatus.current_version) : []
+            }
+            onClose={closeWhatsNew}
+          />
+        ) : null}
 
         {toaster}
       </div>
