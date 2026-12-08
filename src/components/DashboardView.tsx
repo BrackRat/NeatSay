@@ -1,10 +1,11 @@
 import * as React from "react";
-import { Bars, LEVEL_FILL, MathTex, Odometer, Readout, Tile, fmt, texNum } from "@/components/instrument";
+import { Bars, LEVEL_FILL, MathTex, Readout, Tile, fmt, texNum } from "@/components/instrument";
 import { TypingGameDialog } from "@/components/TypingGameDialog";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { hourlyTotals } from "@/lib/statsHours";
 import { monthlyTotals } from "@/lib/statsMonths";
 import { resolveTypingCpm } from "@/lib/typingGame";
+import { useCountUp } from "@/lib/countUp";
 import { useSettledStats } from "@/lib/useSettledStats";
 import type { DailyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -52,9 +53,15 @@ function formatDurationReadout(ms: number): { value: string; unit: string } {
   return { value: (ms / 3_600_000).toFixed(1), unit: "小时" };
 }
 
-/** A readout number that rolls to its new value. */
-function Roll({ value }: { value: string }) {
-  return <Odometer text={value} className="odo-em" />;
+/** A readout number that counts through every value up to its new one. */
+function Roll({ value }: { value: number }) {
+  return <span className="tabular-nums">{fmt(useCountUp(value))}</span>;
+}
+
+/** Total duration readout; value and unit follow the count. */
+function DurationReadout({ ms }: { ms: number }) {
+  const d = formatDurationReadout(useCountUp(ms));
+  return <Readout value={<span className="tabular-nums">{d.value}</span>} unit={d.unit} className="mt-auto" />;
 }
 
 export function DashboardView({
@@ -91,7 +98,6 @@ export function DashboardView({
       savedMin,
       activeDays,
       avgSec,
-      durationDisplay: formatDurationReadout(durationMs),
       wpm,
       speedup,
     };
@@ -206,12 +212,12 @@ export function DashboardView({
         >
           {range === "all" ? (
             <>
-              <Readout size="xl" value={<Roll value={fmt(totals.chars)} />} unit="字" className="mt-4" />
+              <Readout size="xl" value={<Roll value={totals.chars} />} unit="字" className="mt-4" />
               <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
                 <span className="inline-flex items-baseline gap-1">
                   <MathTex tex="\Delta_{\text{本月}}" className="text-ink-3" />
                   <span className={cn("ns-delta font-mono font-medium", fresh ? "text-acc" : "text-ink")}>
-                    +<Roll value={fmt(months.thisMonth)} />
+                    +<Roll value={months.thisMonth} />
                   </span>
                   <span className="text-ink-3">字</span>
                 </span>
@@ -252,12 +258,12 @@ export function DashboardView({
             </>
           ) : (
             <>
-              <Readout size="xl" value={<Roll value={fmt(week.total)} />} unit="字" className="mt-4" />
+              <Readout size="xl" value={<Roll value={week.total} />} unit="字" className="mt-4" />
               <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
                 <span className="inline-flex items-baseline gap-1">
                   <MathTex tex="\Delta_{\text{今日}}" className="text-ink-3" />
                   <span className={cn("ns-delta font-mono font-medium", fresh ? "text-acc" : "text-ink")}>
-                    +<Roll value={fmt(week.today)} />
+                    +<Roll value={week.today} />
                   </span>
                   <span className="text-ink-3">字</span>
                 </span>
@@ -295,7 +301,7 @@ export function DashboardView({
         </Tile>
 
         <Tile label="听写次数">
-          <Readout value={<Roll value={fmt(totals.count)} />} unit="次" className="mt-auto" />
+          <Readout value={<Roll value={totals.count} />} unit="次" className="mt-auto" />
           <div className="mt-2 inline-flex items-baseline gap-1.5 text-[11.5px] text-ink-3">
             <MathTex tex="\bar{x}_{\text{单次}}" />
             <span className="font-mono font-medium text-ink">{fmt(habits.avg)}</span>
@@ -304,11 +310,7 @@ export function DashboardView({
         </Tile>
 
         <Tile label="总使用时长" accent={totals.durationMs > 0}>
-          <Readout
-            value={<Roll value={totals.durationDisplay.value} />}
-            unit={totals.durationDisplay.unit}
-            className="mt-auto"
-          />
+          <DurationReadout ms={totals.durationMs} />
           <div className="mt-2 text-[11.5px] opacity-80">
             累计 <span className="font-mono font-medium">{fmt(totals.activeDays)}</span> 天 · 均{" "}
             <span className="font-mono font-medium">{fmt(totals.avgSec)}</span> 秒/次
@@ -316,7 +318,7 @@ export function DashboardView({
         </Tile>
 
         <Tile label="估算省时">
-          <Readout value={<Roll value={fmt(totals.savedMin)} />} unit="分钟" className="mt-auto" />
+          <Readout value={<Roll value={totals.savedMin} />} unit="分钟" className="mt-auto" />
           <SimpleTooltip
             side="bottom"
             content={`总字数 ÷ ${effectiveTypingCpm} 字/分 − 说话 ${fmt(totals.speakingMin)} 分钟`}
@@ -336,7 +338,7 @@ export function DashboardView({
           }
         >
           <Readout
-            value={totals.wpm > 0 ? <Roll value={fmt(totals.wpm)} /> : "—"}
+            value={totals.wpm > 0 ? <Roll value={totals.wpm} /> : "—"}
             unit={totals.wpm > 0 ? "字/分" : undefined}
             className="mt-auto"
           />
