@@ -238,12 +238,24 @@ export function RollingNumber({
           ) : null;
         }
         if (c.on <= 0) return null;
+        // A settled wheel is a plain glyph: no strip offset or compositing layer to blur it
+        // or nudge it off the baseline shared with its neighbours.
+        if (Number.isInteger(c.pos)) {
+          return (
+            <span key={`d${c.place}`} className="d" aria-hidden="true" style={grow(c.on)}>
+              <i>
+                <b>{c.pos % 10}</b>
+              </i>
+            </span>
+          );
+        }
         // Digits per frame: a wheel spinning past several figures blurs; a stepping one stays sharp.
         const speed = Math.abs((turns[c.place] ?? 0) - (prev[c.place] ?? 0));
         const blur = Math.min(1, Math.max(0, speed - 0.5) * 0.4);
         return (
           <span key={`d${c.place}`} className="d" aria-hidden="true" style={grow(c.on)}>
             <i
+              className="spin"
               style={{
                 transform: `translateY(${(-c.pos / 11) * 100}%)`,
                 filter: blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : undefined,

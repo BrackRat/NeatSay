@@ -296,7 +296,8 @@
   /* Counting wheels: positions are set every frame, so no CSS transition on the strip. */
   .odo-roll .d,
   .odo-roll .sep { overflow: hidden; }
-  .odo-roll .d i { transition: none; }
+  .odo-roll .d i { transition: none; will-change: auto; }
+  .odo-roll .d i.spin { will-change: transform; }
   .ns-delta { transition: color 0.9s var(--ease-out-quint); }
 }
 
