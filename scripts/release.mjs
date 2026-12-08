@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, draftFromCommits, parseChangelog } from "./release/changelog.mjs";
 import { parsePorcelain, publishBlockers, releaseGitCommands } from "./release/publish.mjs";
-import { KEY_PATH, generateKeyPair, publicFromPrivate, signBytes, verifyBytes } from "./release/sign.mjs";
+import { generateKeyPair, keyPath, loadPrivateKey, publicFromPrivate, signBytes, verifyBytes } from "./release/sign.mjs";
 import { bumpLevel, nextVersion, parseSemver, setVersionInFiles, VERSION_FILES } from "./release/version.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -78,13 +78,14 @@ function ensureCleanMain() {
 }
 
 function keygen() {
-  if (fs.existsSync(KEY_PATH)) fail(`签名私钥已存在，拒绝覆盖：${KEY_PATH}`);
+  const keyFile = keyPath();
+  if (fs.existsSync(keyFile)) fail(`签名私钥已存在，拒绝覆盖：${keyFile}`);
   const { privatePem, publicRawB64 } = generateKeyPair();
-  fs.mkdirSync(path.dirname(KEY_PATH), { recursive: true });
-  fs.writeFileSync(KEY_PATH, privatePem, { mode: 0o600 });
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+  fs.writeFileSync(keyFile, privatePem, { mode: 0o600 });
   fs.writeFileSync(PUBLIC_KEY_FILE, `${publicRawB64}\n`);
   console.log(`公钥已写入 ${path.relative(ROOT, PUBLIC_KEY_FILE)}`);
-  console.log(`请离线备份私钥：${KEY_PATH}`);
+  console.log(`私钥已写入 ${keyFile}：存进 1Password 后删除这个文件`);
   console.log("私钥丢失后，已安装的 NeatSay 将无法再自动更新。");
 }
 
@@ -168,10 +169,14 @@ function upload(key, file, contentType, cacheControl) {
 async function publish(flags) {
   const dryRun = flags.has("--dry-run");
   const version = currentVersion();
-  if (!fs.existsSync(KEY_PATH)) fail(`找不到签名私钥：${KEY_PATH}`);
   const publicKey = fs.existsSync(PUBLIC_KEY_FILE) ? fs.readFileSync(PUBLIC_KEY_FILE, "utf8").trim() : "";
   if (!publicKey) fail("public_key.txt 为空：请先运行 pnpm release keygen 并提交公钥");
-  const privatePem = fs.readFileSync(KEY_PATH, "utf8");
+  let privatePem;
+  try {
+    privatePem = loadPrivateKey().pem;
+  } catch (e) {
+    fail(e.message);
+  }
   if (publicFromPrivate(privatePem) !== publicKey) fail("签名私钥与 public_key.txt 中的公钥不匹配");
 
   const changelogFile = path.join(CHANGELOG_DIR, `${version}.md`);

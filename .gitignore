@@ -18,6 +18,8 @@ src-installer/payload/
 *.log
 .env
 .env.*
+# 1Password reference only, no secret
+!.env.release
 
 # Editor / OS
 .vscode/*
