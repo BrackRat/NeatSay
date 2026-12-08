@@ -169,6 +169,9 @@ export interface UpdateStatus {
   latest_version: string | null;
   phase: UpdatePhase;
   progress: number | null;
+  /** Bytes received and payload size while downloading. */
+  downloaded: number | null;
+  total: number | null;
   error: string | null;
   whats_new_from: string | null;
 }

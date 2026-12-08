@@ -14,7 +14,7 @@ export function statusLine(s: UpdateStatus): string {
     case "downloading":
       return `正在下载 ${s.progress ?? 0}%`;
     case "ready":
-      return "已就绪，将在闲置时更新";
+      return `${s.latest_version ?? "新版本"} 已下载`;
     case "error":
       return `检查失败：${s.error ?? ""}`;
     default:
@@ -22,10 +22,27 @@ export function statusLine(s: UpdateStatus): string {
   }
 }
 
-export function primaryAction(s: UpdateStatus): "check" | "install" | null {
+/** "restart" = the new version is downloaded and installing means relaunching now. */
+export function primaryAction(s: UpdateStatus): "check" | "install" | "restart" | null {
   if (s.phase === "downloading" || s.phase === "checking") return null;
+  if (s.phase === "ready") return "restart";
   if (s.latest_version !== null) return "install";
   return "check";
+}
+
+/** Bytes per second over the samples from the last `windowMs`; null until there is enough to tell. */
+export function downloadSpeed(samples: { t: number; bytes: number }[], windowMs = 2000): number | null {
+  if (samples.length < 2) return null;
+  const last = samples[samples.length - 1];
+  const first = samples.find((x) => last.t - x.t <= windowMs) ?? samples[0];
+  const dt = last.t - first.t;
+  if (dt < 200) return null;
+  return Math.max(0, ((last.bytes - first.bytes) * 1000) / dt);
+}
+
+export function formatSpeed(bytesPerSec: number): string {
+  if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / 1024 / 1024).toFixed(1)} MB/s`;
+  return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
 }
 
 const SECTIONS: [string, keyof ReleaseNotes][] = [

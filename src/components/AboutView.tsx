@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import type { AppConfig, Release, UpdateStatus } from "@/lib/types";
-import { notesSections, primaryAction, statusLine } from "@/lib/updateStatus";
+import { downloadSpeed, formatSpeed, notesSections, primaryAction, statusLine } from "@/lib/updateStatus";
 import { cn } from "@/lib/utils";
 
 interface AboutViewProps {
@@ -17,9 +17,29 @@ interface AboutViewProps {
   onInstall: () => Promise<void> | void;
 }
 
+/** Download speed from the progress events, over a short sliding window. */
+function useDownloadSpeed(status: UpdateStatus): number | null {
+  const samples = React.useRef<{ t: number; bytes: number }[]>([]);
+  const [speed, setSpeed] = React.useState<number | null>(null);
+  const downloading = status.phase === "downloading";
+  React.useEffect(() => {
+    if (!downloading || status.downloaded === null) {
+      samples.current = [];
+      setSpeed(null);
+      return;
+    }
+    const now = performance.now();
+    samples.current = [...samples.current.filter((x) => now - x.t <= 4000), { t: now, bytes: status.downloaded }];
+    setSpeed(downloadSpeed(samples.current));
+  }, [downloading, status.downloaded]);
+  return speed;
+}
+
 export function AboutView({ config, status, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
   const [busy, setBusy] = React.useState(false);
   const action = primaryAction(status);
+  const downloading = status.phase === "downloading";
+  const speed = useDownloadSpeed(status);
 
   const run = async (fn: () => Promise<void> | void) => {
     setBusy(true);
@@ -39,38 +59,56 @@ export function AboutView({ config, status, releases, onSaveConfig, onCheck, onI
         </div>
 
         <Card className="divide-y divide-border/70 px-4">
-          <div className="flex items-center justify-between gap-4 py-4">
-            <div className="flex items-center gap-3">
-              <BrandMark size={34} />
-              <div>
-                <div className="text-sm font-semibold tracking-[-0.01em] text-ink">
-                  NeatSay {status.current_version}
-                </div>
-                <div
-                  className={cn(
-                    "mt-0.5 text-xs",
-                    status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
-                  )}
-                >
-                  {statusLine(status)}
+          <div className="py-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <BrandMark size={34} />
+                <div>
+                  <div className="text-sm font-semibold tracking-[-0.01em] text-ink">
+                    NeatSay {status.current_version}
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-0.5 text-xs",
+                      status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
+                    )}
+                  >
+                    {statusLine(status)}
+                  </div>
                 </div>
               </div>
-            </div>
-            <Button
-              variant={action === "install" ? "brand" : "outline"}
-              size="sm"
-              disabled={busy || action === null}
-              onClick={() => run(action === "install" ? onInstall : onCheck)}
-            >
-              {action === "install" ? (
-                "立即更新"
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <ArrowsClockwise size={13} />
-                  检查更新
+              {downloading ? (
+                <span className="font-mono text-xs tabular-nums text-ink-3">
+                  {speed !== null ? formatSpeed(speed) : ""}
                 </span>
+              ) : (
+                <Button
+                  variant={action === "install" || action === "restart" ? "brand" : "outline"}
+                  size="sm"
+                  disabled={busy || action === null}
+                  onClick={() => run(action === "check" ? onCheck : onInstall)}
+                >
+                  {action === "restart" ? (
+                    "重启并更新"
+                  ) : action === "install" ? (
+                    "立即更新"
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5">
+                      <ArrowsClockwise size={13} />
+                      检查更新
+                    </span>
+                  )}
+                </Button>
               )}
-            </Button>
+            </div>
+            {downloading ? (
+              <div className="mt-3.5 h-1 overflow-hidden rounded-full bg-mod-2">
+                <div
+                  className="h-full rounded-full bg-acc transition-[width] duration-300 ease-out"
+                  style={{ width: `${Math.min(100, Math.max(0, status.progress ?? 0))}%` }}
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="flex items-center justify-between gap-4 py-3.5">
