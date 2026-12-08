@@ -4,9 +4,11 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart, start_hotkey_listener,
-    system_idle_ms, wait_for_pid_exit, HotkeyController,
+    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart,
+    start_hotkey_listener, system_idle_ms, wait_for_pid_exit, HotkeyController,
 };
+#[cfg(all(windows, not(debug_assertions)))]
+pub use windows::is_autostart_enabled;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyEvent {
@@ -76,6 +78,10 @@ mod stub {
         Err("当前仅在 Windows 平台支持自动粘贴".to_string())
     }
 
+    pub fn is_autostart_enabled() -> bool {
+        false
+    }
+
     pub fn set_autostart(_enabled: bool) -> Result<(), String> {
         Ok(())
     }
@@ -90,6 +96,8 @@ mod stub {
 #[cfg(not(windows))]
 pub use stub::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart, start_hotkey_listener,
-    system_idle_ms, wait_for_pid_exit, HotkeyController,
+    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart,
+    start_hotkey_listener, system_idle_ms, wait_for_pid_exit, HotkeyController,
 };
+#[cfg(all(not(windows), not(debug_assertions)))]
+pub use stub::is_autostart_enabled;

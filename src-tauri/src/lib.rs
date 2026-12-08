@@ -176,10 +176,11 @@ fn save_config(
     mut config: AppConfig,
 ) -> Result<BootstrapState, String> {
     styles::normalize(&mut config);
-    let (prev_autostart, prev_retention) = {
+    let (prev_autostart, prev_retention, prev_wheel_hint) = {
         let guard = state.config.lock().unwrap();
-        (guard.autostart, guard.history_retention_days)
+        (guard.autostart, guard.history_retention_days, guard.wheel_style_hint_count)
     };
+    config.wheel_style_hint_count = config.wheel_style_hint_count.max(prev_wheel_hint);
     if prev_autostart != config.autostart {
         set_autostart(config.autostart)?;
     }
@@ -642,7 +643,7 @@ fn copy_text(text: String) -> Result<(), String> {
 #[tauri::command]
 fn dismiss_overlay(app: AppHandle, state: State<'_, Arc<SharedState>>) {
     log_hotkey(state.inner(), "ui dismiss_overlay");
-    hide_overlay_now(&app, state.inner());
+    hide_overlay(&app, state.inner());
 }
 
 #[tauri::command]
@@ -783,7 +784,7 @@ fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>) {
     }
     state.is_processing.store(false, Ordering::SeqCst);
     state.hotkey_ctrl.set_active(false);
-    hide_overlay_now(app, state);
+    hide_overlay(app, state);
 }
 
 fn is_silent_launch<I, S>(args: I) -> bool
@@ -975,9 +976,47 @@ fn list_recent_apps(state: State<'_, Arc<SharedState>>) -> Vec<AppIdentity> {
     style_select::recent_apps(&state.history.lock().unwrap(), 20)
 }
 
+const WHEEL_STYLE_HINT_LIMIT: u8 = 3;
+
+fn next_wheel_style_hint_count(current: u8, via_wheel: bool) -> u8 {
+    if current >= WHEEL_STYLE_HINT_LIMIT {
+        current
+    } else if via_wheel {
+        WHEEL_STYLE_HINT_LIMIT
+    } else {
+        current.saturating_add(1).min(WHEEL_STYLE_HINT_LIMIT)
+    }
+}
+
+fn record_wheel_style_hint(app: &AppHandle, state: &SharedState, via_wheel: bool) {
+    let updated = {
+        let mut cfg = state.config.lock().unwrap();
+        let next = next_wheel_style_hint_count(cfg.wheel_style_hint_count, via_wheel);
+        if next == cfg.wheel_style_hint_count {
+            return;
+        }
+        cfg.wheel_style_hint_count = next;
+        if let Err(err) = state.storage.save_config(&cfg) {
+            log_hotkey(state, &format!("wheel hint config save failed: {err}"));
+            return;
+        }
+        cfg.clone()
+    };
+    let _ = app.emit("config-updated", &updated);
+}
+
 #[tauri::command]
-fn select_dictation_style(app: AppHandle, state: State<'_, Arc<SharedState>>, style: PolishStyle) -> bool {
-    apply_dictation_style(&app, state.inner(), style)
+fn select_dictation_style(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    style: PolishStyle,
+    via_wheel: Option<bool>,
+) -> bool {
+    let changed = apply_dictation_style(&app, state.inner(), style);
+    if changed {
+        record_wheel_style_hint(&app, state.inner(), via_wheel.unwrap_or(false));
+    }
+    changed
 }
 
 /// "Always use this in <app>": save the last dictation's style as that app's rule.
@@ -1099,7 +1138,10 @@ fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), Stri
                         false
                     }
                 };
-                if active {
+                if active
+                    && state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
+                    && state_async.is_recording.load(Ordering::SeqCst)
+                {
                     // Re-raise the overlay after mic initialization (e.g. once an AV/OS prompt closes).
                     show_overlay(
                         &app_async,
@@ -1692,6 +1734,30 @@ fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, item: &Histor
     let _ = app.emit("stats-updated", &snapshot);
 }
 
+fn base_overlay_width_logical(payload: &OverlayPayload) -> f64 {
+    // The style chip/picker and the "remember" button need room beside the capsule.
+    if payload.state == OverlayState::Error
+        || payload.style.is_some()
+        || payload.offer_rule
+    {
+        640.0
+    } else {
+        360.0
+    }
+}
+
+/// Never shrink the OS window while transitioning between two visible states
+/// (e.g. Listening -> Silent), so the capsule can animate down without clipping
+/// or shifting horizontally mid-flight.
+fn overlay_width_logical(prev: &OverlayPayload, next: &OverlayPayload) -> f64 {
+    let target = base_overlay_width_logical(next);
+    if prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden {
+        target.max(base_overlay_width_logical(prev))
+    } else {
+        target
+    }
+}
+
 fn show_overlay(
     app: &AppHandle,
     state: &Arc<SharedState>,
@@ -1700,16 +1766,12 @@ fn show_overlay(
 ) -> u64 {
     let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     payload.gen = gen;
-    // The style chip/picker and the "remember" button need room beside the capsule.
-    let width_logical = if payload.state == OverlayState::Error
-        || payload.style.is_some()
-        || payload.offer_rule
-    {
-        640.0
-    } else {
-        360.0
+    let width_logical = {
+        let mut guard = state.overlay_payload.lock().unwrap();
+        let width = overlay_width_logical(&guard, &payload);
+        *guard = payload.clone();
+        width
     };
-    *state.overlay_payload.lock().unwrap() = payload.clone();
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.emit("overlay-state", &payload);
         let overlay_for_main = overlay.clone();
@@ -1780,23 +1842,6 @@ fn show_overlay(
     gen
 }
 
-fn hide_overlay_now(app: &AppHandle, state: &Arc<SharedState>) {
-    let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    let hidden = OverlayPayload::default();
-    *state.overlay_payload.lock().unwrap() = hidden.clone();
-    let Some(overlay) = app.get_webview_window("overlay") else {
-        return;
-    };
-    let _ = overlay.emit("overlay-state", hidden);
-    let overlay_for_main = overlay.clone();
-    let state_for_main = state.clone();
-    let _ = overlay.run_on_main_thread(move || {
-        if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
-            hide_overlay_window(&overlay_for_main);
-        }
-    });
-}
-
 fn hide_overlay(app: &AppHandle, state: &Arc<SharedState>) {
     let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let hidden = OverlayPayload::default();
@@ -1855,10 +1900,20 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
             let storage = Storage::new(data_dir)?;
+            #[allow(unused_mut)]
             let mut config = storage.load_config();
             #[cfg(not(debug_assertions))]
-            if config.autostart {
-                let _ = set_autostart(true);
+            {
+                let reg_autostart = platform::is_autostart_enabled();
+                if config.autostart != reg_autostart {
+                    config.autostart = reg_autostart;
+                    if storage.config_path().exists() {
+                        let _ = storage.save_config(&config);
+                    }
+                }
+                if config.autostart {
+                    let _ = set_autostart(true);
+                }
             }
             let (whats_new_from, record_version) =
                 updater::whats_new_from(&config.last_seen_version, updater::runtime::CURRENT_VERSION);
@@ -2425,5 +2480,41 @@ mod tests {
         assert!(is_silent_launch(["neatsay.exe", "--silent"]));
         assert!(!is_silent_launch(["neatsay.exe"]));
         assert!(!is_silent_launch(["neatsay.exe", "--other"]));
+    }
+
+    #[test]
+    fn wheel_hint_count_increments_on_click_and_retires_on_wheel() {
+        use super::{next_wheel_style_hint_count, WHEEL_STYLE_HINT_LIMIT};
+
+        assert_eq!(next_wheel_style_hint_count(0, false), 1);
+        assert_eq!(next_wheel_style_hint_count(2, false), 3);
+        assert_eq!(next_wheel_style_hint_count(3, false), 3);
+        assert_eq!(next_wheel_style_hint_count(0, true), WHEEL_STYLE_HINT_LIMIT);
+        assert_eq!(next_wheel_style_hint_count(WHEEL_STYLE_HINT_LIMIT, true), WHEEL_STYLE_HINT_LIMIT);
+    }
+
+    #[test]
+    fn overlay_width_does_not_shrink_mid_transition() {
+        use super::overlay_width_logical;
+        use crate::models::OverlayState;
+
+        let hidden = OverlayPayload::default();
+        let listening_styled = OverlayPayload {
+            state: OverlayState::Listening,
+            style: Some(PolishStyle::Natural),
+            ..Default::default()
+        };
+        let listening_plain = OverlayPayload {
+            state: OverlayState::Listening,
+            ..Default::default()
+        };
+        let silent = OverlayPayload {
+            state: OverlayState::Silent,
+            ..Default::default()
+        };
+
+        assert_eq!(overlay_width_logical(&hidden, &silent), 360.0);
+        assert_eq!(overlay_width_logical(&listening_plain, &silent), 360.0);
+        assert_eq!(overlay_width_logical(&listening_styled, &silent), 640.0);
     }
 }

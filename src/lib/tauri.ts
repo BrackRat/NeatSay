@@ -67,6 +67,7 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     style_hotkeys_enabled: false,
     auto_update: true,
     last_seen_version: "0.1.0",
+    wheel_style_hint_count: 0,
   },
   default_prompts: {
     light:
@@ -441,9 +442,9 @@ export async function retryLastDictation(): Promise<void> {
 }
 
 /** Change the style of the dictation being recorded. False once it is locked. */
-export async function selectDictationStyle(style: PolishStyle): Promise<boolean> {
+export async function selectDictationStyle(style: PolishStyle, viaWheel = false): Promise<boolean> {
   if (!isTauriRuntime()) return true;
-  return invoke<boolean>("select_dictation_style", { style });
+  return invoke<boolean>("select_dictation_style", { style, viaWheel });
 }
 
 /** Save the last dictation's style as its app's rule. */

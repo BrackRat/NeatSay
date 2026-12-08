@@ -88,6 +88,7 @@ export interface AppConfig {
   style_hotkeys_enabled: boolean;
   auto_update: boolean;
   last_seen_version: string;
+  wheel_style_hint_count?: number;
 }
 
 export interface HistoryItem {

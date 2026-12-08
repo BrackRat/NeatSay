@@ -23,3 +23,10 @@ export function shouldShowDigitHint(count: number, enabled: boolean): boolean {
 }
 
 export const DIGIT_HINT_KEY = "ns.styleHintCount";
+
+export const WHEEL_HINT_LIMIT = 3;
+
+/** Show the subtle wheel hint in the expanded picker until used once or seen 3 hover-picks. */
+export function shouldShowWheelHint(count: number, quickCount: number): boolean {
+  return quickCount >= 2 && count < WHEEL_HINT_LIMIT;
+}

@@ -7,6 +7,7 @@ import {
   moveStyle,
   quickStyles,
   reorderStyle,
+  stepStyle,
   styleName,
   updateStyle,
 } from "./styleLibrary.ts";
@@ -40,6 +41,15 @@ eq(quickStyles(lib), ["light", "natural", "concise", "u-1"], "first four");
 eq(quickStyles(lib, 3), ["light", "natural", "concise"], "first three");
 eq(quickStyles(lib, 0), [], "empty quick switch");
 eq(quickStyles(lib, 9), ["light", "natural", "concise", "u-1"], "capped at four");
+
+// Wheel/step cycling across quick styles wraps around in both directions.
+const q3 = quickStyles(lib, 3);
+eq(stepStyle(q3, "light", 1), "natural", "step forward");
+eq(stepStyle(q3, "concise", 1), "light", "step forward wraps");
+eq(stepStyle(q3, "light", -1), "concise", "step backward wraps");
+eq(stepStyle(q3, "u-2", 1), "light", "outside quick forward lands on first");
+eq(stepStyle(q3, "u-2", -1), "concise", "outside quick backward lands on last");
+eq(stepStyle(["light"], "light", 1), null, "single quick style cannot cycle");
 
 // Moving.
 eq(ids(moveStyle(lib, "u-2", 0)), ["u-2", "light", "natural", "concise", "u-1"], "move to front");

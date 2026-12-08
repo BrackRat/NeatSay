@@ -262,6 +262,9 @@ pub struct AppConfig {
     /// Version that last ran; a lower value on startup means "show what's new".
     #[serde(default)]
     pub last_seen_version: String,
+    /// Click-picks in the capsule style picker (retires at 3, or immediately on wheel).
+    #[serde(default)]
+    pub wheel_style_hint_count: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -312,6 +315,7 @@ impl Default for AppConfig {
             style_hotkeys_enabled: false,
             auto_update: true,
             last_seen_version: String::new(),
+            wheel_style_hint_count: 0,
         }
     }
 }
