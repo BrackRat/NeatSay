@@ -268,30 +268,34 @@ export function Bars({
                   opacity={isHovered ? 0.85 : 0}
                   style={{ transition: "opacity .15s" }}
                 />
+                {/* y/height as CSS so later value changes glide instead of jumping. */}
                 <rect
                   x={x}
-                  y={height - h}
                   width={bw}
-                  height={h}
                   fill={d > 0 ? (hot ? "var(--acc)" : "var(--ink)") : "var(--line-2)"}
                   style={{
+                    y: height - h,
+                    height: h,
                     transformBox: "fill-box",
                     transformOrigin: "bottom",
                     transform: grown ? undefined : "scaleY(0)",
-                    transition: `transform .5s cubic-bezier(.2,0,0,1) ${i * 30}ms`,
+                    transition: `transform .5s cubic-bezier(.2,0,0,1) ${i * 30}ms, y .7s cubic-bezier(.2,0,0,1), height .7s cubic-bezier(.2,0,0,1), fill .3s`,
                   }}
                 />
                 {labels && d > 0 ? (
                   <text
                     x={x + bw / 2}
-                    y={height - h - 5}
+                    y={0}
                     textAnchor="middle"
                     fontFamily="var(--font-mono)"
                     fontSize="10"
                     fontWeight="500"
                     fill={hot ? "var(--acc)" : isHovered ? "var(--ink)" : "var(--ink-3)"}
                     opacity={grown ? 1 : 0}
-                    style={{ transition: `opacity .3s ${200 + i * 30}ms, fill .15s` }}
+                    style={{
+                      transform: `translateY(${height - h - 5}px)`,
+                      transition: `opacity .3s ${200 + i * 30}ms, fill .15s, transform .7s cubic-bezier(.2,0,0,1)`,
+                    }}
                   >
                     {fmt(d)}
                   </text>

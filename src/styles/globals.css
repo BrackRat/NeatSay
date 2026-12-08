@@ -288,6 +288,12 @@
     height: var(--odo-h);
     line-height: 1;
   }
+  /* Odometer sized to the surrounding text (dashboard readouts and deltas). */
+  .odo.odo-em {
+    --odo-h: 1em;
+    vertical-align: text-bottom;
+  }
+  .ns-delta { transition: color 0.9s var(--ease-out-quint); }
 }
 
 @keyframes ns-wipe { to { clip-path: inset(0 0 0 0); } }
