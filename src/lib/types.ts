@@ -41,6 +41,8 @@ export interface DailyStat {
   count: number;
   chars: number;
   duration_ms: number;
+  /** Dictations per local hour (24 slots); absent for days recorded before it existed. */
+  hours?: number[];
 }
 
 export interface HotkeyBinding {

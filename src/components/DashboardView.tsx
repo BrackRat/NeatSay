@@ -2,9 +2,10 @@ import * as React from "react";
 import { Bars, LEVEL_FILL, MathTex, Readout, Tile, fmt, texNum } from "@/components/instrument";
 import { TypingGameDialog } from "@/components/TypingGameDialog";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import { hourlyTotals } from "@/lib/statsHours";
 import { monthlyTotals } from "@/lib/statsMonths";
 import { resolveTypingCpm } from "@/lib/typingGame";
-import type { DailyStat, HistoryItem } from "@/lib/types";
+import type { DailyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,7 +15,6 @@ import { cn } from "@/lib/utils";
 
 interface DashboardViewProps {
   dailyStats: Record<string, DailyStat>;
-  history: HistoryItem[];
   typingCpm?: number | null;
   onUpdateTypingCpm?: (cpm: number | null) => Promise<void> | void;
   onOpenHistory?: () => void;
@@ -53,7 +53,6 @@ function formatDurationReadout(ms: number): { value: string; unit: string } {
 
 export function DashboardView({
   dailyStats,
-  history,
   typingCpm,
   onUpdateTypingCpm,
 }: DashboardViewProps) {
@@ -109,22 +108,14 @@ export function DashboardView({
     return { days, total, today: days[6].chars, change };
   }, [stat]);
 
-  const habits = React.useMemo(() => {
-    const ok = history.filter((h) => h.status !== "failed" && h.polished_text);
-    const hours = new Array<number>(24).fill(0);
-    let all = 0;
-    for (const item of ok) {
-      const at = new Date(item.created_at);
-      if (!Number.isNaN(at.getTime())) hours[at.getHours()] += 1;
-      all += Array.from(item.polished_text).length;
-    }
-    const max = Math.max(0, ...hours);
-    return {
-      hours,
-      peak: max > 0 ? hours.indexOf(max) : null,
-      avg: ok.length ? Math.round(all / ok.length) : 0,
-    };
-  }, [history]);
+  // From daily stats only, so clearing or pruning history doesn't change them.
+  const habits = React.useMemo(
+    () => ({
+      ...hourlyTotals(dailyStats),
+      avg: totals.count > 0 ? Math.round(totals.chars / totals.count) : 0,
+    }),
+    [dailyStats, totals]
+  );
 
   const months = React.useMemo(() => {
     const list = monthlyTotals(dailyStats, new Date());

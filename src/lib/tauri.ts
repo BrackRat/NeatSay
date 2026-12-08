@@ -120,7 +120,10 @@ function mockDailyStats(): Record<string, DailyStat> {
       const count = i === 0 ? 6 : 1 + Math.floor(seed * 14);
       const chars = count * (28 + Math.floor(seed * 40));
       const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
-      out[key] = { count, chars, duration_ms: count * 6000 };
+      const hours = new Array<number>(24).fill(0);
+      const busy = [9, 10, 11, 14, 15, 16, 20, 21];
+      for (let n = 0; n < count; n++) hours[busy[Math.floor(((seed * 97 + n * 0.37) % 1) * busy.length)]] += 1;
+      out[key] = { count, chars, duration_ms: count * 6000, hours };
     }
     day.setDate(day.getDate() - 1);
   }

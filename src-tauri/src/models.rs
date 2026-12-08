@@ -103,6 +103,9 @@ pub struct DailyStat {
     pub chars: u64,
     #[serde(default)]
     pub duration_ms: u64,
+    /// Dictations per local hour (24 slots). Empty for days recorded before this existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hours: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

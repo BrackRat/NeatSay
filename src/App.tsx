@@ -563,7 +563,6 @@ export function App() {
                   ) : tab === "dashboard" ? (
                     <DashboardView
                       dailyStats={state.daily_stats}
-                      history={state.history}
                       typingCpm={state.config.typing_cpm ?? null}
                       onUpdateTypingCpm={(cpm) => {
                         void handleSaveConfig({ ...state.config, typing_cpm: cpm });

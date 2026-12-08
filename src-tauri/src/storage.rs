@@ -1,5 +1,5 @@
 use crate::models::{AppConfig, DailyStat, HistoryItem, ProviderId, RecordStatus};
-use chrono::{DateTime, Duration, Local, Utc};
+use chrono::{DateTime, Duration, Local, Timelike, Utc};
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -291,6 +291,7 @@ pub fn prune_history_by_retention(
 pub fn record_daily_stat(
     stats: &mut HashMap<String, DailyStat>,
     date_key: &str,
+    hour: u32,
     chars: u64,
     duration_ms: u64,
 ) {
@@ -298,20 +299,57 @@ pub fn record_daily_stat(
     entry.count = entry.count.saturating_add(1);
     entry.chars = entry.chars.saturating_add(chars);
     entry.duration_ms = entry.duration_ms.saturating_add(duration_ms);
+    bump_hour(entry, hour);
+}
+
+fn bump_hour(entry: &mut DailyStat, hour: u32) {
+    if entry.hours.len() != 24 {
+        entry.hours.resize(24, 0);
+    }
+    let slot = &mut entry.hours[(hour as usize).min(23)];
+    *slot = slot.saturating_add(1);
+}
+
+/// Local date key and hour of a successful history item.
+fn local_day_and_hour(item: &HistoryItem) -> Option<(String, u32)> {
+    if item.status != RecordStatus::Success {
+        return None;
+    }
+    let dt = DateTime::parse_from_rfc3339(&item.created_at).ok()?.with_timezone(&Local);
+    Some((dt.format("%Y-%m-%d").to_string(), dt.hour()))
+}
+
+/// One-time fill of hourly counts for stats recorded before they existed, from whatever
+/// history is still kept. Totals are left alone, days without a stats entry are skipped,
+/// and nothing happens once any day has hours. Returns whether anything changed.
+pub fn backfill_hours_from_history(
+    stats: &mut HashMap<String, DailyStat>,
+    history: &[HistoryItem],
+) -> bool {
+    if stats.values().any(|s| !s.hours.is_empty()) {
+        return false;
+    }
+    let mut changed = false;
+    for item in history {
+        let Some((key, hour)) = local_day_and_hour(item) else {
+            continue;
+        };
+        if let Some(entry) = stats.get_mut(&key) {
+            bump_hour(entry, hour);
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub fn backfill_stats_from_history(history: &[HistoryItem]) -> HashMap<String, DailyStat> {
     let mut stats = HashMap::new();
     for item in history {
-        if item.status != RecordStatus::Success {
-            continue;
-        }
-        let Ok(dt) = DateTime::parse_from_rfc3339(&item.created_at) else {
+        let Some((date_key, hour)) = local_day_and_hour(item) else {
             continue;
         };
-        let date_key = dt.with_timezone(&Local).format("%Y-%m-%d").to_string();
         let chars = item.polished_text.chars().count() as u64;
-        record_daily_stat(&mut stats, &date_key, chars, item.duration_ms);
+        record_daily_stat(&mut stats, &date_key, hour, chars, item.duration_ms);
     }
     stats
 }
@@ -499,6 +537,93 @@ fn dpapi_unprotect(cipher: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use crate::models::{PolishStyle, ProviderCredential, ProviderId};
+
+    fn done_item(created_at: &str, text: &str, status: RecordStatus) -> HistoryItem {
+        HistoryItem {
+            id: uuid::Uuid::new_v4().to_string(),
+            created_at: created_at.to_string(),
+            duration_ms: 1000,
+            provider: ProviderId::Siliconflow,
+            style: PolishStyle::Natural,
+            raw_text: text.to_string(),
+            polished_text: text.to_string(),
+            status,
+            audio_file: None,
+            error_message: None,
+            app_exe: None,
+            app_name: None,
+            style_name: None,
+        }
+    }
+
+    fn local_key_and_hour(rfc3339: &str) -> (String, usize) {
+        let dt = DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Local);
+        (dt.format("%Y-%m-%d").to_string(), dt.hour() as usize)
+    }
+
+    #[test]
+    fn record_daily_stat_counts_the_hour() {
+        let mut stats = HashMap::new();
+        record_daily_stat(&mut stats, "2026-12-08", 14, 10, 1000);
+        record_daily_stat(&mut stats, "2026-12-08", 14, 5, 500);
+        record_daily_stat(&mut stats, "2026-12-08", 23, 1, 100);
+        let day = &stats["2026-12-08"];
+        assert_eq!((day.count, day.chars, day.duration_ms), (3, 16, 1600));
+        assert_eq!(day.hours.len(), 24);
+        assert_eq!(day.hours[14], 2);
+        assert_eq!(day.hours[23], 1);
+        assert_eq!(day.hours.iter().sum::<u32>(), 3);
+    }
+
+    #[test]
+    fn backfill_from_history_includes_hours() {
+        let at = "2026-12-06T08:30:00+08:00";
+        let stats = backfill_stats_from_history(&[
+            done_item(at, "你好", RecordStatus::Success),
+            done_item(at, "x", RecordStatus::Failed),
+        ]);
+        let (key, hour) = local_key_and_hour(at);
+        assert_eq!(stats[&key].count, 1);
+        assert_eq!(stats[&key].hours[hour], 1);
+    }
+
+    #[test]
+    fn hours_backfill_runs_once_and_leaves_totals_alone() {
+        let a = "2026-12-06T08:30:00+08:00";
+        let b = "2026-12-06T21:10:00+08:00";
+        let (key, ha) = local_key_and_hour(a);
+        let (_, hb) = local_key_and_hour(b);
+        // Stats recorded before hours existed: totals only.
+        let mut stats = HashMap::new();
+        stats.insert(key.clone(), DailyStat { count: 5, chars: 99, duration_ms: 7, hours: Vec::new() });
+        let history = vec![
+            done_item(a, "一", RecordStatus::Success),
+            done_item(b, "二", RecordStatus::Success),
+            done_item(b, "三", RecordStatus::Failed),
+            // A day with no stats entry gets no hours-only entry.
+            done_item("2026-11-01T10:00:00+08:00", "四", RecordStatus::Success),
+        ];
+
+        assert!(backfill_hours_from_history(&mut stats, &history));
+        let day = &stats[&key];
+        assert_eq!((day.count, day.chars, day.duration_ms), (5, 99, 7), "totals untouched");
+        assert_eq!(day.hours[ha] + if ha == hb { 0 } else { day.hours[hb] }, 2);
+        assert_eq!(day.hours.iter().sum::<u32>(), 2);
+        assert_eq!(stats.len(), 1, "no entry created for days without stats");
+
+        // Once any hours exist, it never runs again (no double counting).
+        assert!(!backfill_hours_from_history(&mut stats, &history));
+        assert_eq!(stats[&key].hours.iter().sum::<u32>(), 2);
+    }
+
+    #[test]
+    fn daily_stat_without_hours_still_loads() {
+        let parsed: HashMap<String, DailyStat> =
+            toml::from_str("[\"2026-12-01\"]\ncount = 2\nchars = 10\nduration_ms = 30\n").unwrap();
+        assert!(parsed["2026-12-01"].hours.is_empty());
+        let out = toml::to_string(&parsed).unwrap();
+        assert!(!out.contains("hours"), "empty hours are not written: {out}");
+    }
 
     #[test]
     fn old_config_loads_into_the_style_library_and_is_saved_back() {
