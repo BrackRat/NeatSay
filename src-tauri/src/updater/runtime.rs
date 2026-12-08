@@ -30,6 +30,9 @@ pub struct UpdateStatus {
     pub latest_version: Option<String>,
     pub phase: UpdatePhase,
     pub progress: Option<u8>,
+    /// Bytes received so far and the payload size, while downloading.
+    pub downloaded: Option<u64>,
+    pub total: Option<u64>,
     pub error: Option<String>,
     pub whats_new_from: Option<String>,
 }
@@ -49,6 +52,7 @@ pub struct UpdaterState {
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 
 // ---- pure helpers -------------------------------------------------------
 
@@ -129,6 +133,8 @@ impl UpdaterState {
                 latest_version: None,
                 phase: UpdatePhase::Idle,
                 progress: None,
+                downloaded: None,
+                total: None,
                 error: None,
                 whats_new_from,
             }),
@@ -181,6 +187,12 @@ pub fn log(state: &UpdaterState, msg: &str) {
     {
         let _ = writeln!(f, "{} {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
+}
+
+fn clear_progress(s: &mut UpdateStatus) {
+    s.progress = None;
+    s.downloaded = None;
+    s.total = None;
 }
 
 pub fn set_status(app: &AppHandle, f: impl FnOnce(&mut UpdateStatus)) {
@@ -285,7 +297,7 @@ pub async fn check_now(app: &AppHandle, user_initiated: bool) -> UpdateStatus {
             set_status(app, |s| {
                 s.latest_version = latest;
                 s.phase = phase;
-                s.progress = None;
+                clear_progress(s);
             });
         }
         Err(e) => {
@@ -327,7 +339,7 @@ pub async fn download_latest(app: &AppHandle) -> Result<PathBuf, String> {
             *state.ready_exe.lock().unwrap() = Some((release.version.clone(), exe_path.clone()));
             set_status(app, |s| {
                 s.phase = UpdatePhase::Ready;
-                s.progress = None;
+                clear_progress(s);
             });
             log(&state, &format!("ready {}", release.version));
             Ok(exe_path)
@@ -337,7 +349,7 @@ pub async fn download_latest(app: &AppHandle) -> Result<PathBuf, String> {
             log(&state, &format!("download failed: {e}"));
             set_status(app, |s| {
                 s.phase = UpdatePhase::Available;
-                s.progress = None;
+                clear_progress(s);
             });
             Err(e)
         }
@@ -354,6 +366,8 @@ async fn download_and_verify(
     set_status(app, |s| {
         s.phase = UpdatePhase::Downloading;
         s.progress = Some(0);
+        s.downloaded = Some(0);
+        s.total = Some(release.payload.size);
         s.error = None;
     });
     let mut resp = client()?
@@ -367,6 +381,7 @@ async fn download_and_verify(
     let total = release.payload.size.max(1);
     let mut buf: Vec<u8> = Vec::with_capacity(release.payload.size as usize);
     let mut last_pct = 0u8;
+    let mut last_emit = std::time::Instant::now();
     loop {
         let chunk = tokio::time::timeout(CHUNK_TIMEOUT, resp.chunk())
             .await
@@ -378,9 +393,15 @@ async fn download_and_verify(
             return Err("更新包大小不符".to_string());
         }
         let pct = ((buf.len() as u64 * 100) / total).min(100) as u8;
-        if pct > last_pct {
+        // On each new percent, and often enough between them for a steady speed readout.
+        if pct > last_pct || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
             last_pct = pct;
-            set_status(app, |s| s.progress = Some(pct));
+            last_emit = std::time::Instant::now();
+            let received = buf.len() as u64;
+            set_status(app, |s| {
+                s.progress = Some(pct);
+                s.downloaded = Some(received);
+            });
         }
     }
     std::fs::write(br_path, &buf).map_err(|e| format!("无法保存更新包: {e}"))?;

@@ -507,7 +507,10 @@ export async function listenEvent<T>(
   event: string,
   handler: (payload: T) => void
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
+  if (!isTauriRuntime()) {
+    if (event === "update-status") return mockUpdateListen(handler as (s: UpdateStatus) => void);
+    return () => {};
+  }
   return listen<T>(event, (e) => handler(e.payload));
 }
 
@@ -519,10 +522,43 @@ let mockUpdate: UpdateStatus = {
   latest_version: "0.2.0",
   phase: "available",
   progress: null,
+  downloaded: null,
+  total: null,
   error: null,
   whats_new_from:
     typeof location !== "undefined" && new URLSearchParams(location.search).has("whatsnew") ? "0.0.9" : null,
 };
+
+/**
+ * Browser mock: with ?updating the update downloads in the background
+ * (progress events over ~8 s, then "ready"), as the updater does while the window is open.
+ */
+function mockUpdateListen(handler: (s: UpdateStatus) => void): UnlistenFn {
+  if (typeof location === "undefined" || !new URLSearchParams(location.search).has("updating")) return () => {};
+  const total = MOCK_RELEASES[0].payload.size;
+  let downloaded = 0;
+  const emit = (next: Partial<UpdateStatus>) => {
+    mockUpdate = { ...mockUpdate, ...next };
+    handler(structuredClone(mockUpdate));
+  };
+  const start = window.setTimeout(() => {
+    emit({ phase: "downloading", progress: 0, downloaded: 0, total });
+    timer = window.setInterval(() => {
+      downloaded = Math.min(total, downloaded + 180_000 + Math.round(Math.random() * 160_000));
+      if (downloaded >= total) {
+        window.clearInterval(timer);
+        emit({ phase: "ready", progress: null, downloaded: null, total: null });
+      } else {
+        emit({ progress: Math.floor((downloaded * 100) / total), downloaded });
+      }
+    }, 250);
+  }, 1200);
+  let timer = 0;
+  return () => {
+    window.clearTimeout(start);
+    window.clearInterval(timer);
+  };
+}
 
 const MOCK_RELEASES: Release[] = [
   {
@@ -533,7 +569,7 @@ const MOCK_RELEASES: Release[] = [
       improved: ["风格切换更顺手"],
       fixed: ["修复托盘菜单偶尔不响应的问题"],
     },
-    payload: { url: "", size: 0, sha256: "" },
+    payload: { url: "", size: 8_400_000, sha256: "" },
   },
   {
     version: "0.1.0",

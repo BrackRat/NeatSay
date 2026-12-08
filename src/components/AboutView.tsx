@@ -1,11 +1,19 @@
 import * as React from "react";
 import { ArrowsClockwise, Info, ListBullets } from "@phosphor-icons/react";
 import { BrandMark } from "@/components/BrandMark";
+import { Collapse, Swap } from "@/components/Swap";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import type { AppConfig, Release, UpdateStatus } from "@/lib/types";
-import { notesSections, primaryAction, statusLine } from "@/lib/updateStatus";
+import {
+  downloadSpeed,
+  formatProgress,
+  formatSpeed,
+  notesSections,
+  primaryAction,
+  statusLine,
+} from "@/lib/updateStatus";
 import { cn } from "@/lib/utils";
 
 interface AboutViewProps {
@@ -17,9 +25,59 @@ interface AboutViewProps {
   onInstall: () => Promise<void> | void;
 }
 
-export function AboutView({ config, status, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
+/** How long a finished bar stays full before the card moves on to "已下载". */
+const FINISH_HOLD_MS = 650;
+
+/**
+ * The status the card shows: the live one, except that a download finishing
+ * first fills the bar to 100% and holds there a beat, so completion is seen.
+ */
+function useShownStatus(status: UpdateStatus): UpdateStatus {
+  const [shown, setShown] = React.useState(status);
+  const shownPhase = React.useRef(status.phase);
+  React.useLayoutEffect(() => {
+    if (shownPhase.current === "downloading" && status.phase === "ready") {
+      setShown((s) => ({ ...s, progress: 100, downloaded: s.total ?? s.downloaded }));
+      const t = window.setTimeout(() => {
+        shownPhase.current = status.phase;
+        setShown(status);
+      }, FINISH_HOLD_MS);
+      return () => window.clearTimeout(t);
+    }
+    shownPhase.current = status.phase;
+    setShown(status);
+  }, [status]);
+  return shown;
+}
+
+/** Download speed from the progress events, over a short sliding window. */
+function useDownloadSpeed(status: UpdateStatus): number | null {
+  const samples = React.useRef<{ t: number; bytes: number }[]>([]);
+  const [speed, setSpeed] = React.useState<number | null>(null);
+  const downloading = status.phase === "downloading";
+  React.useEffect(() => {
+    if (!downloading || status.downloaded === null) {
+      samples.current = [];
+      setSpeed(null);
+      return;
+    }
+    const now = performance.now();
+    samples.current = [...samples.current.filter((x) => now - x.t <= 4000), { t: now, bytes: status.downloaded }];
+    setSpeed(downloadSpeed(samples.current));
+  }, [downloading, status.downloaded]);
+  return speed;
+}
+
+export function AboutView({ config, status: liveStatus, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
   const [busy, setBusy] = React.useState(false);
+  const status = useShownStatus(liveStatus);
   const action = primaryAction(status);
+  const downloading = status.phase === "downloading";
+  const speed = useDownloadSpeed(status);
+  const size = releases.find((r) => r.version === status.latest_version)?.payload.size ?? null;
+  // Keep the last bar while it folds away.
+  const lastProgress = React.useRef(0);
+  if (downloading) lastProgress.current = status.progress ?? 0;
 
   const run = async (fn: () => Promise<void> | void) => {
     setBusy(true);
@@ -39,38 +97,61 @@ export function AboutView({ config, status, releases, onSaveConfig, onCheck, onI
         </div>
 
         <Card className="divide-y divide-border/70 px-4">
-          <div className="flex items-center justify-between gap-4 py-4">
-            <div className="flex items-center gap-3">
-              <BrandMark size={34} />
-              <div>
-                <div className="text-sm font-semibold tracking-[-0.01em] text-ink">
-                  NeatSay {status.current_version}
-                </div>
-                <div
-                  className={cn(
-                    "mt-0.5 text-xs",
-                    status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
-                  )}
-                >
-                  {statusLine(status)}
+          <div className="py-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <BrandMark size={34} />
+                <div>
+                  <div className="text-sm font-semibold tracking-[-0.01em] text-ink">
+                    NeatSay {status.current_version}
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-0.5 text-xs",
+                      status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
+                    )}
+                  >
+                    <Swap swapKey={status.phase}>{statusLine(status, size)}</Swap>
+                  </div>
                 </div>
               </div>
+              <Swap swapKey={downloading ? "progress" : `action-${action}`} pop={!downloading} align="end">
+                {downloading ? (
+                  <span className="font-mono text-xs tabular-nums text-ink-3">
+                    {status.downloaded !== null && status.total ? formatProgress(status.downloaded, status.total) : ""}
+                    {speed !== null ? ` · ${formatSpeed(speed)}` : ""}
+                  </span>
+                ) : (
+                  <Button
+                    variant={action === "install" || action === "restart" ? "brand" : "outline"}
+                    size="sm"
+                    disabled={busy || action === null}
+                    onClick={() => run(action === "check" ? onCheck : onInstall)}
+                  >
+                    {action === "restart" ? (
+                      "重启并更新"
+                    ) : action === "install" ? (
+                      "立即更新"
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5">
+                        <ArrowsClockwise size={13} />
+                        检查更新
+                      </span>
+                    )}
+                  </Button>
+                )}
+              </Swap>
             </div>
-            <Button
-              variant={action === "install" ? "brand" : "outline"}
-              size="sm"
-              disabled={busy || action === null}
-              onClick={() => run(action === "install" ? onInstall : onCheck)}
-            >
-              {action === "install" ? (
-                "立即更新"
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <ArrowsClockwise size={13} />
-                  检查更新
-                </span>
-              )}
-            </Button>
+            <Collapse open={downloading}>
+              <div className="pt-3.5">
+                <div className="h-1 overflow-hidden rounded-full bg-mod-2">
+                  <div
+                    className="h-full rounded-full bg-acc transition-[width] duration-300 ease-out"
+                    style={{ width: `${Math.min(100, Math.max(0, lastProgress.current))}%` }}
+                  />
+                </div>
+              </div>
+            </Collapse>
           </div>
 
           <div className="flex items-center justify-between gap-4 py-3.5">

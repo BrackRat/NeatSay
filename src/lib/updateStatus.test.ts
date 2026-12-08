@@ -3,6 +3,10 @@ import {
   hasUpdateBadge,
   notesSections,
   notesSince,
+  downloadSpeed,
+  formatProgress,
+  formatSize,
+  formatSpeed,
   primaryAction,
   statusLine,
 } from "./updateStatus.ts";
@@ -17,6 +21,8 @@ const base: UpdateStatus = {
   latest_version: null,
   phase: "idle",
   progress: null,
+  downloaded: null,
+  total: null,
   error: null,
   whats_new_from: null,
 };
@@ -36,11 +42,23 @@ assert(statusLine(s({})) === "已是最新版本", "idle line");
 assert(statusLine(s({ phase: "checking" })) === "正在检查…", "checking line");
 assert(statusLine(s({ phase: "available", latest_version: "0.3.0" })) === "发现新版本 0.3.0", "available line");
 assert(statusLine(s({ phase: "downloading", progress: 45 })) === "正在下载 45%", "downloading line");
-assert(statusLine(s({ phase: "ready", latest_version: "0.3.0" })) === "已就绪，将在闲置时更新", "ready line");
+assert(statusLine(s({ phase: "ready", latest_version: "0.3.0" })) === "0.3.0 已下载", "ready line");
+assert(statusLine(s({ phase: "ready", latest_version: "0.3.0" }), 8_388_608) === "0.3.0 已下载", "no size once downloaded");
+assert(statusLine(s({ phase: "available", latest_version: "0.3.0" }), 8_388_608) === "发现新版本 0.3.0 · 8.0 MB", "available line with size");
+assert(formatSize(512 * 1024) === "512 KB", "KB size");
+assert(formatProgress(3_355_443, 8_388_608) === "3.2 / 8.0 MB", "progress text");
 assert(statusLine(s({ phase: "error", error: "网络请求失败" })) === "检查失败：网络请求失败", "error line");
 
 assert(primaryAction(s({ phase: "available", latest_version: "0.3.0" })) === "install", "install when available");
-assert(primaryAction(s({ phase: "ready", latest_version: "0.3.0" })) === "install", "install when ready");
+assert(primaryAction(s({ phase: "ready", latest_version: "0.3.0" })) === "restart", "restart when ready");
+
+assert(downloadSpeed([]) === null, "no speed without samples");
+assert(downloadSpeed([{ t: 0, bytes: 0 }, { t: 100, bytes: 50_000 }]) === null, "too short to tell");
+assert(downloadSpeed([{ t: 0, bytes: 0 }, { t: 1000, bytes: 2_000_000 }]) === 2_000_000, "bytes per second");
+const win = [{ t: 0, bytes: 0 }, { t: 5000, bytes: 100 }, { t: 6000, bytes: 1100 }, { t: 7000, bytes: 2100 }];
+assert(downloadSpeed(win) === 1000, "only the last two seconds count");
+assert(formatSpeed(2.4 * 1024 * 1024) === "2.4 MB/s", "MB/s");
+assert(formatSpeed(300 * 1024) === "300 KB/s", "KB/s");
 assert(primaryAction(s({ phase: "downloading" })) === null, "disabled while downloading");
 assert(primaryAction(s({ phase: "checking" })) === null, "disabled while checking");
 assert(primaryAction(s({ phase: "idle" })) === "check", "check when idle");
