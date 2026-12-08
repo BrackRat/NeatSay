@@ -288,6 +288,15 @@
     height: var(--odo-h);
     line-height: 1;
   }
+  /* Odometer sized to the surrounding text (dashboard readouts and deltas). */
+  .odo.odo-em {
+    --odo-h: 1em;
+    vertical-align: text-bottom;
+  }
+  /* Counting wheels: positions are set every frame, so no CSS transition on the strip. */
+  .odo-roll .d,
+  .odo-roll .sep { overflow: hidden; }
+  .odo-roll .d i { transition: none; }
   .ns-delta { transition: color 0.9s var(--ease-out-quint); }
 }
 

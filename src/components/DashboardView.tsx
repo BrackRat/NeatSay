@@ -1,11 +1,10 @@
 import * as React from "react";
-import { Bars, LEVEL_FILL, MathTex, Readout, Tile, fmt, texNum } from "@/components/instrument";
+import { Bars, LEVEL_FILL, MathTex, Readout, RollingNumber, Tile, fmt, texNum } from "@/components/instrument";
 import { TypingGameDialog } from "@/components/TypingGameDialog";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { hourlyTotals } from "@/lib/statsHours";
 import { monthlyTotals } from "@/lib/statsMonths";
 import { resolveTypingCpm } from "@/lib/typingGame";
-import { useCountUp } from "@/lib/countUp";
 import { useSettledStats } from "@/lib/useSettledStats";
 import type { DailyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -43,25 +42,25 @@ function formatHourRange(h: number): string {
   return `${p(h)}–${p(h + 1)}`;
 }
 
-function formatDurationReadout(ms: number): { value: string; unit: string } {
+function durationReadout(ms: number): { value: number; decimals: number; unit: string } {
   if (ms < 60_000) {
-    return { value: fmt(Math.round(ms / 1000)), unit: "秒" };
+    return { value: Math.round(ms / 1000), decimals: 0, unit: "秒" };
   }
   if (ms < 3_600_000) {
-    return { value: fmt(Math.round(ms / 60_000)), unit: "分钟" };
+    return { value: Math.round(ms / 60_000), decimals: 0, unit: "分钟" };
   }
-  return { value: (ms / 3_600_000).toFixed(1), unit: "小时" };
+  return { value: Math.round(ms / 360_000) / 10, decimals: 1, unit: "小时" };
 }
 
-/** A readout number that counts through every value up to its new one. */
-function Roll({ value }: { value: number }) {
-  return <span className="tabular-nums">{fmt(useCountUp(value))}</span>;
+/** A readout number that counts up to its new value on rolling wheels. */
+function Roll({ value, decimals }: { value: number; decimals?: number }) {
+  return <RollingNumber value={value} decimals={decimals} className="odo-em" />;
 }
 
-/** Total duration readout; value and unit follow the count. */
+/** Total duration readout; a unit change (秒 → 分钟 → 小时) starts the count fresh. */
 function DurationReadout({ ms }: { ms: number }) {
-  const d = formatDurationReadout(useCountUp(ms));
-  return <Readout value={<span className="tabular-nums">{d.value}</span>} unit={d.unit} className="mt-auto" />;
+  const d = durationReadout(ms);
+  return <Readout value={<Roll key={d.unit} value={d.value} decimals={d.decimals} />} unit={d.unit} className="mt-auto" />;
 }
 
 export function DashboardView({

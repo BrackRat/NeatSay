@@ -1,7 +1,7 @@
 import * as React from "react";
 
 /** How long a readout takes to count from its old value to the new one. */
-export const COUNT_MS = 900;
+export const COUNT_MS = 1200;
 
 /** Ease-out quint: quick start, gentle landing on the final value. */
 function easeOut(t: number): number {

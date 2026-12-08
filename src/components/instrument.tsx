@@ -5,6 +5,8 @@
  */
 import * as React from "react";
 import katex from "katex";
+import { useCountUp } from "@/lib/countUp";
+import { intDigits, rollColumns } from "@/lib/rollingDigits";
 import { cn } from "@/lib/utils";
 
 /* ---------------- Numbers ---------------- */
@@ -199,6 +201,67 @@ export function Odometer({ text, className }: { text: string; className?: string
     </span>
   );
 }
+
+/**
+ * A counter that counts through every value on mechanical wheels: the units
+ * wheel spins, higher wheels turn over on each carry, new leading digits grow in.
+ * Fast wheels blur slightly so the spin reads as motion, then land crisp.
+ */
+export function RollingNumber({
+  value,
+  decimals = 0,
+  className,
+}: {
+  value: number;
+  decimals?: number;
+  className?: string;
+}) {
+  const shown = useCountUp(value);
+  const prevRef = React.useRef(shown);
+  const prev = prevRef.current;
+  React.useEffect(() => {
+    prevRef.current = shown;
+  });
+  const cols = rollColumns(shown, decimals, intDigits(Math.max(value, shown)));
+  const step = Math.abs(shown - prev) * 10 ** decimals;
+  const label = decimals > 0 ? value.toFixed(decimals) : fmt(value);
+  const grow = (on: number): React.CSSProperties | undefined =>
+    on >= 1 ? undefined : { width: `${on}ch`, opacity: on };
+
+  return (
+    <span className={cn("odo odo-roll", className)} aria-label={label}>
+      {cols.map((c) => {
+        if (c.kind === "sep") {
+          return c.on > 0 ? (
+            <span key={c.key} className="sep" aria-hidden="true" style={grow(c.on)}>
+              {c.ch}
+            </span>
+          ) : null;
+        }
+        if (c.on <= 0) return null;
+        const place = Number(c.key.slice(1));
+        const speed = step / 10 ** place;
+        const blur = Math.min(1.1, speed * 0.12);
+        return (
+          <span key={c.key} className="d" aria-hidden="true" style={grow(c.on)}>
+            <i
+              style={{
+                transform: `translateY(${(-c.pos / 11) * 100}%)`,
+                filter: blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : undefined,
+              }}
+            >
+              {ROLL_CELLS.map((d, idx) => (
+                <b key={idx}>{d}</b>
+              ))}
+            </i>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+const ROLL_CELLS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
 /* ---------------- Graphics ---------------- */
 
