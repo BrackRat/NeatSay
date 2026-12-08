@@ -607,9 +607,8 @@ function MainUiPreview({ surface }: { surface: HeroThemeChoice }) {
 
       {/* Main Content Canvas */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden px-5 pb-5 pt-9">
-        <div className="flex h-8 items-center justify-between">
+        <div className="flex h-8 items-center">
           <span className="text-xl font-semibold tracking-[-0.01em] text-ink">使用统计</span>
-          <span className="meta">2026.12.07 · MON</span>
         </div>
 
         <div className="mt-3.5 grid flex-1 grid-cols-4 gap-2 [grid-template-rows:repeat(3,minmax(120px,1fr))]">

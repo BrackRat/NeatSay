@@ -129,17 +129,12 @@ export function DashboardView({
   const [hourHover, setHourHover] = React.useState<number | null>(null);
   const [gameOpen, setGameOpen] = React.useState(false);
   const hovered = weekHover !== null ? week.days[weekHover] : null;
-  const today = new Date();
   const maxRate = Math.max(effectiveTypingCpm, totals.wpm, 1);
 
   return (
     <div className="flex min-h-full flex-col">
-      <div className="flex h-8 items-center justify-between">
+      <div className="flex h-8 items-center">
         <h1 className="text-xl font-semibold tracking-[-0.01em]">使用统计</h1>
-        <span className="meta">
-          {today.getFullYear()}.{String(today.getMonth() + 1).padStart(2, "0")}.{String(today.getDate()).padStart(2, "0")} ·{" "}
-          {["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][today.getDay()]}
-        </span>
       </div>
 
       <div className="mt-3.5 grid flex-1 grid-cols-4 gap-2 [grid-template-rows:repeat(3,minmax(150px,1fr))]">
