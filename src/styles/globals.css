@@ -306,6 +306,25 @@
 @keyframes ns-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.75); } 50% { opacity: 1; transform: scale(1); } }
 @keyframes ns-ellip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0.25; } }
 
+/* Swap: old content lifts out, new rises in, in one grid cell. */
+.ns-swap { display: inline-grid; align-items: center; }
+.ns-swap > * { grid-area: 1 / 1; min-width: 0; }
+.ns-swap-in { animation: ns-swap-in 0.28s var(--ease-out-quint) 0.06s both; }
+.ns-swap-out { animation: ns-swap-out 0.16s cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
+.ns-swap-pop > .ns-swap-in { animation-name: ns-swap-pop-in; }
+@keyframes ns-swap-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes ns-swap-pop-in { from { opacity: 0; transform: translateY(3px) scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes ns-swap-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px); } }
+
+/* Collapse: folds by height (grid rows 0fr <-> 1fr) with a fade. */
+.ns-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.3s var(--ease-out-quint), opacity 0.2s ease;
+}
+.ns-collapse.is-open { grid-template-rows: 1fr; opacity: 1; }
+
 .ns-style-roll-in-up { animation: ns-roll-in-up 0.24s var(--ease-out-quint) forwards; }
 .ns-style-roll-out-up { animation: ns-roll-out-up 0.2s var(--ease-out-quint) forwards; }
 .ns-style-roll-in-down { animation: ns-roll-in-down 0.24s var(--ease-out-quint) forwards; }
@@ -345,6 +364,9 @@
   .odo .d i { transition: none; }
   .ellip i { animation: none; opacity: 1; }
   .ns-update-dot > i { animation: none; }
+  .ns-swap-in { animation: none; }
+  .ns-swap-out { display: none; }
+  .ns-collapse { transition: none; }
 }
 
 html.overlay-root,
