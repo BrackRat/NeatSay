@@ -78,6 +78,28 @@ function applyThemeClass(theme: ThemeMode) {
   }
 }
 
+/** Logo and name in the rail header; the version and an accent dot appear only when an update is available. */
+function BrandContent({ version }: { version?: string }) {
+  return (
+    <span className="relative z-10 flex items-center gap-2.5">
+      <BrandMark size={26} />
+      <span className="flex items-center gap-2">
+        <span className="text-sm font-semibold leading-none tracking-[-0.02em] text-ink">NeatSay</span>
+        {version ? (
+          <span className="flex items-center gap-1 text-[11px] leading-none tabular-nums text-ink-3 transition-colors group-hover:text-ink-2 group-aria-[current=page]:text-ink-2">
+            {version}
+            <span className="ns-update-dot" aria-hidden>
+              <i className="ns-ring bg-acc" />
+              <i className="ns-ring bg-acc" />
+              <i className="ns-core bg-acc" />
+            </span>
+          </span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
 export function App() {
   const [tab, setTab] = React.useState<NavTab>("dashboard");
   const [updateStatus, setUpdateStatus] = React.useState<UpdateStatus | null>(null);
@@ -400,25 +422,31 @@ export function App() {
       <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
         {/* Rail */}
         <aside className="flex w-[200px] shrink-0 flex-col border-r border-line bg-bg px-2.5 pb-2.5 pt-2.5 select-none">
-          <div data-tauri-drag-region className="flex items-center gap-2.5 px-2 pb-5 pt-1">
-            <BrandMark size={26} />
-            <span className="text-sm font-semibold tracking-[-0.02em] text-ink">NeatSay</span>
+          <div data-tauri-drag-region className="flex items-center pb-3">
             {updateStatus ? (
               <button
                 type="button"
                 onClick={() => setTab("about")}
                 aria-label={hasUpdateBadge(updateStatus) ? "关于（有新版本）" : "关于"}
-                className={cn(
-                  "relative -ml-1 cursor-default rounded px-1 py-0.5 text-[11px] tabular-nums transition-colors",
-                  tab === "about" ? "text-ink" : "text-ink-3 hover:text-ink"
-                )}
+                aria-current={tab === "about" ? "page" : undefined}
+                className="group relative flex h-[38px] w-full cursor-default items-center rounded-lg pl-2 pr-2.5"
               >
-                {updateStatus.current_version}
-                {hasUpdateBadge(updateStatus) ? (
-                  <i className="absolute -right-0.5 top-0 block h-1.5 w-1.5 rounded-full bg-err" />
-                ) : null}
+                {tab === "about" ? (
+                  <motion.span
+                    layoutId="nav-active"
+                    transition={{ type: "spring", stiffness: 520, damping: 40 }}
+                    className="absolute inset-0 rounded-lg border border-line/90 bg-mod shadow-[0_1px_2px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.04)]"
+                  />
+                ) : (
+                  <span className="absolute inset-0 rounded-lg border border-transparent transition-colors group-hover:border-line/70 group-hover:bg-mod/70" />
+                )}
+                <BrandContent version={hasUpdateBadge(updateStatus) ? updateStatus.current_version : undefined} />
               </button>
-            ) : null}
+            ) : (
+              <div className="flex h-[38px] items-center pl-2 pr-2.5">
+                <BrandContent />
+              </div>
+            )}
           </div>
 
           <nav className="space-y-0.5">
@@ -535,7 +563,6 @@ export function App() {
                   ) : tab === "dashboard" ? (
                     <DashboardView
                       dailyStats={state.daily_stats}
-                      history={state.history}
                       typingCpm={state.config.typing_cpm ?? null}
                       onUpdateTypingCpm={(cpm) => {
                         void handleSaveConfig({ ...state.config, typing_cpm: cpm });

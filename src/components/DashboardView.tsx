@@ -2,8 +2,10 @@ import * as React from "react";
 import { Bars, LEVEL_FILL, MathTex, Readout, Tile, fmt, texNum } from "@/components/instrument";
 import { TypingGameDialog } from "@/components/TypingGameDialog";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import { hourlyTotals } from "@/lib/statsHours";
+import { monthlyTotals } from "@/lib/statsMonths";
 import { resolveTypingCpm } from "@/lib/typingGame";
-import type { DailyStat, HistoryItem } from "@/lib/types";
+import type { DailyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,7 +15,6 @@ import { cn } from "@/lib/utils";
 
 interface DashboardViewProps {
   dailyStats: Record<string, DailyStat>;
-  history: HistoryItem[];
   typingCpm?: number | null;
   onUpdateTypingCpm?: (cpm: number | null) => Promise<void> | void;
   onOpenHistory?: () => void;
@@ -52,7 +53,6 @@ function formatDurationReadout(ms: number): { value: string; unit: string } {
 
 export function DashboardView({
   dailyStats,
-  history,
   typingCpm,
   onUpdateTypingCpm,
 }: DashboardViewProps) {
@@ -108,47 +108,81 @@ export function DashboardView({
     return { days, total, today: days[6].chars, change };
   }, [stat]);
 
-  const habits = React.useMemo(() => {
-    const ok = history.filter((h) => h.status !== "failed" && h.polished_text);
-    const hours = new Array<number>(24).fill(0);
-    let all = 0;
-    for (const item of ok) {
-      const at = new Date(item.created_at);
-      if (!Number.isNaN(at.getTime())) hours[at.getHours()] += 1;
-      all += Array.from(item.polished_text).length;
-    }
-    const max = Math.max(0, ...hours);
-    return {
-      hours,
-      peak: max > 0 ? hours.indexOf(max) : null,
-      avg: ok.length ? Math.round(all / ok.length) : 0,
-    };
-  }, [history]);
+  // From daily stats only, so clearing or pruning history doesn't change them.
+  const habits = React.useMemo(
+    () => ({
+      ...hourlyTotals(dailyStats),
+      avg: totals.count > 0 ? Math.round(totals.chars / totals.count) : 0,
+    }),
+    [dailyStats, totals]
+  );
 
+  const months = React.useMemo(() => {
+    const list = monthlyTotals(dailyStats, new Date());
+    const now = list[list.length - 1];
+    return { list, thisMonth: now.chars };
+  }, [dailyStats]);
+  const dailyAvg = totals.activeDays > 0 ? Math.round(totals.chars / totals.activeDays) : 0;
+
+  const [range, setRange] = React.useState<"week" | "all">("week");
   const [weekHover, setWeekHover] = React.useState<number | null>(null);
+  const [monthHover, setMonthHover] = React.useState<number | null>(null);
   const [hourHover, setHourHover] = React.useState<number | null>(null);
   const [gameOpen, setGameOpen] = React.useState(false);
   const hovered = weekHover !== null ? week.days[weekHover] : null;
-  const today = new Date();
+  const hoveredMonth = monthHover !== null ? months.list[monthHover] : null;
+  const pickRange = (next: "week" | "all") => {
+    setRange(next);
+    setWeekHover(null);
+    setMonthHover(null);
+  };
   const maxRate = Math.max(effectiveTypingCpm, totals.wpm, 1);
 
   return (
     <div className="flex min-h-full flex-col">
-      <div className="flex h-8 items-center justify-between">
+      <div className="flex h-8 items-center">
         <h1 className="text-xl font-semibold tracking-[-0.01em]">使用统计</h1>
-        <span className="meta">
-          {today.getFullYear()}.{String(today.getMonth() + 1).padStart(2, "0")}.{String(today.getDate()).padStart(2, "0")} ·{" "}
-          {["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][today.getDay()]}
-        </span>
       </div>
 
       <div className="mt-3.5 grid flex-1 grid-cols-4 gap-2 [grid-template-rows:repeat(3,minmax(150px,1fr))]">
         {/* Last seven days */}
         <Tile
           className="col-span-2 row-span-2"
-          label="最近七天"
+          label={
+            <span className="inline-flex items-center gap-2.5">
+              {(["week", "all"] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => pickRange(r)}
+                  aria-pressed={range === r}
+                  className={cn(
+                    "cursor-default transition-colors",
+                    range === r ? "text-ink" : "text-ink-3 hover:text-ink-2"
+                  )}
+                >
+                  {r === "week" ? "最近七天" : "全部"}
+                </button>
+              ))}
+            </span>
+          }
           aside={
-            hovered ? (
+            range === "all" ? (
+              hoveredMonth ? (
+                <span className="inline-flex items-baseline gap-1.5 text-[11px] font-normal text-ink-2">
+                  <span>
+                    {hoveredMonth.year}年{hoveredMonth.month}月
+                  </span>
+                  <span className="text-ink-4">·</span>
+                  <span>
+                    <span className="font-mono font-medium text-ink">{fmt(hoveredMonth.chars)}</span> 字
+                  </span>
+                  <span>
+                    <span className="font-mono font-medium text-ink">{fmt(hoveredMonth.count)}</span> 次
+                  </span>
+                </span>
+              ) : null
+            ) : hovered ? (
               <span className="inline-flex items-baseline gap-1.5 text-[11px] font-normal text-ink-2">
                 <span>{hovered.label}</span>
                 <span className="font-mono text-ink-3">{hovered.date}</span>
@@ -163,41 +197,90 @@ export function DashboardView({
             ) : null
           }
         >
-          <Readout size="xl" value={fmt(week.total)} unit="字" className="mt-4" />
-          <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
-            <span className="inline-flex items-baseline gap-1">
-              <MathTex tex="\Delta_{\text{今日}}" className="text-ink-3" />
-              <span className="font-mono font-medium text-ink">+{fmt(week.today)}</span>
-              <span className="text-ink-3">字</span>
-            </span>
-            {week.change !== null ? (
-              <span className="inline-flex items-baseline gap-1">
-                <MathTex tex="\Delta_{\text{周}}" className="text-ink-3" />
-                <span className="font-mono text-ink-2">
-                  {week.change >= 0 ? "+" : "−"}
-                  {Math.abs(week.change)}%
+          {range === "all" ? (
+            <>
+              <Readout size="xl" value={fmt(totals.chars)} unit="字" className="mt-4" />
+              <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
+                <span className="inline-flex items-baseline gap-1">
+                  <MathTex tex="\Delta_{\text{本月}}" className="text-ink-3" />
+                  <span className="font-mono font-medium text-ink">+{fmt(months.thisMonth)}</span>
+                  <span className="text-ink-3">字</span>
                 </span>
-              </span>
-            ) : null}
-          </div>
-          <div className="mt-auto pt-4">
-            <Bars
-              data={week.days.map((d) => d.chars)}
-              highlight={6}
-              height={110}
-              labels
-              gapRatio={0.45}
-              hovered={weekHover}
-              onHover={setWeekHover}
-            />
-            <div className="mt-1.5 grid grid-cols-7 text-center">
-              {week.days.map((d, i) => (
-                <span key={d.date} className={cn("text-[11px]", i === 6 ? "font-medium text-acc" : "text-ink-3")}>
-                  {d.short}
+                <span className="inline-flex items-baseline gap-1">
+                  <MathTex tex="\bar{x}_{\text{日}}" className="text-ink-3" />
+                  <span className="font-mono text-ink-2">{fmt(dailyAvg)}</span>
+                  <span className="text-ink-3">字</span>
                 </span>
-              ))}
-            </div>
-          </div>
+              </div>
+              <div className="mt-auto pt-4">
+                <Bars
+                  key="all"
+                  data={months.list.map((m) => m.chars)}
+                  highlight={months.list.length - 1}
+                  height={110}
+                  labels
+                  gapRatio={0.45}
+                  hovered={monthHover}
+                  onHover={setMonthHover}
+                />
+                <div
+                  className="mt-1.5 grid text-center"
+                  style={{ gridTemplateColumns: `repeat(${months.list.length}, minmax(0, 1fr))` }}
+                >
+                  {months.list.map((m, i) => (
+                    <span
+                      key={m.key}
+                      className={cn(
+                        "text-[11px]",
+                        i === months.list.length - 1 ? "font-medium text-acc" : "text-ink-3"
+                      )}
+                    >
+                      {m.month}月
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <Readout size="xl" value={fmt(week.total)} unit="字" className="mt-4" />
+              <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
+                <span className="inline-flex items-baseline gap-1">
+                  <MathTex tex="\Delta_{\text{今日}}" className="text-ink-3" />
+                  <span className="font-mono font-medium text-ink">+{fmt(week.today)}</span>
+                  <span className="text-ink-3">字</span>
+                </span>
+                {week.change !== null ? (
+                  <span className="inline-flex items-baseline gap-1">
+                    <MathTex tex="\Delta_{\text{周}}" className="text-ink-3" />
+                    <span className="font-mono text-ink-2">
+                      {week.change >= 0 ? "+" : "−"}
+                      {Math.abs(week.change)}%
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-auto pt-4">
+                <Bars
+                  key="week"
+                  data={week.days.map((d) => d.chars)}
+                  highlight={6}
+                  height={110}
+                  labels
+                  gapRatio={0.45}
+                  hovered={weekHover}
+                  onHover={setWeekHover}
+                />
+                <div className="mt-1.5 grid grid-cols-7 text-center">
+                  {week.days.map((d, i) => (
+                    <span key={d.date} className={cn("text-[11px]", i === 6 ? "font-medium text-acc" : "text-ink-3")}>
+                      {d.short}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </Tile>
 
         <Tile label="听写次数">

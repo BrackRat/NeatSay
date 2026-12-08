@@ -11,7 +11,7 @@ mod styles;
 mod updater;
 
 use audio::{list_input_devices, AudioRecorder};
-use chrono::{Local, Utc};
+use chrono::{Local, Timelike, Utc};
 use models::{
     AppConfig, BackupBundle, BootstrapState, DailyStat, HistoryItem, OverlayPayload, OverlayState,
     PolishStyle, ProviderId, RecordStatus,
@@ -28,7 +28,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use style_select::{AppIdentity, DictationStyle};
 use storage::{
-    backfill_stats_from_history, prune_history_by_retention, record_daily_stat, Storage,
+    backfill_hours_from_history, backfill_stats_from_history, prune_history_by_retention,
+    record_daily_stat, Storage,
 };
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -1723,11 +1724,12 @@ fn save_interrupted_dictation(
 }
 
 fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, item: &HistoryItem) {
-    let today_key = Local::now().format("%Y-%m-%d").to_string();
+    let now = Local::now();
+    let today_key = now.format("%Y-%m-%d").to_string();
     let chars = item.polished_text.chars().count() as u64;
     let snapshot = {
         let mut stats = state.daily_stats.lock().unwrap();
-        record_daily_stat(&mut stats, &today_key, chars, item.duration_ms);
+        record_daily_stat(&mut stats, &today_key, now.hour(), chars, item.duration_ms);
         let _ = state.storage.save_daily_stats(&stats);
         stats.clone()
     };
@@ -1936,6 +1938,8 @@ pub fn run() {
             let mut daily_stats = storage.load_daily_stats();
             if daily_stats.is_empty() && !history.is_empty() {
                 daily_stats = backfill_stats_from_history(&history);
+                let _ = storage.save_daily_stats(&daily_stats);
+            } else if backfill_hours_from_history(&mut daily_stats, &history) {
                 let _ = storage.save_daily_stats(&daily_stats);
             }
             apply_history_retention(&storage, &mut history, config.history_retention_days);
