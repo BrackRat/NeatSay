@@ -41,6 +41,12 @@ const fromEnv = loadPrivateKey({ NEATSAY_SIGNING_KEY: FIXED_PEM.replace(/\n/g, "
 assert(fromEnv.source === "NEATSAY_SIGNING_KEY", "env content wins");
 assert(publicFromPrivate(fromEnv.pem) === fixedPub, "env PEM (CRLF) usable");
 
+// Password fields in 1Password store the PEM on one line (line breaks become spaces).
+const oneLine = FIXED_PEM.trim().replace(/\n/g, " ");
+assert(publicFromPrivate(loadPrivateKey({ NEATSAY_SIGNING_KEY: oneLine }, noFile).pem) === fixedPub, "one-line PEM usable");
+const noSpaces = FIXED_PEM.trim().replace(/\n/g, "");
+assert(publicFromPrivate(loadPrivateKey({ NEATSAY_SIGNING_KEY: noSpaces }, noFile).pem) === fixedPub, "PEM without separators usable");
+
 const files = { exists: (p) => p === "C:/k/custom.key", read: () => FIXED_PEM };
 const fromPath = loadPrivateKey({ NEATSAY_SIGNING_KEY_PATH: "C:/k/custom.key" }, files);
 assert(fromPath.source === "C:/k/custom.key" && publicFromPrivate(fromPath.pem) === fixedPub, "path override read");

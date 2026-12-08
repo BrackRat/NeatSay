@@ -12,6 +12,15 @@ export function keyPath(env = process.env) {
   return env.NEATSAY_SIGNING_KEY_PATH || defaultKeyPath();
 }
 
+/** Rebuilds a PEM whose line breaks were lost or turned into spaces (1Password password fields). */
+function normalizePem(text) {
+  const m = text.match(/^(-----BEGIN [A-Z ]+-----)([\s\S]*?)(-----END [A-Z ]+-----)$/);
+  if (!m) return `${text.replace(/\r\n/g, "\n")}\n`;
+  const body = m[2].replace(/\s+/g, "");
+  const lines = body.match(/.{1,64}/g) ?? [];
+  return [m[1], ...lines, m[3], ""].join("\n");
+}
+
 const realFs = { exists: fs.existsSync, read: (p) => fs.readFileSync(p, "utf8") };
 
 /**
@@ -29,7 +38,7 @@ export function loadPrivateKey(env = process.env, files = realFs) {
     if (!text.startsWith("-----BEGIN")) {
       throw new Error("NEATSAY_SIGNING_KEY 应是 PEM 私钥内容（文件路径请用 NEATSAY_SIGNING_KEY_PATH）");
     }
-    return { pem: `${text.replace(/\r\n/g, "\n")}\n`, source: "NEATSAY_SIGNING_KEY" };
+    return { pem: normalizePem(text), source: "NEATSAY_SIGNING_KEY" };
   }
   const file = keyPath(env);
   if (!files.exists(file)) {
