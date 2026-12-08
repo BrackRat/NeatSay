@@ -1,8 +1,8 @@
 import type { Release, ReleaseNotes, UpdateStatus } from "./types.ts";
 
+/** A newer version exists; transient phases (checking, a failed check) don't hide it. */
 export function hasUpdateBadge(s: UpdateStatus | null): boolean {
-  if (!s || s.latest_version === null) return false;
-  return s.phase === "available" || s.phase === "downloading" || s.phase === "ready";
+  return Boolean(s && s.latest_version !== null);
 }
 
 export function statusLine(s: UpdateStatus): string {
@@ -23,8 +23,8 @@ export function statusLine(s: UpdateStatus): string {
 }
 
 export function primaryAction(s: UpdateStatus): "check" | "install" | null {
-  if (s.phase === "available" || s.phase === "ready") return "install";
   if (s.phase === "downloading" || s.phase === "checking") return null;
+  if (s.latest_version !== null) return "install";
   return "check";
 }
 

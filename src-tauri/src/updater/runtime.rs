@@ -77,13 +77,45 @@ pub fn status_after_check(current: &str, m: &Manifest) -> (Option<String>, Updat
 /// A failed background check keeps what the user already sees; only a check
 /// the user asked for shows the error.
 pub fn background_error_phase(prev: UpdatePhase, user_initiated: bool) -> UpdatePhase {
-    if user_initiated {
+    let known_update = matches!(prev, UpdatePhase::Available | UpdatePhase::Ready);
+    if user_initiated && !known_update {
         UpdatePhase::Error
     } else if prev == UpdatePhase::Checking {
         UpdatePhase::Idle
     } else {
         prev
     }
+}
+
+/// Release builds always update; debug builds (pnpm tauri dev shares the
+/// installed app's data dir) only when pointed at a test manifest.
+pub fn updates_enabled(debug: bool, url_override: bool) -> bool {
+    !debug || url_override
+}
+
+pub fn updates_active() -> bool {
+    let url_override = std::env::var("NEATSAY_UPDATE_URL").is_ok_and(|v| !v.trim().is_empty());
+    updates_enabled(cfg!(debug_assertions), url_override)
+}
+
+/// A downloaded exe counts only if it is the version the manifest calls latest.
+pub fn ready_matches_latest(ready: &Option<(String, PathBuf)>, latest: Option<&str>) -> bool {
+    matches!((ready, latest), (Some((v, _)), Some(l)) if v == l)
+}
+
+/// Writes via a temporary file and a rename, so a crash never leaves a
+/// truncated file under the final name.
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".part");
+    let tmp = path.with_file_name(tmp_name);
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
 }
 
 // ---- state --------------------------------------------------------------
@@ -241,10 +273,11 @@ pub async fn check_now(app: &AppHandle, user_initiated: bool) -> UpdateStatus {
             let _ = std::fs::write(json_path, &bytes);
             let _ = std::fs::write(sig_path, &sig);
             let (latest, mut phase) = status_after_check(CURRENT_VERSION, &m);
-            let ready_matches = matches!(
-                (&*state.ready_exe.lock().unwrap(), &latest),
-                (Some((rv, p)), Some(l)) if rv == l && p.is_file()
-            );
+            let ready_matches = {
+                let ready = state.ready_exe.lock().unwrap();
+                ready_matches_latest(&ready, latest.as_deref())
+                    && ready.as_ref().is_some_and(|(_, p)| p.is_file())
+            };
             if ready_matches {
                 phase = UpdatePhase::Ready;
             }
@@ -352,11 +385,14 @@ async fn download_and_verify(
     }
     std::fs::write(br_path, &buf).map_err(|e| format!("无法保存更新包: {e}"))?;
     let exe = verify_and_decode(&buf, &release.payload)?;
-    std::fs::write(exe_path, exe).map_err(|e| format!("无法保存更新: {e}"))?;
+    write_atomic(exe_path, &exe).map_err(|e| format!("无法保存更新: {e}"))?;
     Ok(())
 }
 
 pub fn spawn_update_loop(app: AppHandle) {
+    if !updates_active() {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
@@ -436,6 +472,44 @@ mod tests {
         assert_eq!(background_error_phase(UpdatePhase::Ready, false), UpdatePhase::Ready);
         assert_eq!(background_error_phase(UpdatePhase::Checking, false), UpdatePhase::Idle);
         assert_eq!(background_error_phase(UpdatePhase::Idle, true), UpdatePhase::Error);
+    }
+
+    #[test]
+    fn manual_check_failure_keeps_known_update() {
+        // A failed manual check must not hide an update that is already known.
+        assert_eq!(background_error_phase(UpdatePhase::Ready, true), UpdatePhase::Ready);
+        assert_eq!(background_error_phase(UpdatePhase::Available, true), UpdatePhase::Available);
+        assert_eq!(background_error_phase(UpdatePhase::Checking, true), UpdatePhase::Error);
+    }
+
+    #[test]
+    fn write_atomic_leaves_no_partial_file() {
+        let dir = std::env::temp_dir().join(format!("neatsay-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("0.3.0.exe");
+        write_atomic(&target, b"payload").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"payload");
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 1, "only the final file remains: {names:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn updates_disabled_in_debug_without_override() {
+        assert!(updates_enabled(false, false));
+        assert!(updates_enabled(false, true));
+        assert!(!updates_enabled(true, false));
+        assert!(updates_enabled(true, true));
+    }
+
+    #[test]
+    fn ready_exe_only_counts_for_latest() {
+        let ready = Some(("0.3.0".to_string(), std::path::PathBuf::from("x")));
+        assert!(ready_matches_latest(&ready, Some("0.3.0")));
+        assert!(!ready_matches_latest(&ready, Some("0.4.0")));
+        assert!(!ready_matches_latest(&ready, None));
+        assert!(!ready_matches_latest(&None, Some("0.3.0")));
     }
 
     #[test]

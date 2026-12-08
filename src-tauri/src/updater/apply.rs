@@ -63,6 +63,19 @@ pub fn swap_exe(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts the original exe back after a swap whose relaunch must not happen.
+pub fn undo_swap(current_exe: &Path) -> Result<(), String> {
+    let old = old_exe_path(current_exe);
+    std::fs::remove_file(current_exe).map_err(|e| format!("无法移除新版本: {e}"))?;
+    std::fs::rename(&old, current_exe).map_err(|e| format!("无法恢复原程序: {e}"))
+}
+
+/// Whether a failed apply is shown in the About page: always when the user
+/// asked for it, otherwise once auto-apply gives up.
+pub fn apply_error_visible(failures: u32, user_initiated: bool) -> bool {
+    user_initiated || failures >= MAX_APPLY_FAILURES
+}
+
 /// After a successful start: drop the backup exe and update files for this
 /// version or older. The cached manifest stays.
 pub fn cleanup_after_update(current_exe: &Path, updates_dir: &Path, current_version: &str) {
@@ -118,13 +131,11 @@ pub fn apply_update(app: &AppHandle, relaunch_visible: bool) -> Result<(), Strin
         super::runtime::log(&state, &format!("apply {version} failed: {e}"));
         return Err(e);
     }
-    #[cfg(windows)]
-    {
-        let size = std::fs::metadata(&current_exe).map(|m| m.len()).unwrap_or(0);
-        let _ = crate::install_ops::update_registry_version(&version, size);
+    // The copy takes a moment; a dictation started meanwhile must not be cut off.
+    if is_busy(app) {
+        undo_swap(&current_exe)?;
+        return Err("正在听写，请稍后再试".to_string());
     }
-    super::runtime::log(&state, &format!("applied {version}, relaunching"));
-
     let mut cmd = std::process::Command::new(&current_exe);
     cmd.arg("--wait-pid").arg(std::process::id().to_string());
     if !relaunch_visible {
@@ -134,15 +145,26 @@ pub fn apply_update(app: &AppHandle, relaunch_visible: bool) -> Result<(), Strin
         cmd.current_dir(dir);
     }
     if let Err(e) = cmd.spawn() {
-        // The new exe is already in place; it takes over on the next start.
-        super::runtime::log(&state, &format!("relaunch failed: {e}"));
+        // Never leave an exe on disk that would not start: put the old one back.
+        let restored = undo_swap(&current_exe);
+        state.failures.fetch_add(1, Ordering::SeqCst);
+        super::runtime::log(&state, &format!("relaunch {version} failed: {e}; restored: {restored:?}"));
         return Err(format!("无法启动新版本: {e}"));
     }
+    #[cfg(windows)]
+    {
+        let size = std::fs::metadata(&current_exe).map(|m| m.len()).unwrap_or(0);
+        let _ = crate::install_ops::update_registry_version(&version, size);
+    }
+    super::runtime::log(&state, &format!("applied {version}, relaunching"));
     app.exit(0);
     Ok(())
 }
 
 pub fn spawn_apply_loop(app: AppHandle) {
+    if !super::runtime::updates_active() {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(APPLY_CHECK_INTERVAL).await;
@@ -159,7 +181,11 @@ pub fn spawn_apply_loop(app: AppHandle) {
                 failures: state.failures.load(Ordering::SeqCst),
             };
             if should_auto_apply(&conditions, idle_threshold_ms()) {
-                let _ = apply_update(&app, false);
+                if let Err(e) = apply_update(&app, false) {
+                    if apply_error_visible(state.failures.load(Ordering::SeqCst), false) {
+                        super::runtime::set_status(&app, |s| s.error = Some(e));
+                    }
+                }
             }
         }
     });
@@ -168,7 +194,12 @@ pub fn spawn_apply_loop(app: AppHandle) {
 /// "立即更新": download if needed, then apply right away.
 #[tauri::command]
 pub async fn install_update_now(app: AppHandle) -> Result<(), String> {
-    let ready = app.state::<UpdaterState>().ready_exe.lock().unwrap().is_some();
+    let ready = {
+        let state = app.state::<UpdaterState>();
+        let latest = state.manifest.lock().unwrap().as_ref().map(|m| m.latest.clone());
+        let ready_exe = state.ready_exe.lock().unwrap();
+        super::runtime::ready_matches_latest(&ready_exe, latest.as_deref())
+    };
     if !ready {
         if app.state::<UpdaterState>().manifest.lock().unwrap().is_none() {
             super::runtime::check_now(&app, true).await;
@@ -186,6 +217,9 @@ pub async fn install_update_now(app: AppHandle) -> Result<(), String> {
 
 /// Startup half of the relaunch: remove what the previous version left behind.
 pub fn cleanup_on_start(app: &AppHandle) {
+    if !super::runtime::updates_active() {
+        return;
+    }
     let state = app.state::<UpdaterState>();
     if let Ok(exe) = std::env::current_exe() {
         cleanup_after_update(&exe, &state.dir, CURRENT_VERSION);
@@ -249,6 +283,28 @@ mod tests {
         swap_exe(&exe, &new).unwrap();
         assert_eq!(fs::read_to_string(&exe).unwrap(), "newer");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn undo_swap_restores_original() {
+        let root = temp_dir("undo");
+        let exe = root.join("neatsay.exe");
+        let new = root.join("0.3.0.exe");
+        fs::write(&exe, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        swap_exe(&exe, &new).unwrap();
+        undo_swap(&exe).unwrap();
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
+        assert!(!old_exe_path(&exe).exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn apply_errors_surface_for_user_or_after_max_failures() {
+        assert!(apply_error_visible(1, true));
+        assert!(!apply_error_visible(1, false));
+        assert!(!apply_error_visible(2, false));
+        assert!(apply_error_visible(3, false));
     }
 
     #[test]

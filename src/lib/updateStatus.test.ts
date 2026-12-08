@@ -26,6 +26,9 @@ assert(hasUpdateBadge(s({ latest_version: "0.3.0", phase: "available" })), "badg
 assert(hasUpdateBadge(s({ latest_version: "0.3.0", phase: "ready" })), "badge when ready");
 assert(hasUpdateBadge(s({ latest_version: "0.3.0", phase: "downloading", progress: 10 })), "badge when downloading");
 assert(!hasUpdateBadge(s({})), "no badge when idle");
+assert(hasUpdateBadge(s({ latest_version: "0.3.0", phase: "checking" })), "badge stays during a background check");
+assert(hasUpdateBadge(s({ latest_version: "0.3.0", phase: "error", error: "x" })), "badge stays after a failed check");
+assert(primaryAction(s({ latest_version: "0.3.0", phase: "error", error: "x" })) === "install", "install stays after a failed check");
 assert(!hasUpdateBadge(null), "no badge without status");
 assert(!hasUpdateBadge(s({ latest_version: null, phase: "error", error: "x" })), "no badge on error without update");
 
@@ -36,8 +39,8 @@ assert(statusLine(s({ phase: "downloading", progress: 45 })) === "正在下载 4
 assert(statusLine(s({ phase: "ready", latest_version: "0.3.0" })) === "已就绪，将在闲置时更新", "ready line");
 assert(statusLine(s({ phase: "error", error: "网络请求失败" })) === "检查失败：网络请求失败", "error line");
 
-assert(primaryAction(s({ phase: "available" })) === "install", "install when available");
-assert(primaryAction(s({ phase: "ready" })) === "install", "install when ready");
+assert(primaryAction(s({ phase: "available", latest_version: "0.3.0" })) === "install", "install when available");
+assert(primaryAction(s({ phase: "ready", latest_version: "0.3.0" })) === "install", "install when ready");
 assert(primaryAction(s({ phase: "downloading" })) === null, "disabled while downloading");
 assert(primaryAction(s({ phase: "checking" })) === null, "disabled while checking");
 assert(primaryAction(s({ phase: "idle" })) === "check", "check when idle");

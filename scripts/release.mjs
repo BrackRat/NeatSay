@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, draftFromCommits, parseChangelog } from "./release/changelog.mjs";
+import { parsePorcelain, publishBlockers, releaseGitCommands } from "./release/publish.mjs";
 import { KEY_PATH, generateKeyPair, publicFromPrivate, signBytes, verifyBytes } from "./release/sign.mjs";
 import { bumpLevel, nextVersion, parseSemver, setVersionInFiles, VERSION_FILES } from "./release/version.mjs";
 
@@ -176,24 +177,64 @@ async function publish(flags) {
   const changelogFile = path.join(CHANGELOG_DIR, `${version}.md`);
   if (!fs.existsSync(changelogFile)) fail(`找不到 changelog/${version}.md，请先运行 pnpm release prepare`);
   const notesByVersion = readAllChangelogs();
+  const changelogRel = path.relative(ROOT, changelogFile).replaceAll("\\", "/");
+  const releaseFiles = [...VERSION_FILES, "src-tauri/Cargo.lock", "src-installer/Cargo.lock", changelogRel];
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
+  const payloadKey = `v/${version}/neatsay.exe.br`;
+  const setupName = `NeatSay_${version}_x64-setup.exe`;
+  const setupFile = path.join(BUNDLE_DIR, setupName);
+  const date = new Date().toISOString().slice(0, 10);
+
+  // Every check runs before anything is built, committed or uploaded, so a
+  // failure leaves nothing to undo.
+  const live = await fetchLiveManifest(dryRun);
+  const tagExists = (() => {
+    try {
+      git(["rev-parse", "-q", "--verify", `refs/tags/v${version}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  const dirtyFiles = parsePorcelain(
+    execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: ROOT, encoding: "utf8" })
+  );
+  const blockers = publishBlockers({
+    version,
+    tagExists,
+    liveVersions: (live?.releases ?? []).map((r) => r.version),
+    dirtyFiles,
+    allowedFiles: releaseFiles,
+  });
+  if (!dryRun && branch !== "main") blockers.push(`请在 main 分支上发版（当前：${branch}）`);
+  if (blockers.length) fail(blockers.join("\n  "));
+  const placeholder = { url: `${BASE_URL}/${payloadKey}`, size: 0, sha256: "" };
+  try {
+    buildManifest(notesByVersion, live, { version, date, payload: placeholder });
+  } catch (e) {
+    fail(e.message);
+  }
+  if (!dryRun) {
+    try {
+      execSync("pnpm exec wrangler whoami", { cwd: ROOT, stdio: "pipe" });
+    } catch {
+      fail("wrangler 未登录：请先运行 pnpm exec wrangler login");
+    }
+  }
 
   if (!dryRun) {
-    if (git(["rev-parse", "--abbrev-ref", "HEAD"]) !== "main") fail("请在 main 分支上发版");
-    // Build before committing, so a failed build leaves no release commit or tag behind.
     run("node scripts/build-installer.mjs");
-    git(["add", ...VERSION_FILES, "src-tauri/Cargo.lock", "src-installer/Cargo.lock", path.relative(ROOT, changelogFile)]);
+    const cmds = releaseGitCommands(version, branch);
+    git(["add", ...releaseFiles]);
     git(["commit", "-m", `chore(release): v${version}`]);
-    git(["tag", `v${version}`]);
+    git(cmds.tag);
   }
   if (!fs.existsSync(PAYLOAD)) fail(`找不到更新包：${PAYLOAD}`);
 
   const payloadBytes = fs.readFileSync(PAYLOAD);
-  const payloadKey = `v/${version}/neatsay.exe.br`;
-  const setupName = `NeatSay_${version}_x64-setup.exe`;
-  const setupFile = path.join(BUNDLE_DIR, setupName);
-  const manifest = buildManifest(notesByVersion, await fetchLiveManifest(dryRun), {
+  const manifest = buildManifest(notesByVersion, live, {
     version,
-    date: new Date().toISOString().slice(0, 10),
+    date,
     payload: {
       url: `${BASE_URL}/${payloadKey}`,
       size: payloadBytes.length,
@@ -220,7 +261,7 @@ async function publish(flags) {
   upload("releases.json.sig", sigFile, "text/plain", SHORT_CACHE);
   upload("releases.json", manifestFile, "application/json", SHORT_CACHE);
 
-  run("git push origin main --follow-tags");
+  git(releaseGitCommands(version, branch).push);
   console.log(`\n✓ v${version} 已发布`);
 }
 
