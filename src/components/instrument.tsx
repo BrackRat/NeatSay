@@ -5,8 +5,8 @@
  */
 import * as React from "react";
 import katex from "katex";
-import { useCountUp } from "@/lib/countUp";
-import { intDigits, rollColumns } from "@/lib/rollingDigits";
+import { useTweenedTurns } from "@/lib/countUp";
+import { rollColumns, wheelTurns } from "@/lib/rollingDigits";
 import { cn } from "@/lib/utils";
 
 /* ---------------- Numbers ---------------- */
@@ -203,9 +203,9 @@ export function Odometer({ text, className }: { text: string; className?: string
 }
 
 /**
- * A counter that counts through every value on mechanical wheels: the units
- * wheel spins, higher wheels turn over on each carry, new leading digits grow in.
- * Fast wheels blur slightly so the spin reads as motion, then land crisp.
+ * A counter on mechanical wheels: on a new value every digit spins from its old
+ * figure to its new one (the units many turns, high places a step or two), all
+ * landing together; new leading digits grow in. Fast wheels blur, then land crisp.
  */
 export function RollingNumber({
   value,
@@ -216,14 +216,13 @@ export function RollingNumber({
   decimals?: number;
   className?: string;
 }) {
-  const shown = useCountUp(value);
-  const prevRef = React.useRef(shown);
+  const turns = useTweenedTurns(wheelTurns(value, decimals));
+  const prevRef = React.useRef(turns);
   const prev = prevRef.current;
   React.useEffect(() => {
-    prevRef.current = shown;
+    prevRef.current = turns;
   });
-  const cols = rollColumns(shown, decimals, intDigits(Math.max(value, shown)));
-  const step = Math.abs(shown - prev) * 10 ** decimals;
+  const cols = rollColumns(turns, decimals);
   const label = decimals > 0 ? value.toFixed(decimals) : fmt(value);
   const grow = (on: number): React.CSSProperties | undefined =>
     on >= 1 ? undefined : { width: `${on}ch`, opacity: on };
@@ -239,11 +238,11 @@ export function RollingNumber({
           ) : null;
         }
         if (c.on <= 0) return null;
-        const place = Number(c.key.slice(1));
-        const speed = step / 10 ** place;
-        const blur = Math.min(1.1, speed * 0.12);
+        // Digits per frame: a wheel spinning past several figures blurs; a stepping one stays sharp.
+        const speed = Math.abs((turns[c.place] ?? 0) - (prev[c.place] ?? 0));
+        const blur = Math.min(1, Math.max(0, speed - 0.5) * 0.4);
         return (
-          <span key={c.key} className="d" aria-hidden="true" style={grow(c.on)}>
+          <span key={`d${c.place}`} className="d" aria-hidden="true" style={grow(c.on)}>
             <i
               style={{
                 transform: `translateY(${(-c.pos / 11) * 100}%)`,

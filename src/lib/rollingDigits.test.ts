@@ -1,44 +1,48 @@
-import { intDigits, rollColumns } from "./rollingDigits.ts";
-
-/** The digit column at place `p` (0 = units). */
-function col(value: number, decimals: number, width: number, p: number) {
-  const c = rollColumns(value, decimals, width).find((c) => c.key === `d${p}`);
-  if (!c || c.kind !== "digit") throw new Error(`no column d${p}`);
-  return c;
-}
+import { countFrame } from "./countUp.ts";
+import { intDigits, rollColumns, wheelTurns } from "./rollingDigits.ts";
 
 function check(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
 }
 
-/** What the counter reads when every column is at rest. */
-function read(value: number, decimals: number, width: number): string {
-  return rollColumns(value, decimals, width)
+/** What the counter reads when every wheel is at rest. */
+function read(turns: number[], decimals: number): string {
+  return rollColumns(turns, decimals)
     .filter((c) => c.on > 0)
     .map((c) => (c.kind === "sep" ? c.ch : String(Math.round(c.pos) % 10)))
     .join("");
 }
 
+/** Wheels tweened `frac` of the way from one value to another, as the hook does. */
+function between(from: number, to: number, decimals: number, frac: number): number[] {
+  const a = wheelTurns(from, decimals);
+  const b = wheelTurns(to, decimals);
+  const n = Math.max(a.length, b.length);
+  return Array.from({ length: n }, (_, p) => (a[p] ?? 0) + ((b[p] ?? 0) - (a[p] ?? 0)) * frac);
+}
+
 check(intDigits(0) === 1 && intDigits(9) === 1 && intDigits(10) === 2 && intDigits(1000) === 4, "intDigits");
+check(wheelTurns(54596, 0).join() === "54596,5459,545,54,5", "turns per place");
 
-check(read(306, 0, 4) === "306", "306 in a 4-wide counter hides the leading column");
-check(read(1000, 0, 4) === "1,000", "1000 with grouping");
-check(read(2051, 0, 4) === "2,051", "2051 with grouping");
-check(read(1.6, 1, 1) === "1.6", "one decimal");
-check(read(12.3, 1, 2) === "12.3", "two int digits and a decimal");
+check(read(wheelTurns(306, 0), 0) === "306", "306");
+check(read(wheelTurns(1000, 0), 0) === "1,000", "1000 with grouping");
+check(read(wheelTurns(54596, 0), 0) === "54,596", "54596 with grouping");
+check(read(wheelTurns(1.6, 1), 1) === "1.6", "one decimal");
+check(read(wheelTurns(12.3, 1), 1) === "12.3", "two int digits and a decimal");
 
-// Units wheel is continuous; tens wheel only moves during the last unit before a carry.
-const units = col(306.5, 0, 3, 0);
-const tens = col(306.5, 0, 3, 1);
-check(Math.abs(units.pos - 6.5) < 1e-9, "units halfway between 6 and 7");
-check(tens.pos === 0, "tens still at rest");
-const carrying = col(309.5, 0, 3, 1);
-check(Math.abs(carrying.pos - 0.5) < 1e-9, "tens halfway into its carry");
-const hundreds = col(399.5, 0, 3, 2);
-check(Math.abs(hundreds.pos - 3.5) < 1e-9, "hundreds carries with the units");
+// Switching 3,287 → 54,596: every wheel, high places included, is between figures mid-roll.
+const mid = rollColumns(between(3287, 54596, 0, 0.5), 0).filter((c) => c.kind === "digit");
+for (const c of mid) {
+  check(c.kind === "digit" && Math.abs(c.pos - Math.round(c.pos)) > 1e-6, `place ${c.kind === "digit" ? c.place : "?"} rolls`);
+}
+// The new ten-thousands wheel grows in as it leaves 0.
+const lead = rollColumns(between(3287, 54596, 0, 0.1), 0)[0];
+check(lead.kind === "digit" && lead.place === 4 && lead.on > 0 && lead.on < 1, "leading wheel grows in");
 
-// A new leading column grows in during the carry that reaches it.
-const lead = col(999.5, 0, 4, 3);
-check(Math.abs(lead.on - 0.5) < 1e-9 && Math.abs(lead.pos - 0.5) < 1e-9, "thousands rolls and grows in");
+// Counting down collapses the leading wheel again.
+check(read(between(54596, 3287, 0, 1), 0) === "3,287", "counts down to 3,287");
+
+// The shared ease lands exactly on the target.
+check(countFrame(306, 1000, 5000) === 1000, "ease lands on target");
 
 console.log("rollingDigits ok");
