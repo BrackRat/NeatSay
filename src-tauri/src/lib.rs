@@ -1832,6 +1832,12 @@ pub fn run() {
         return;
     }
 
+    // Relaunched by a self-update: let the old process exit (and release the
+    // single-instance lock) before starting.
+    if let Some(pid) = updater::apply::parse_wait_pid(std::env::args()) {
+        platform::wait_for_pid_exit(pid, 10_000);
+    }
+
     tauri::Builder::default()
         // Must be registered first: a second launch just surfaces the running window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -2062,6 +2068,10 @@ pub fn run() {
                 }
             });
 
+            // Started fine: drop what the previous version left behind.
+            updater::apply::cleanup_on_start(app.handle());
+            updater::apply::spawn_apply_loop(app.handle().clone());
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2098,6 +2108,7 @@ pub fn run() {
             updater::runtime::check_for_updates,
             updater::runtime::get_release_notes,
             updater::runtime::ack_whats_new,
+            updater::apply::install_update_now,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NeatSay");

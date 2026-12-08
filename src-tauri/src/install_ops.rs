@@ -438,6 +438,20 @@ pub fn create_shortcut(
     Ok(())
 }
 
+/// After a self-update: refresh the version shown in "Apps & features".
+/// Does nothing when NeatSay was not installed by the setup program.
+pub fn update_registry_version(version: &str, exe_bytes: u64) -> Result<(), String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey_with_flags(UNINSTALL_REG_KEY, KEY_WRITE) else {
+        return Ok(());
+    };
+    key.set_value("DisplayVersion", &version)
+        .map_err(|e| format!("写入 DisplayVersion 失败: {e}"))?;
+    key.set_value("EstimatedSize", &((exe_bytes / 1024) as u32))
+        .map_err(|e| format!("写入 EstimatedSize 失败: {e}"))?;
+    Ok(())
+}
+
 pub fn write_uninstall_registry(
     inst_dir: &Path,
     version: &str,

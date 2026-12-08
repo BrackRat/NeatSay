@@ -139,7 +139,7 @@ impl UpdaterState {
     }
 }
 
-fn log(state: &UpdaterState, msg: &str) {
+pub fn log(state: &UpdaterState, msg: &str) {
     use std::io::Write;
     let _ = std::fs::create_dir_all(&state.dir);
     if let Ok(mut f) = std::fs::OpenOptions::new()

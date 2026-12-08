@@ -68,21 +68,6 @@ pub fn latest_release(m: &Manifest) -> Option<&Release> {
     m.releases.iter().find(|r| r.version == m.latest)
 }
 
-/// Releases in `(from_exclusive, to_inclusive]`, newest first.
-pub fn notes_between(m: &Manifest, from_exclusive: &str, to_inclusive: &str) -> Vec<Release> {
-    let (Some(from), Some(to)) = (parse(from_exclusive), parse(to_inclusive)) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(semver::Version, Release)> = m
-        .releases
-        .iter()
-        .filter_map(|r| parse(&r.version).map(|v| (v, r.clone())))
-        .filter(|(v, _)| *v > from && *v <= to)
-        .collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0));
-    out.into_iter().map(|(_, r)| r).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,14 +136,12 @@ mod tests {
     }
 
     #[test]
-    fn notes_between_spans_skipped_versions() {
+    fn latest_release_finds_entry_named_by_latest() {
         let m = Manifest {
             schema: 1,
-            latest: "0.4.0".into(),
+            latest: "0.3.0".into(),
             releases: vec![release("0.4.0"), release("0.3.0"), release("0.2.0")],
         };
-        let got: Vec<_> = notes_between(&m, "0.2.0", "0.4.0").into_iter().map(|r| r.version).collect();
-        assert_eq!(got, vec!["0.4.0", "0.3.0"]);
-        assert_eq!(latest_release(&m).unwrap().version, "0.4.0");
+        assert_eq!(latest_release(&m).unwrap().version, "0.3.0");
     }
 }

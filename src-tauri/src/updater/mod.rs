@@ -1,5 +1,6 @@
 //! Self-update: signed manifest, payload download, apply when idle.
 
+pub mod apply;
 pub mod manifest;
 pub mod payload;
 pub mod runtime;

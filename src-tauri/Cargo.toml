@@ -54,5 +54,6 @@ windows-sys = { version = "0.59", features = [
   "Win32_Security_Cryptography",
   "Win32_Graphics_Gdi",
   "Win32_System_Threading",
+  "Win32_System_SystemInformation",
   "Win32_Storage_FileSystem"
 ] }
