@@ -8,6 +8,7 @@ mod platform;
 mod storage;
 mod style_select;
 mod styles;
+mod updater;
 
 use audio::{list_input_devices, AudioRecorder};
 use chrono::{Local, Utc};
