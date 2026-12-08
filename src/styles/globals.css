@@ -305,6 +305,25 @@
 .ns-style-roll-in-down { animation: ns-roll-in-down 0.24s var(--ease-out-quint) forwards; }
 .ns-style-roll-out-down { animation: ns-roll-out-down 0.2s var(--ease-out-quint) forwards; }
 
+/* Update dot: still most of the time; every 5 s a small swell and a double ripple. */
+@keyframes ns-update-nudge {
+  0% { transform: scale(1); }
+  4% { transform: scale(1.35); }
+  9% { transform: scale(0.92); }
+  13%, 100% { transform: scale(1); }
+}
+@keyframes ns-update-ring {
+  0% { transform: scale(1); opacity: 0.5; }
+  22% { transform: scale(2.8); opacity: 0; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+.ns-update-dot { position: relative; display: block; width: 8px; height: 8px; flex-shrink: 0; }
+.ns-update-dot > i { position: absolute; inset: 0; border-radius: 9999px; }
+.ns-update-dot > .ns-core { animation: ns-update-nudge 5s var(--ease-out-quint) 1.2s infinite; }
+.ns-update-dot > .ns-ring { opacity: 0; animation: ns-update-ring 5s cubic-bezier(0.2, 0.7, 0.3, 1) 1.2s infinite; }
+.ns-update-dot > .ns-ring + .ns-ring { animation-delay: 1.42s; }
+[aria-current="page"] .ns-update-dot > i { animation: none; }
+
 .ellip { display: inline-flex; gap: 3px; margin-left: 4px; }
 .ellip i { width: 3px; height: 3px; background: currentColor; opacity: 0.25; animation: ns-ellip 1.2s steps(1) infinite; }
 .ellip i:nth-child(2) { animation-delay: 0.3s; }
@@ -319,6 +338,7 @@
   .ns-style-roll-out-down { display: none; }
   .odo .d i { transition: none; }
   .ellip i { animation: none; opacity: 1; }
+  .ns-update-dot > i { animation: none; }
 }
 
 html.overlay-root,

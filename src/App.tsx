@@ -88,7 +88,11 @@ function BrandContent({ version }: { version?: string }) {
         {version ? (
           <span className="flex items-center gap-1 text-[11px] leading-none tabular-nums text-ink-3 transition-colors group-hover:text-ink-2 group-aria-[current=page]:text-ink-2">
             {version}
-            <i className="block h-2 w-2 shrink-0 rounded-full bg-acc" />
+            <span className="ns-update-dot" aria-hidden>
+              <i className="ns-ring bg-acc" />
+              <i className="ns-ring bg-acc" />
+              <i className="ns-core bg-acc" />
+            </span>
           </span>
         ) : null}
       </span>
