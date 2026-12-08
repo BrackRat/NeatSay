@@ -1,9 +1,7 @@
 /**
  * Geometry for a mechanical counter. Each wheel is described by its total
- * turns (place p of 54,596 has turns floor(54596 / 10^p): 54596, 5459, 545, 54, 5).
- * Rolling from one value to another tweens every wheel's turns, so each digit
- * visibly spins from its old figure to its new one — the units many times,
- * the high places a step or two — and all land together.
+ * turns (place p of 54,596 has turns floor(54596 / 10^p): 54596, 5459, 545, 54, 5);
+ * the figure it shows is turns mod 10, fractional turns are mid-roll.
  */
 
 export type RollColumn =
@@ -14,13 +12,6 @@ export type RollColumn =
 export function intDigits(n: number): number {
   const i = Math.floor(Math.abs(n) + 1e-9);
   return i < 10 ? 1 : String(i).length;
-}
-
-/** Wheel turns for `value` shown with `decimals` fraction digits; index = place (0 = last digit). */
-export function wheelTurns(value: number, decimals: number): number[] {
-  const x = Math.round(Math.max(0, value) * 10 ** decimals);
-  const places = decimals + intDigits(value);
-  return Array.from({ length: places }, (_, p) => Math.floor(x / 10 ** p));
 }
 
 /**

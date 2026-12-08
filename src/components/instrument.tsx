@@ -5,8 +5,8 @@
  */
 import * as React from "react";
 import katex from "katex";
-import { useTweenedTurns } from "@/lib/countUp";
-import { rollColumns, wheelTurns } from "@/lib/rollingDigits";
+import { useOdometer } from "@/lib/countUp";
+import { rollColumns } from "@/lib/rollingDigits";
 import { cn } from "@/lib/utils";
 
 /* ---------------- Numbers ---------------- */
@@ -203,9 +203,9 @@ export function Odometer({ text, className }: { text: string; className?: string
 }
 
 /**
- * A counter on mechanical wheels: on a new value every digit spins from its old
- * figure to its new one (the units many turns, high places a step or two), all
- * landing together; new leading digits grow in. Fast wheels blur, then land crisp.
+ * A counter on mechanical wheels: it counts through every value to the new one
+ * and each digit rolls as its figure changes, carries included, so the number
+ * only gains or loses a digit when the count crosses that place. Fast wheels blur.
  */
 export function RollingNumber({
   value,
@@ -216,7 +216,7 @@ export function RollingNumber({
   decimals?: number;
   className?: string;
 }) {
-  const turns = useTweenedTurns(wheelTurns(value, decimals));
+  const turns = useOdometer(value, decimals);
   const prevRef = React.useRef(turns);
   const prev = prevRef.current;
   React.useEffect(() => {

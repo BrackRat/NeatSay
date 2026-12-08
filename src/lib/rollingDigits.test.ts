@@ -1,5 +1,5 @@
-import { countFrame } from "./countUp.ts";
-import { intDigits, rollColumns, wheelTurns } from "./rollingDigits.ts";
+import { COUNT_MS, chaseTurns, countFrame, targetTurns } from "./countUp.ts";
+import { intDigits, rollColumns } from "./rollingDigits.ts";
 
 function check(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -12,37 +12,46 @@ function read(turns: number[], decimals: number): string {
     .map((c) => (c.kind === "sep" ? c.ch : String(Math.round(c.pos) % 10)))
     .join("");
 }
+const rest = (v: number, decimals = 0) => read(targetTurns(v, decimals, decimals + intDigits(v)), decimals);
 
-/** Wheels tweened `frac` of the way from one value to another, as the hook does. */
-function between(from: number, to: number, decimals: number, frac: number): number[] {
-  const a = wheelTurns(from, decimals);
-  const b = wheelTurns(to, decimals);
-  const n = Math.max(a.length, b.length);
-  return Array.from({ length: n }, (_, p) => (a[p] ?? 0) + ((b[p] ?? 0) - (a[p] ?? 0)) * frac);
+/** Runs the counter like useOdometer at 60 fps; returns each frame's counted value and wheels. */
+function run(from: number, to: number, decimals = 0) {
+  const places = decimals + intDigits(Math.max(from, to));
+  let turns = targetTurns(from, decimals, places);
+  const frames: { shown: number; turns: number[] }[] = [];
+  for (let ms = 16; ms <= COUNT_MS + 1000; ms += 16) {
+    const shown = countFrame(from, to, ms);
+    turns = chaseTurns(turns, targetTurns(shown, decimals, places), 16);
+    frames.push({ shown, turns });
+  }
+  return frames;
 }
 
-check(intDigits(0) === 1 && intDigits(9) === 1 && intDigits(10) === 2 && intDigits(1000) === 4, "intDigits");
-check(wheelTurns(54596, 0).join() === "54596,5459,545,54,5", "turns per place");
+check(rest(306) === "306", "306");
+check(rest(1000) === "1,000", "1000 with grouping");
+check(rest(54596) === "54,596", "54596 with grouping");
+check(rest(1.6, 1) === "1.6", "one decimal");
+check(rest(12.3, 1) === "12.3", "two int digits and a decimal");
 
-check(read(wheelTurns(306, 0), 0) === "306", "306");
-check(read(wheelTurns(1000, 0), 0) === "1,000", "1000 with grouping");
-check(read(wheelTurns(54596, 0), 0) === "54,596", "54596 with grouping");
-check(read(wheelTurns(1.6, 1), 1) === "1.6", "one decimal");
-check(read(wheelTurns(12.3, 1), 1) === "12.3", "two int digits and a decimal");
-
-// Switching 3,287 → 54,596: every wheel, high places included, is between figures mid-roll.
-const mid = rollColumns(between(3287, 54596, 0, 0.5), 0).filter((c) => c.kind === "digit");
-for (const c of mid) {
-  check(c.kind === "digit" && Math.abs(c.pos - Math.round(c.pos)) > 1e-6, `place ${c.kind === "digit" ? c.place : "?"} rolls`);
+// Counting up 2,051 → 54,596: real counting, every wheel only ever rolls forward,
+// and the ten-thousands wheel stays at 0 until the count reaches 10,000.
+const up = run(2051, 54596);
+for (let i = 1; i < up.length; i++) {
+  check(up[i].shown >= up[i - 1].shown, `count rises at frame ${i}`);
+  for (let p = 0; p < 5; p++) check(up[i].turns[p] >= up[i - 1].turns[p], `wheel ${p} rolls forward at frame ${i}`);
+  if (up[i].shown < 10_000) check(up[i].turns[4] === 0, `no leading digit before 10,000 (frame ${i})`);
 }
-// The new ten-thousands wheel grows in as it leaves 0.
-const lead = rollColumns(between(3287, 54596, 0, 0.1), 0)[0];
-check(lead.kind === "digit" && lead.place === 4 && lead.on > 0 && lead.on < 1, "leading wheel grows in");
+check(up.some((f) => f.shown > 12_000 && f.shown < 13_000), "passes through 12,xxx");
+check(read(up[up.length - 1].turns, 0) === "54,596", "lands on 54,596");
+// High places roll through intermediate positions rather than snapping.
+check(up.some((f) => f.turns[3] % 1 > 0.2 && f.turns[3] % 1 < 0.8), "thousands wheel is seen mid-roll");
 
-// Counting down collapses the leading wheel again.
-check(read(between(54596, 3287, 0, 1), 0) === "3,287", "counts down to 3,287");
-
-// The shared ease lands exactly on the target.
-check(countFrame(306, 1000, 5000) === 1000, "ease lands on target");
+// Counting down 54,596 → 2,051: wheels only roll back, the number shortens only below 10,000.
+const down = run(54596, 2051);
+for (let i = 1; i < down.length; i++) {
+  for (let p = 0; p < 5; p++) check(down[i].turns[p] <= down[i - 1].turns[p], `wheel ${p} rolls back at frame ${i}`);
+  if (down[i].shown >= 10_000) check(down[i].turns[4] >= 1, `still five digits above 10,000 (frame ${i})`);
+}
+check(read(down[down.length - 1].turns, 0) === "2,051", "lands on 2,051");
 
 console.log("rollingDigits ok");
