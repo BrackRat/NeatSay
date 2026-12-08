@@ -78,8 +78,8 @@ function applyThemeClass(theme: ThemeMode) {
   }
 }
 
-/** Logo, name and version in the rail header; the dot marks an available update. */
-function BrandContent({ version, badge = false }: { version?: string; badge?: boolean }) {
+/** Logo and name in the rail header; the version and an accent dot appear only when an update is available. */
+function BrandContent({ version }: { version?: string }) {
   return (
     <span className="relative z-10 flex items-center gap-2.5">
       <BrandMark size={26} />
@@ -88,7 +88,7 @@ function BrandContent({ version, badge = false }: { version?: string; badge?: bo
         {version ? (
           <span className="flex items-center gap-1 text-[11px] leading-none tabular-nums text-ink-3 transition-colors group-hover:text-ink-2 group-aria-[current=page]:text-ink-2">
             {version}
-            {badge ? <i className="block h-1.5 w-1.5 shrink-0 rounded-full bg-acc" /> : null}
+            <i className="block h-2 w-2 shrink-0 rounded-full bg-acc" />
           </span>
         ) : null}
       </span>
@@ -425,7 +425,7 @@ export function App() {
                 onClick={() => setTab("about")}
                 aria-label={hasUpdateBadge(updateStatus) ? "关于（有新版本）" : "关于"}
                 aria-current={tab === "about" ? "page" : undefined}
-                className="group relative flex h-[38px] cursor-default items-center rounded-lg pl-2 pr-2.5"
+                className="group relative flex h-[38px] w-full cursor-default items-center rounded-lg pl-2 pr-2.5"
               >
                 {tab === "about" ? (
                   <motion.span
@@ -436,7 +436,7 @@ export function App() {
                 ) : (
                   <span className="absolute inset-0 rounded-lg border border-transparent transition-colors group-hover:border-line/70 group-hover:bg-mod/70" />
                 )}
-                <BrandContent version={updateStatus.current_version} badge={hasUpdateBadge(updateStatus)} />
+                <BrandContent version={hasUpdateBadge(updateStatus) ? updateStatus.current_version : undefined} />
               </button>
             ) : (
               <div className="flex h-[38px] items-center pl-2 pr-2.5">
