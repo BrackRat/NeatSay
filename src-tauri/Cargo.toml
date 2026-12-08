@@ -1,6 +1,6 @@
 [package]
 name = "neatsay"
-version = "0.3.0"
+version = "0.4.0"
 description = "NeatSay - 简单、质朴、克制的 AI 语音输入工具"
 authors = ["NeatSay"]
 edition = "2021"
