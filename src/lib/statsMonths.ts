@@ -11,6 +11,8 @@ export interface MonthTotal {
 }
 
 const MAX_MONTHS = 12;
+/** A new user still sees a span of months, not one lone bar. */
+const MIN_MONTHS = 6;
 
 function monthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, "0")}`;
@@ -18,8 +20,8 @@ function monthKey(year: number, month: number): string {
 
 /**
  * Daily stats ("YYYY-MM-DD" keys) summed per month, from the first month with any use
- * through the month of `today`, keeping at most the most recent 12. Empty months in
- * between stay as zero; days after `today` are ignored.
+ * through the month of `today`: at least the most recent 6 (earlier months padded as
+ * zero) and at most 12. Empty months in between stay as zero; days after `today` are ignored.
  */
 export function monthlyTotals(daily: Record<string, DailyStat>, today: Date): MonthTotal[] {
   const endYear = today.getFullYear();
@@ -46,7 +48,7 @@ export function monthlyTotals(daily: Record<string, DailyStat>, today: Date): Mo
     const key = monthKey(year, month);
     const acc = sums.get(key) ?? { chars: 0, count: 0 };
     out.push({ key, year, month, chars: acc.chars, count: acc.count });
-    if (key <= firstKey) break;
+    if (key <= firstKey && out.length >= MIN_MONTHS) break;
     month -= 1;
     if (month === 0) {
       month = 12;
