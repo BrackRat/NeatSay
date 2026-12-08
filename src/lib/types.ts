@@ -86,6 +86,8 @@ export interface AppConfig {
   history_retention_days: number;
   app_style_rules: AppStyleRule[];
   style_hotkeys_enabled: boolean;
+  auto_update: boolean;
+  last_seen_version: string;
 }
 
 export interface HistoryItem {

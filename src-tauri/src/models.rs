@@ -197,6 +197,10 @@ fn default_quick_count() -> usize {
     crate::styles::QUICK_COUNT
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -252,6 +256,12 @@ pub struct AppConfig {
     /// Keys 1-4 switch the style while listening.
     #[serde(default)]
     pub style_hotkeys_enabled: bool,
+    /// Download and apply updates in the background.
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
+    /// Version that last ran; a lower value on startup means "show what's new".
+    #[serde(default)]
+    pub last_seen_version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -300,6 +310,8 @@ impl Default for AppConfig {
             history_retention_days: default_history_retention_days(),
             app_style_rules: Vec::new(),
             style_hotkeys_enabled: false,
+            auto_update: true,
+            last_seen_version: String::new(),
         }
     }
 }
@@ -512,6 +524,17 @@ mod tests {
             label: "右 Ctrl + 右 Shift".to_string(),
         };
         assert_eq!(chord.effective_keys(), vec![0xA3, 0xA1]);
+    }
+
+    #[test]
+    fn config_defaults_auto_update_on() {
+        let mut v = toml::Value::try_from(AppConfig::default()).unwrap();
+        let table = v.as_table_mut().unwrap();
+        table.remove("auto_update");
+        table.remove("last_seen_version");
+        let cfg: AppConfig = toml::from_str(&toml::to_string(&v).unwrap()).unwrap();
+        assert!(cfg.auto_update);
+        assert_eq!(cfg.last_seen_version, "");
     }
 
     #[test]

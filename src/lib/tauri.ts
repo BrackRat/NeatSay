@@ -63,6 +63,8 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     history_retention_days: 30,
     app_style_rules: [],
     style_hotkeys_enabled: false,
+    auto_update: true,
+    last_seen_version: "0.1.0",
   },
   default_prompts: {
     light:
