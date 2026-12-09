@@ -1,4 +1,4 @@
-use super::HotkeyEvent;
+use super::{HotkeyControl, HotkeyEvent};
 use crate::models::{HotkeyBinding, TriggerMode};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -108,8 +108,8 @@ pub struct HotkeyController {
     runtime: Arc<HookRuntime>,
 }
 
-impl HotkeyController {
-    pub fn update_binding(&self, binding: HotkeyBinding, mode: TriggerMode) {
+impl HotkeyControl for HotkeyController {
+    fn update_binding(&self, binding: HotkeyBinding, mode: TriggerMode) {
         if let Ok(mut k) = self.runtime.keys.lock() {
             *k = binding.effective_keys();
         }
@@ -122,7 +122,7 @@ impl HotkeyController {
 
     /// Pauses the hotkey while the UI records a new binding. The pause expires on
     /// its own, so an interrupted capture can never leave the hotkey dead.
-    pub fn set_paused(&self, paused: bool) {
+    fn set_paused(&self, paused: bool) {
         let gen = self.runtime.pause_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.runtime.paused.store(paused, Ordering::SeqCst);
         if paused {
@@ -137,22 +137,25 @@ impl HotkeyController {
         }
     }
 
-    pub fn is_paused(&self) -> bool {
+    fn is_paused(&self) -> bool {
         self.runtime.paused.load(Ordering::SeqCst)
     }
 
-    pub fn set_active(&self, active: bool) {
+    fn set_active(&self, active: bool) {
         self.runtime.active.store(active, Ordering::SeqCst);
     }
 
-    pub fn set_style_keys_enabled(&self, enabled: bool) {
+    fn set_style_keys_enabled(&self, enabled: bool) {
         self.runtime.style_keys_enabled.store(enabled, Ordering::SeqCst);
     }
 
-    pub fn set_listening(&self, listening: bool) {
+    fn set_listening(&self, listening: bool) {
         self.runtime.listening.store(listening, Ordering::SeqCst);
     }
 
+}
+
+impl HotkeyController {
     fn reset_state(&self) {
         self.runtime.chord_active.store(false, Ordering::SeqCst);
         self.runtime.pressed_keys.clear_all();
@@ -1398,5 +1401,103 @@ pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
         }
         WaitForSingleObject(handle, timeout_ms);
         CloseHandle(handle);
+    }
+}
+
+// ---- capability impls -----------------------------------------------------
+
+use super::{Autostart, Foreground, Hotkeys, Secrets, SelfUpdate, System, TextInput, Windowing};
+use crate::style_select::AppIdentity;
+use std::path::Path;
+
+impl Hotkeys for super::Windows {
+    type Controller = HotkeyController;
+    fn start_listener(
+        binding: HotkeyBinding,
+        mode: TriggerMode,
+    ) -> Result<(HotkeyController, mpsc::Receiver<HotkeyEvent>), String> {
+        start_hotkey_listener(binding, mode)
+    }
+}
+
+impl TextInput for super::Windows {
+    fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
+        paste_text_preserving_clipboard(text)
+    }
+}
+
+impl Foreground for super::Windows {
+    fn foreground_app() -> Option<(AppIdentity, String)> {
+        foreground_app()
+    }
+    fn app_icon_png(path: &str) -> Option<Vec<u8>> {
+        extract_exe_icon_png(path)
+    }
+}
+
+impl Windowing for super::Windows {
+    fn prepare_webview_window(window: &WebviewWindow) {
+        crate::install_ops::disable_default_context_menu(window)
+    }
+    fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool) {
+        apply_overlay_style_and_position(window, width_logical, clickable)
+    }
+    fn ensure_overlay_topmost(window: &WebviewWindow) {
+        ensure_overlay_topmost(window)
+    }
+    fn hide_overlay_window(window: &WebviewWindow) {
+        hide_overlay_window(window)
+    }
+}
+
+impl Autostart for super::Windows {
+    fn is_enabled() -> bool {
+        is_autostart_enabled()
+    }
+    fn set_enabled(enabled: bool) -> Result<(), String> {
+        set_autostart(enabled)
+    }
+}
+
+impl Secrets for super::Windows {
+    fn protect(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+        crate::storage::dpapi_protect(plain, entropy)
+    }
+    fn unprotect(cipher: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+        crate::storage::dpapi_unprotect(cipher, entropy)
+    }
+}
+
+impl System for super::Windows {
+    fn system_idle_ms() -> u64 {
+        system_idle_ms()
+    }
+    fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
+        wait_for_pid_exit(pid, timeout_ms)
+    }
+    fn open_url(url: &str) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开浏览器: {e}"))
+    }
+}
+
+impl SelfUpdate for super::Windows {
+    fn swap_in(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
+        crate::updater::apply::swap_exe(current_exe, new_exe)
+    }
+    fn undo_swap(current_exe: &Path) -> Result<(), String> {
+        crate::updater::apply::undo_swap(current_exe)
+    }
+    fn discard_backup(current_exe: &Path) {
+        let _ = std::fs::remove_file(crate::updater::apply::old_exe_path(current_exe));
+    }
+    fn record_installed_version(version: &str, current_exe: &Path) {
+        let size = std::fs::metadata(current_exe).map(|m| m.len()).unwrap_or(0);
+        let _ = crate::install_ops::update_registry_version(version, size);
     }
 }

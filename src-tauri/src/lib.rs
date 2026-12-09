@@ -19,7 +19,8 @@ use models::{
 use pipeline::ConnectionCheckResult;
 use platform::{
     apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    paste_text_preserving_clipboard, set_autostart, start_hotkey_listener, HotkeyController,
+    paste_text_preserving_clipboard, set_autostart, start_hotkey_listener, HotkeyControl,
+    HotkeyController,
     HotkeyEvent,
 };
 use std::collections::HashMap;
@@ -618,21 +619,7 @@ fn open_url(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("仅支持打开网页链接".to_string());
     }
-    #[cfg(windows)]
-    let result = {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .creation_flags(0x0800_0000)
-            .spawn()
-    };
-    #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open").arg(&url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
-    result
-        .map(|_| ())
-        .map_err(|e| format!("无法打开浏览器: {e}"))
+    platform::open_url(&url)
 }
 
 #[tauri::command]
@@ -2035,8 +2022,7 @@ pub fn run() {
 
             // Main window close -> hide to tray; keep hidden when launched silently at boot.
             if let Some(main_win) = app.get_webview_window("main") {
-                #[cfg(windows)]
-                install_ops::disable_default_context_menu(&main_win);
+                platform::prepare_webview_window(&main_win);
                 let win_clone = main_win.clone();
                 main_win.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -2052,8 +2038,7 @@ pub fn run() {
 
             // Overlay window: keep unfocusable, clickable, and prevent accidental close.
             if let Some(overlay_win) = app.get_webview_window("overlay") {
-                #[cfg(windows)]
-                install_ops::disable_default_context_menu(&overlay_win);
+                platform::prepare_webview_window(&overlay_win);
                 let _ = overlay_win.set_focusable(false);
                 let _ = overlay_win.set_ignore_cursor_events(false);
                 let win_clone = overlay_win.clone();

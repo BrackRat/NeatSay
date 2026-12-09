@@ -151,11 +151,7 @@ pub fn apply_update(app: &AppHandle, relaunch_visible: bool) -> Result<(), Strin
         super::runtime::log(&state, &format!("relaunch {version} failed: {e}; restored: {restored:?}"));
         return Err(format!("无法启动新版本: {e}"));
     }
-    #[cfg(windows)]
-    {
-        let size = std::fs::metadata(&current_exe).map(|m| m.len()).unwrap_or(0);
-        let _ = crate::install_ops::update_registry_version(&version, size);
-    }
+    crate::platform::update::record_installed_version(&version, &current_exe);
     super::runtime::log(&state, &format!("applied {version}, relaunching"));
     app.exit(0);
     Ok(())

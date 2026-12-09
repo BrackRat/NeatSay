@@ -1,14 +1,31 @@
-#[cfg(windows)]
-mod windows;
+//! Everything that differs between operating systems lives under this module.
+//!
+//! Each capability is a trait implemented by a zero-sized type per OS:
+//! [`Windows`] (in `windows/`) and [`MacOs`] (in `macos.rs`). [`Current`] picks
+//! one at compile time. The rest of the app calls only the plain functions at
+//! the bottom of this file, never an OS API or a `cfg(windows)` of its own.
+//!
+//! `macos.rs` has no `cfg` and no Mac-only dependency, so every Windows build
+//! type-checks it too: when a trait changes, the Mac side fails to compile
+//! instead of silently falling behind.
 
+// Only the tests use it on Windows; it exists to be type-checked.
+#[cfg_attr(windows, allow(dead_code))]
+mod macos;
 #[cfg(windows)]
-pub use windows::{
-    apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart,
-    start_hotkey_listener, system_idle_ms, wait_for_pid_exit, HotkeyController,
-};
-#[cfg(all(windows, not(debug_assertions)))]
-pub use windows::is_autostart_enabled;
+pub(crate) mod windows;
+
+use crate::models::{HotkeyBinding, TriggerMode};
+use crate::style_select::AppIdentity;
+use std::path::Path;
+use std::sync::mpsc;
+use tauri::WebviewWindow;
+
+#[cfg(any(test, target_os = "macos"))]
+use macos::MacOs;
+
+/// Error returned by every capability the macOS build does not have yet.
+pub const UNSUPPORTED: &str = "macOS 尚未支持";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyEvent {
@@ -19,85 +36,210 @@ pub enum HotkeyEvent {
     Toggle,
     /// Escape pressed while recording or polishing: abort the active dictation.
     Cancel,
-    /// Key 1-4 pressed while listening: use this style for the current dictation.
     /// Key 1-4 while listening: pick quick-switch slot 0-3.
     SelectSlot(usize),
     /// Diagnostic line emitted by the hook thread for hotkey.log.
     Diag(String),
 }
 
-#[cfg(not(windows))]
-mod stub {
-    use super::HotkeyEvent;
-    use crate::models::{HotkeyBinding, TriggerMode};
-    use std::sync::mpsc;
-
-    pub struct HotkeyController;
-
-    impl HotkeyController {
-        pub fn update_binding(&self, _binding: HotkeyBinding, _mode: TriggerMode) {}
-        pub fn set_paused(&self, _paused: bool) {}
-        pub fn is_paused(&self) -> bool {
-            false
-        }
-        pub fn set_active(&self, _active: bool) {}
-        pub fn set_style_keys_enabled(&self, _enabled: bool) {}
-        pub fn set_listening(&self, _listening: bool) {}
-    }
-
-    pub fn start_hotkey_listener(
-        _binding: HotkeyBinding,
-        _mode: TriggerMode,
-    ) -> Result<(HotkeyController, mpsc::Receiver<HotkeyEvent>), String> {
-        let (_tx, rx) = mpsc::channel();
-        Ok((HotkeyController, rx))
-    }
-
-    pub fn apply_overlay_style_and_position(
-        _window: &tauri::WebviewWindow,
-        _width_logical: f64,
-        _clickable: bool,
-    ) {
-    }
-
-    pub fn ensure_overlay_topmost(_window: &tauri::WebviewWindow) {}
-
-    pub fn foreground_app() -> Option<(crate::style_select::AppIdentity, String)> {
-        None
-    }
-
-    pub fn extract_exe_icon_png(_path: &str) -> Option<Vec<u8>> {
-        None
-    }
-
-    pub fn hide_overlay_window(window: &tauri::WebviewWindow) {
-        let _ = window.hide();
-    }
-
-    pub fn paste_text_preserving_clipboard(_text: &str) -> Result<String, String> {
-        Err("当前仅在 Windows 平台支持自动粘贴".to_string())
-    }
-
-    pub fn is_autostart_enabled() -> bool {
-        false
-    }
-
-    pub fn set_autostart(_enabled: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    pub fn system_idle_ms() -> u64 {
-        0
-    }
-
-    pub fn wait_for_pid_exit(_pid: u32, _timeout_ms: u32) {}
+/// Handle to the running global hotkey listener.
+pub trait HotkeyControl: Send + Sync + 'static {
+    fn update_binding(&self, binding: HotkeyBinding, mode: TriggerMode);
+    /// Pauses the hotkey while the UI records a new binding.
+    fn set_paused(&self, paused: bool);
+    fn is_paused(&self) -> bool;
+    /// A dictation is recording or polishing, so Escape cancels it.
+    fn set_active(&self, active: bool);
+    fn set_style_keys_enabled(&self, enabled: bool);
+    /// A recording is in progress (not polishing), so style keys apply.
+    fn set_listening(&self, listening: bool);
 }
 
-#[cfg(not(windows))]
-pub use stub::{
-    apply_overlay_style_and_position, ensure_overlay_topmost, hide_overlay_window,
-    extract_exe_icon_png, foreground_app, paste_text_preserving_clipboard, set_autostart,
-    start_hotkey_listener, system_idle_ms, wait_for_pid_exit, HotkeyController,
-};
-#[cfg(all(not(windows), not(debug_assertions)))]
-pub use stub::is_autostart_enabled;
+pub trait Hotkeys {
+    type Controller: HotkeyControl;
+    fn start_listener(
+        binding: HotkeyBinding,
+        mode: TriggerMode,
+    ) -> Result<(Self::Controller, mpsc::Receiver<HotkeyEvent>), String>;
+}
+
+pub trait TextInput {
+    /// Types `text` into the foreground app, restoring the user's clipboard after.
+    /// Returns a short diagnostic line.
+    fn paste_text_preserving_clipboard(text: &str) -> Result<String, String>;
+}
+
+pub trait Foreground {
+    /// The app in front right now with its executable path; `None` when unknown or NeatSay itself.
+    fn foreground_app() -> Option<(AppIdentity, String)>;
+    /// PNG bytes of the icon of the app at `path`.
+    fn app_icon_png(path: &str) -> Option<Vec<u8>>;
+}
+
+pub trait Windowing {
+    /// One-time setup of a NeatSay webview window (e.g. no browser context menu).
+    fn prepare_webview_window(window: &WebviewWindow);
+    fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool);
+    fn ensure_overlay_topmost(window: &WebviewWindow);
+    fn hide_overlay_window(window: &WebviewWindow);
+}
+
+pub trait Autostart {
+    fn is_enabled() -> bool;
+    fn set_enabled(enabled: bool) -> Result<(), String>;
+}
+
+/// Encryption of local data files, bound to the current user.
+pub trait Secrets {
+    fn protect(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String>;
+    fn unprotect(cipher: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String>;
+}
+
+pub trait System {
+    /// Milliseconds since the last user input anywhere on the system.
+    fn system_idle_ms() -> u64;
+    /// Blocks until process `pid` exits or `timeout_ms` passes.
+    fn wait_for_pid_exit(pid: u32, timeout_ms: u32);
+    /// Opens an http(s) URL in the default browser.
+    fn open_url(url: &str) -> Result<(), String>;
+}
+
+/// Replacing the running program with a downloaded update.
+pub trait SelfUpdate {
+    /// Moves the running program aside and puts `new_exe` in its place.
+    /// Leaves the original in place if it fails.
+    fn swap_in(current_exe: &Path, new_exe: &Path) -> Result<(), String>;
+    /// Puts the original back after a swap whose relaunch must not happen.
+    fn undo_swap(current_exe: &Path) -> Result<(), String>;
+    /// Deletes the original kept aside by `swap_in`, once the new version started.
+    fn discard_backup(current_exe: &Path);
+    /// Tells the OS which version is installed now.
+    fn record_installed_version(version: &str, current_exe: &Path);
+}
+
+/// Marker for the Windows implementation (see `windows/`).
+pub struct Windows;
+
+#[cfg(windows)]
+pub type Current = Windows;
+#[cfg(target_os = "macos")]
+pub type Current = MacOs;
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("NeatSay 只支持 Windows 与 macOS");
+
+pub type HotkeyController = <Current as Hotkeys>::Controller;
+
+// ---- what the rest of the app calls ---------------------------------------
+
+pub fn start_hotkey_listener(
+    binding: HotkeyBinding,
+    mode: TriggerMode,
+) -> Result<(HotkeyController, mpsc::Receiver<HotkeyEvent>), String> {
+    <Current as Hotkeys>::start_listener(binding, mode)
+}
+
+pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
+    <Current as TextInput>::paste_text_preserving_clipboard(text)
+}
+
+pub fn foreground_app() -> Option<(AppIdentity, String)> {
+    <Current as Foreground>::foreground_app()
+}
+
+pub fn app_icon_png(path: &str) -> Option<Vec<u8>> {
+    <Current as Foreground>::app_icon_png(path)
+}
+
+pub fn prepare_webview_window(window: &WebviewWindow) {
+    <Current as Windowing>::prepare_webview_window(window)
+}
+
+pub fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool) {
+    <Current as Windowing>::apply_overlay_style_and_position(window, width_logical, clickable)
+}
+
+pub fn ensure_overlay_topmost(window: &WebviewWindow) {
+    <Current as Windowing>::ensure_overlay_topmost(window)
+}
+
+pub fn hide_overlay_window(window: &WebviewWindow) {
+    <Current as Windowing>::hide_overlay_window(window)
+}
+
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn is_autostart_enabled() -> bool {
+    <Current as Autostart>::is_enabled()
+}
+
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    <Current as Autostart>::set_enabled(enabled)
+}
+
+pub fn protect_secret(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+    <Current as Secrets>::protect(plain, entropy)
+}
+
+pub fn unprotect_secret(cipher: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
+    <Current as Secrets>::unprotect(cipher, entropy)
+}
+
+pub fn system_idle_ms() -> u64 {
+    <Current as System>::system_idle_ms()
+}
+
+pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
+    <Current as System>::wait_for_pid_exit(pid, timeout_ms)
+}
+
+pub fn open_url(url: &str) -> Result<(), String> {
+    <Current as System>::open_url(url)
+}
+
+pub mod update {
+    use super::{Current, SelfUpdate};
+    use std::path::Path;
+
+    pub fn swap_in(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
+        <Current as SelfUpdate>::swap_in(current_exe, new_exe)
+    }
+
+    pub fn undo_swap(current_exe: &Path) -> Result<(), String> {
+        <Current as SelfUpdate>::undo_swap(current_exe)
+    }
+
+    pub fn discard_backup(current_exe: &Path) {
+        <Current as SelfUpdate>::discard_backup(current_exe)
+    }
+
+    pub fn record_installed_version(version: &str, current_exe: &Path) {
+        <Current as SelfUpdate>::record_installed_version(version, current_exe)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_stubs_never_fake_success() {
+        assert_eq!(<MacOs as TextInput>::paste_text_preserving_clipboard("x").unwrap_err(), UNSUPPORTED);
+        assert!(<MacOs as Secrets>::protect(b"k", b"e").is_err());
+        assert!(<MacOs as Secrets>::unprotect(b"k", b"e").is_err());
+        assert!(<MacOs as Autostart>::set_enabled(true).is_err());
+        // Turning autostart off is honestly done (it was never on); save_config calls it every time.
+        assert!(<MacOs as Autostart>::set_enabled(false).is_ok());
+        assert!(!<MacOs as Autostart>::is_enabled());
+        assert!(<MacOs as SelfUpdate>::swap_in(Path::new("a"), Path::new("b")).is_err());
+        assert!(<MacOs as SelfUpdate>::undo_swap(Path::new("a")).is_err());
+        assert!(<MacOs as Foreground>::foreground_app().is_none());
+        assert!(<MacOs as Foreground>::app_icon_png("a").is_none());
+        assert_eq!(<MacOs as System>::system_idle_ms(), 0);
+    }
+
+    #[test]
+    fn macos_hotkey_listener_never_fires() {
+        let (ctrl, rx) = <MacOs as Hotkeys>::start_listener(HotkeyBinding::default(), TriggerMode::Hold).unwrap();
+        assert!(!ctrl.is_paused());
+        assert!(rx.try_recv().is_err());
+    }
+}

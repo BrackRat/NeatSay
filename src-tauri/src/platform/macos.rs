@@ -1,0 +1,130 @@
+//! macOS implementation: not written yet. Deliberately compiled on every OS
+//! (no `cfg`, no Mac-only crates) so it keeps up with the traits.
+//!
+//! Rule for every stub: never pretend to succeed. `Result` → `Err(UNSUPPORTED)`,
+//! `Option` → `None`, side effects → do nothing. A Mac build that silently
+//! "saved" secrets in plain text or "pasted" nothing would be worse than one
+//! that says it can't.
+
+use super::{
+    Autostart, Foreground, HotkeyControl, HotkeyEvent, Hotkeys, Secrets, SelfUpdate, System,
+    TextInput, Windowing, UNSUPPORTED,
+};
+use crate::models::{HotkeyBinding, TriggerMode};
+use crate::style_select::AppIdentity;
+use std::path::Path;
+use std::sync::mpsc;
+use tauri::WebviewWindow;
+
+pub struct MacOs;
+
+pub struct MacHotkeyController;
+
+impl HotkeyControl for MacHotkeyController {
+    fn update_binding(&self, _binding: HotkeyBinding, _mode: TriggerMode) {}
+    fn set_paused(&self, _paused: bool) {}
+    fn is_paused(&self) -> bool {
+        false
+    }
+    fn set_active(&self, _active: bool) {}
+    fn set_style_keys_enabled(&self, _enabled: bool) {}
+    fn set_listening(&self, _listening: bool) {}
+}
+
+impl Hotkeys for MacOs {
+    type Controller = MacHotkeyController;
+
+    /// No global hotkey yet: a channel that never delivers an event.
+    fn start_listener(
+        _binding: HotkeyBinding,
+        _mode: TriggerMode,
+    ) -> Result<(MacHotkeyController, mpsc::Receiver<HotkeyEvent>), String> {
+        let (_tx, rx) = mpsc::channel();
+        Ok((MacHotkeyController, rx))
+    }
+}
+
+impl TextInput for MacOs {
+    fn paste_text_preserving_clipboard(_text: &str) -> Result<String, String> {
+        Err(UNSUPPORTED.to_string())
+    }
+}
+
+impl Foreground for MacOs {
+    fn foreground_app() -> Option<(AppIdentity, String)> {
+        None
+    }
+
+    fn app_icon_png(_path: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+impl Windowing for MacOs {
+    fn prepare_webview_window(_window: &WebviewWindow) {}
+
+    fn apply_overlay_style_and_position(_window: &WebviewWindow, _width_logical: f64, _clickable: bool) {}
+
+    fn ensure_overlay_topmost(_window: &WebviewWindow) {}
+
+    fn hide_overlay_window(window: &WebviewWindow) {
+        let _ = window.hide();
+    }
+}
+
+impl Autostart for MacOs {
+    fn is_enabled() -> bool {
+        false
+    }
+
+    /// Disabling is true as stated (it is never on); enabling is not available.
+    fn set_enabled(enabled: bool) -> Result<(), String> {
+        if enabled {
+            Err(UNSUPPORTED.to_string())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Secrets for MacOs {
+    fn protect(_plain: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
+        Err(UNSUPPORTED.to_string())
+    }
+
+    fn unprotect(_cipher: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
+        Err(UNSUPPORTED.to_string())
+    }
+}
+
+impl System for MacOs {
+    /// 0 keeps the self-updater from ever deciding the user is away.
+    fn system_idle_ms() -> u64 {
+        0
+    }
+
+    fn wait_for_pid_exit(_pid: u32, _timeout_ms: u32) {}
+
+    /// Real implementation: `open` ships with every macOS.
+    fn open_url(url: &str) -> Result<(), String> {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开浏览器: {e}"))
+    }
+}
+
+impl SelfUpdate for MacOs {
+    fn swap_in(_current_exe: &Path, _new_exe: &Path) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+
+    fn undo_swap(_current_exe: &Path) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+
+    fn discard_backup(_current_exe: &Path) {}
+
+    fn record_installed_version(_version: &str, _current_exe: &Path) {}
+}
