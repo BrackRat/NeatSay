@@ -39,7 +39,7 @@ pub(crate) fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>)
     if state.is_recording.swap(false, Ordering::SeqCst) {
         state.hotkey_ctrl.set_listening(false);
         let _ = state.recorder.lock().unwrap().take();
-        let _ = app.emit_to("main", "recording-state", false);
+        let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
     }
     if let Some(handle) = state.active_pipeline.lock().unwrap().take() {
         handle.abort();
@@ -69,13 +69,13 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         state.is_recording.store(false, Ordering::SeqCst);
         state.hotkey_ctrl.set_listening(false);
         state.hotkey_ctrl.set_active(false);
-        let _ = app.emit_to("main", "recording-state", false);
+        let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
         }
-        let _ = app.emit("toast-warning", "请先选择服务商并配置 API Key");
+        let _ = app.emit(crate::events::TOAST_WARNING, "请先选择服务商并配置 API Key");
         return Err("请先配置 API Key".to_string());
     }
 
@@ -96,7 +96,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     );
     state.hotkey_ctrl.set_active(true);
     state.hotkey_ctrl.set_listening(true);
-    let _ = app.emit_to("main", "recording-state", true);
+    let _ = app.emit_to("main", crate::events::RECORDING_STATE, true);
 
     show_overlay(app, state, listening_payload(state), true);
 
@@ -157,7 +157,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
                     state_async.hotkey_ctrl.set_listening(false);
                     log_hotkey(&state_async, &format!("start failed: {err}"));
                     state_async.hotkey_ctrl.set_active(false);
-                    let _ = app_async.emit_to("main", "recording-state", false);
+                    let _ = app_async.emit_to("main", crate::events::RECORDING_STATE, false);
                     show_overlay(
                         &app_async,
                         &state_async,
@@ -177,7 +177,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
                 {
                     state_async.hotkey_ctrl.set_listening(false);
                     state_async.hotkey_ctrl.set_active(false);
-                    let _ = app_async.emit_to("main", "recording-state", false);
+                    let _ = app_async.emit_to("main", crate::events::RECORDING_STATE, false);
                     hide_overlay(&app_async, &state_async);
                 }
             }
@@ -199,7 +199,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         (d.style.clone(), d.app.clone())
     };
     *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
-    let _ = app.emit_to("main", "recording-state", false);
+    let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
     let Some(rec) = recorder else {
@@ -480,7 +480,7 @@ pub(crate) async fn process_recorded_audio(
             };
 
             record_stat_and_emit(&app, &state, &updated_item);
-            let _ = app.emit("history-updated", &*state.history.lock().unwrap());
+            let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
 
             if auto_paste {
                 let text_to_paste = updated_item.polished_text.clone();
@@ -651,7 +651,7 @@ pub(crate) async fn process_recorded_audio(
                     state.storage.delete_recording(&audio);
                 }
                 let _ = state.storage.save_history(&history);
-                let _ = app.emit("history-updated", &*history);
+                let _ = app.emit(crate::events::HISTORY_UPDATED, &*history);
             }
 
             *state.last_failed_item_id.lock().unwrap() = Some(item_id);
@@ -734,7 +734,7 @@ pub(crate) fn save_interrupted_dictation(
             state.storage.delete_recording(&audio);
         }
         let _ = state.storage.save_history(&history);
-        let _ = app.emit("history-updated", &*history);
+        let _ = app.emit(crate::events::HISTORY_UPDATED, &*history);
     }
     if item.status == RecordStatus::Success {
         record_stat_and_emit(app, state, &item);
@@ -753,5 +753,5 @@ pub(crate) fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, it
         let _ = state.storage.save_daily_stats(&stats);
         stats.clone()
     };
-    let _ = app.emit("stats-updated", &snapshot);
+    let _ = app.emit(crate::events::STATS_UPDATED, &snapshot);
 }

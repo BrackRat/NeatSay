@@ -124,7 +124,7 @@ pub fn remember_app_style(
         state.storage.save_config(&cfg)?;
         cfg.clone()
     };
-    let _ = app.emit("config-updated", &config);
+    let _ = app.emit(crate::events::CONFIG_UPDATED, &config);
     sync_tray_styles(&app, &config);
     Ok(config)
 }

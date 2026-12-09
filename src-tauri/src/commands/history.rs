@@ -87,7 +87,7 @@ pub async fn repolish_history_item(
         cloned
     };
 
-    let _ = app.emit("history-updated", &*state.history.lock().unwrap());
+    let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
     Ok(updated)
 }
 
@@ -145,7 +145,7 @@ pub async fn retry_history_item(
         };
         record_stat_and_emit(&app, state.inner(), &updated);
         let _ = crate::commands::misc::copy_text(updated.polished_text.clone());
-        let _ = app.emit("history-updated", &*state.history.lock().unwrap());
+        let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
         return Ok(updated);
     }
 

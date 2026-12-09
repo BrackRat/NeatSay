@@ -202,7 +202,7 @@ pub fn set_status(app: &AppHandle, f: impl FnOnce(&mut UpdateStatus)) {
         f(&mut s);
         s.clone()
     };
-    let _ = app.emit("update-status", &snapshot);
+    let _ = app.emit(crate::events::UPDATE_STATUS, &snapshot);
 }
 
 // ---- network ------------------------------------------------------------

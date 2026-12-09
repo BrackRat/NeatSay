@@ -100,7 +100,7 @@ pub(crate) fn set_default_style_from_tray(app: &AppHandle, style: PolishStyle) {
         }
         cfg.clone()
     };
-    let _ = app.emit("config-updated", &config);
+    let _ = app.emit(crate::events::CONFIG_UPDATED, &config);
     sync_tray_styles(app, &config);
 }
 

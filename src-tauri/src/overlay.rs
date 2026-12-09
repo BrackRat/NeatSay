@@ -96,14 +96,14 @@ pub(crate) fn show_overlay(
         width
     };
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.emit("overlay-state", &payload);
+        let _ = overlay.emit(crate::events::OVERLAY_STATE, &payload);
         let overlay_for_main = overlay.clone();
         let state_for_main = state.clone();
         let payload_for_main = payload.clone();
         let _ = overlay.run_on_main_thread(move || {
             if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
                 apply_overlay_style_and_position(&overlay_for_main, width_logical, clickable);
-                let _ = overlay_for_main.emit("overlay-state", &payload_for_main);
+                let _ = overlay_for_main.emit(crate::events::OVERLAY_STATE, &payload_for_main);
             }
         });
 
@@ -120,14 +120,14 @@ pub(crate) fn show_overlay(
                 {
                     return;
                 }
-                let _ = overlay_watch.emit("overlay-state", &payload_watch);
+                let _ = overlay_watch.emit(crate::events::OVERLAY_STATE, &payload_watch);
                 let ov_main = overlay_watch.clone();
                 let st_main = state_watch.clone();
                 let pl_main = payload_watch.clone();
                 let _ = overlay_watch.run_on_main_thread(move || {
                     if st_main.overlay_gen.load(Ordering::SeqCst) == gen {
                         apply_overlay_style_and_position(&ov_main, width_logical, clickable);
-                        let _ = ov_main.emit("overlay-state", &pl_main);
+                        let _ = ov_main.emit(crate::events::OVERLAY_STATE, &pl_main);
                     }
                 });
 
@@ -155,7 +155,7 @@ pub(crate) fn show_overlay(
                 if state_watch.is_recording.load(Ordering::SeqCst) {
                     let _ = app_watch.emit_to(
                         "main",
-                        "toast-warning",
+                        crate::events::TOAST_WARNING,
                         "悬浮胶囊未能显示，麦克风仍在录制中",
                     );
                 }
@@ -172,7 +172,7 @@ pub(crate) fn hide_overlay(app: &AppHandle, state: &Arc<SharedState>) {
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
     };
-    let _ = overlay.emit("overlay-state", hidden);
+    let _ = overlay.emit(crate::events::OVERLAY_STATE, hidden);
     // Let the capsule play its exit animation before the window itself disappears.
     // If a new overlay state arrives in the meantime, keep the window visible.
     let state = state.clone();

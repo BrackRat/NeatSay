@@ -9,6 +9,7 @@ mod styles;
 mod updater;
 mod commands;
 mod dictation;
+mod events;
 mod hotkey;
 mod overlay;
 mod state;
@@ -177,7 +178,7 @@ pub fn run() {
                     }
                     TRAY_MANAGE_STYLES => {
                         show_main_window(app);
-                        let _ = app.emit("navigate", "styles");
+                        let _ = app.emit(crate::events::NAVIGATE, "styles");
                     }
                     other => {
                         let config = app.state::<Arc<SharedState>>().config.lock().unwrap().clone();

@@ -110,12 +110,12 @@ pub fn save_config(
             }
         };
         if let Some(snapshot) = pruned_snapshot {
-            let _ = app.emit("history-updated", &snapshot);
+            let _ = app.emit(crate::events::HISTORY_UPDATED, &snapshot);
         }
     }
 
     let res = get_bootstrap_state(state);
-    let _ = app.emit("config-updated", &res.config);
+    let _ = app.emit(crate::events::CONFIG_UPDATED, &res.config);
     sync_tray_styles(&app, &res.config);
     Ok(res)
 }
@@ -215,12 +215,12 @@ pub fn import_backup(
             for f in old_files {
                 state.storage.delete_recording(&f);
             }
-            let _ = app.emit("history-updated", &imported_history);
+            let _ = app.emit(crate::events::HISTORY_UPDATED, &imported_history);
         }
         if let Some(imported_stats) = bundle.daily_stats {
             state.storage.save_daily_stats(&imported_stats)?;
             *state.daily_stats.lock().unwrap() = imported_stats.clone();
-            let _ = app.emit("stats-updated", &imported_stats);
+            let _ = app.emit(crate::events::STATS_UPDATED, &imported_stats);
         }
     } else if retention_days > 0 {
         let pruned_snapshot = {
@@ -232,12 +232,12 @@ pub fn import_backup(
             }
         };
         if let Some(snapshot) = pruned_snapshot {
-            let _ = app.emit("history-updated", &snapshot);
+            let _ = app.emit(crate::events::HISTORY_UPDATED, &snapshot);
         }
     }
 
     let res = get_bootstrap_state(state);
-    let _ = app.emit("config-updated", &res.config);
+    let _ = app.emit(crate::events::CONFIG_UPDATED, &res.config);
     sync_tray_styles(&app, &res.config);
     Ok(res)
 }

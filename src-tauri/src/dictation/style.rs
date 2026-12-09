@@ -82,7 +82,7 @@ pub(crate) fn record_wheel_style_hint(app: &AppHandle, state: &SharedState, via_
         }
         cfg.clone()
     };
-    let _ = app.emit("config-updated", &updated);
+    let _ = app.emit(crate::events::CONFIG_UPDATED, &updated);
 }
 
 #[cfg(test)]
