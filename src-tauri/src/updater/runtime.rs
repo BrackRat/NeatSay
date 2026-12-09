@@ -418,7 +418,7 @@ pub fn spawn_update_loop(app: AppHandle) {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             let status = check_now(&app, false).await;
-            let auto = app.state::<Arc<crate::SharedState>>().config.lock().unwrap().auto_update;
+            let auto = app.state::<Arc<crate::state::SharedState>>().config.lock().unwrap().auto_update;
             if auto && status.phase == UpdatePhase::Available {
                 let _ = download_latest(&app).await;
             }

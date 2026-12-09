@@ -77,7 +77,7 @@ use tauri::{AppHandle, Manager};
 const APPLY_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 fn is_busy(app: &AppHandle) -> bool {
-    let shared = app.state::<Arc<crate::SharedState>>();
+    let shared = app.state::<Arc<crate::state::SharedState>>();
     shared.is_recording.load(Ordering::SeqCst) || shared.is_processing.load(Ordering::SeqCst)
 }
 
@@ -139,7 +139,7 @@ pub fn spawn_apply_loop(app: AppHandle) {
             if state.ready_exe.lock().unwrap().is_none() {
                 continue;
             }
-            let auto_update = app.state::<Arc<crate::SharedState>>().config.lock().unwrap().auto_update;
+            let auto_update = app.state::<Arc<crate::state::SharedState>>().config.lock().unwrap().auto_update;
             let conditions = ApplyConditions {
                 auto_update,
                 busy: is_busy(&app),

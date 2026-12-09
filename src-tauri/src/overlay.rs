@@ -1,0 +1,259 @@
+//! The overlay capsule: payload, width, show and hide.
+
+use crate::dictation::style::style_label;
+use crate::models::{AppConfig, OverlayPayload, OverlayState};
+use crate::platform::{apply_overlay_style_and_position, hide_overlay_window};
+use crate::state::SharedState;
+use crate::style_select::{AppIdentity, DictationStyle};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// After the pointer leaves the "remember" capsule, it stays this long before hiding.
+pub(crate) const DONE_HOVER_GRACE_MS: u64 = 1200;
+/// Safety cap: a lost mouse-leave can't keep the done capsule up longer than this.
+pub(crate) const DONE_HOVER_MAX_MS: u64 = 30_000;
+
+/// Whether the done capsule with the "remember" offer should hide now.
+/// `waited_ms` counts from when it was shown; the caller has already waited the normal delay.
+pub(crate) fn done_hide_due(hovering: bool, ms_since_leave: u64, waited_ms: u64) -> bool {
+    waited_ms >= DONE_HOVER_MAX_MS || (!hovering && ms_since_leave >= DONE_HOVER_GRACE_MS)
+}
+
+/// Fill the capsule's style chip; nothing when polishing is off.
+pub(crate) fn overlay_style_fields(
+    d: &DictationStyle,
+    config: &AppConfig,
+    payload: &mut OverlayPayload,
+) {
+    if config.skip_polish {
+        return;
+    }
+    payload.style = Some(d.style.clone());
+    payload.style_label = Some(style_label(&d.style, config));
+    payload.style_source = d.source;
+    payload.app_name = d.app.as_ref().map(|a| a.display_name.clone());
+    payload.style_locked = d.locked;
+}
+
+pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
+    let mut payload = OverlayPayload {
+        state: OverlayState::Listening,
+        ..Default::default()
+    };
+    let config = state.config.lock().unwrap().clone();
+    let dictation = state.dictation.lock().unwrap().clone();
+    overlay_style_fields(&dictation, &config, &mut payload);
+    attach_app_icon(state, dictation.app.as_ref(), &mut payload);
+    payload
+}
+
+/// Put the app's cached icon on a payload that shows the style chip.
+pub(crate) fn attach_app_icon(
+    state: &SharedState,
+    app: Option<&AppIdentity>,
+    payload: &mut OverlayPayload,
+) {
+    if payload.app_name.is_some() {
+        payload.app_icon = app.and_then(|a| state.icons.get(&a.exe));
+    }
+}
+
+pub(crate) fn base_overlay_width_logical(payload: &OverlayPayload) -> f64 {
+    // The style chip/picker and the "remember" button need room beside the capsule.
+    if payload.state == OverlayState::Error || payload.style.is_some() || payload.offer_rule {
+        640.0
+    } else {
+        360.0
+    }
+}
+
+/// Never shrink the OS window while transitioning between two visible states
+/// (e.g. Listening -> Silent), so the capsule can animate down without clipping
+/// or shifting horizontally mid-flight.
+pub(crate) fn overlay_width_logical(prev: &OverlayPayload, next: &OverlayPayload) -> f64 {
+    let target = base_overlay_width_logical(next);
+    if prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden {
+        target.max(base_overlay_width_logical(prev))
+    } else {
+        target
+    }
+}
+
+pub(crate) fn show_overlay(
+    app: &AppHandle,
+    state: &Arc<SharedState>,
+    mut payload: OverlayPayload,
+    clickable: bool,
+) -> u64 {
+    let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    payload.gen = gen;
+    let width_logical = {
+        let mut guard = state.overlay_payload.lock().unwrap();
+        let width = overlay_width_logical(&guard, &payload);
+        *guard = payload.clone();
+        width
+    };
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.emit("overlay-state", &payload);
+        let overlay_for_main = overlay.clone();
+        let state_for_main = state.clone();
+        let payload_for_main = payload.clone();
+        let _ = overlay.run_on_main_thread(move || {
+            if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                apply_overlay_style_and_position(&overlay_for_main, width_logical, clickable);
+                let _ = overlay_for_main.emit("overlay-state", &payload_for_main);
+            }
+        });
+
+        // Watchdog: verify the overlay WebView2 rendered this state; recover or clear ghost HWND.
+        if payload.state != OverlayState::Hidden {
+            let app_watch = app.clone();
+            let state_watch = state.clone();
+            let overlay_watch = overlay.clone();
+            let payload_watch = payload;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                if state_watch.overlay_gen.load(Ordering::SeqCst) != gen
+                    || state_watch.overlay_acked_gen.load(Ordering::SeqCst) >= gen
+                {
+                    return;
+                }
+                let _ = overlay_watch.emit("overlay-state", &payload_watch);
+                let ov_main = overlay_watch.clone();
+                let st_main = state_watch.clone();
+                let pl_main = payload_watch.clone();
+                let _ = overlay_watch.run_on_main_thread(move || {
+                    if st_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                        apply_overlay_style_and_position(&ov_main, width_logical, clickable);
+                        let _ = ov_main.emit("overlay-state", &pl_main);
+                    }
+                });
+
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                if state_watch.overlay_gen.load(Ordering::SeqCst) != gen
+                    || state_watch.overlay_acked_gen.load(Ordering::SeqCst) >= gen
+                {
+                    return;
+                }
+                let _ = overlay_watch.eval("window.location.reload()");
+
+                tokio::time::sleep(Duration::from_millis(1400)).await;
+                if state_watch.overlay_gen.load(Ordering::SeqCst) != gen
+                    || state_watch.overlay_acked_gen.load(Ordering::SeqCst) >= gen
+                {
+                    return;
+                }
+                let ov_hide = overlay_watch.clone();
+                let st_hide = state_watch.clone();
+                let _ = overlay_watch.run_on_main_thread(move || {
+                    if st_hide.overlay_gen.load(Ordering::SeqCst) == gen {
+                        hide_overlay_window(&ov_hide);
+                    }
+                });
+                if state_watch.is_recording.load(Ordering::SeqCst) {
+                    let _ = app_watch.emit_to(
+                        "main",
+                        "toast-warning",
+                        "悬浮胶囊未能显示，麦克风仍在录制中",
+                    );
+                }
+            });
+        }
+    }
+    gen
+}
+
+pub(crate) fn hide_overlay(app: &AppHandle, state: &Arc<SharedState>) {
+    let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let hidden = OverlayPayload::default();
+    *state.overlay_payload.lock().unwrap() = hidden.clone();
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let _ = overlay.emit("overlay-state", hidden);
+    // Let the capsule play its exit animation before the window itself disappears.
+    // If a new overlay state arrives in the meantime, keep the window visible.
+    let state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(OVERLAY_EXIT_MS)).await;
+        if state.overlay_gen.load(Ordering::SeqCst) == gen {
+            let overlay_for_main = overlay.clone();
+            let state_for_main = state.clone();
+            let _ = overlay.run_on_main_thread(move || {
+                if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
+                    hide_overlay_window(&overlay_for_main);
+                }
+            });
+        }
+    });
+}
+
+pub(crate) const OVERLAY_EXIT_MS: u64 = 260;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AppConfig, OverlayPayload, PolishStyle};
+    use crate::style_select::{AppIdentity, DictationStyle};
+    #[test]
+    fn done_offer_stays_while_hovered() {
+        use super::{done_hide_due, DONE_HOVER_GRACE_MS, DONE_HOVER_MAX_MS};
+        // Pointer on the capsule: never hide (until the safety cap).
+        assert!(!done_hide_due(true, u64::MAX, 5_000));
+        // Pointer just left: wait out the grace period first.
+        assert!(!done_hide_due(false, DONE_HOVER_GRACE_MS - 1, 5_000));
+        assert!(done_hide_due(false, DONE_HOVER_GRACE_MS, 5_000));
+        // Never hovered: hide as soon as the normal delay is over.
+        assert!(done_hide_due(false, u64::MAX, 2_600));
+        // A lost mouse-leave can't keep the capsule up forever.
+        assert!(done_hide_due(true, 0, DONE_HOVER_MAX_MS));
+    }
+
+    #[test]
+    fn overlay_fields_hidden_when_skip_polish() {
+        let mut cfg = AppConfig::default();
+        cfg.skip_polish = true;
+        let d = DictationStyle::begin(&[], None, PolishStyle::Natural);
+        let mut p = OverlayPayload::default();
+        overlay_style_fields(&d, &cfg, &mut p);
+        assert_eq!(p.style, None);
+
+        cfg.skip_polish = false;
+        let app = AppIdentity {
+            exe: "wechat.exe".into(),
+            display_name: "微信".into(),
+        };
+        let d = DictationStyle::begin(&[], Some(app), PolishStyle::Light);
+        overlay_style_fields(&d, &cfg, &mut p);
+        assert_eq!(p.style, Some(PolishStyle::Light));
+        assert_eq!(p.style_label.as_deref(), Some("轻度清理"));
+        assert_eq!(p.app_name.as_deref(), Some("微信"));
+    }
+
+    #[test]
+    fn overlay_width_does_not_shrink_mid_transition() {
+        use super::overlay_width_logical;
+        use crate::models::OverlayState;
+
+        let hidden = OverlayPayload::default();
+        let listening_styled = OverlayPayload {
+            state: OverlayState::Listening,
+            style: Some(PolishStyle::Natural),
+            ..Default::default()
+        };
+        let listening_plain = OverlayPayload {
+            state: OverlayState::Listening,
+            ..Default::default()
+        };
+        let silent = OverlayPayload {
+            state: OverlayState::Silent,
+            ..Default::default()
+        };
+
+        assert_eq!(overlay_width_logical(&hidden, &silent), 360.0);
+        assert_eq!(overlay_width_logical(&listening_plain, &silent), 360.0);
+        assert_eq!(overlay_width_logical(&listening_styled, &silent), 640.0);
+    }
+}

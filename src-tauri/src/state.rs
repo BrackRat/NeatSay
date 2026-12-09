@@ -1,0 +1,106 @@
+//! Process-wide state shared by commands, the hotkey thread and the dictation pipeline.
+
+use crate::audio::AudioRecorder;
+use crate::models::{AppConfig, DailyStat, HistoryItem, OverlayPayload, PolishStyle};
+use crate::platform::{HotkeyController, HotkeyEvent};
+use crate::storage::Storage;
+use crate::style_select::{AppIdentity, DictationStyle};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::Arc;
+
+pub(crate) struct SharedState {
+    pub(crate) storage: Storage,
+    pub(crate) config: std::sync::Mutex<AppConfig>,
+    pub(crate) history: std::sync::Mutex<Vec<HistoryItem>>,
+    pub(crate) dictionary: std::sync::Mutex<Vec<String>>,
+    pub(crate) daily_stats: std::sync::Mutex<HashMap<String, DailyStat>>,
+    pub(crate) recorder: std::sync::Mutex<Option<AudioRecorder>>,
+    pub(crate) last_audio: std::sync::Mutex<Option<(Vec<u8>, u64)>>,
+    pub(crate) last_raw_text: std::sync::Mutex<Option<String>>,
+    pub(crate) last_failed_item_id: std::sync::Mutex<Option<String>>,
+    pub(crate) hotkey_ctrl: HotkeyController,
+    pub(crate) is_recording: AtomicBool,
+    pub(crate) is_processing: AtomicBool,
+    pub(crate) recording_gen: AtomicU64,
+    pub(crate) init_abort: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+    pub(crate) pipeline_gen: AtomicU64,
+    pub(crate) active_pipeline: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
+    pub(crate) overlay_gen: AtomicU64,
+    pub(crate) overlay_acked_gen: AtomicU64,
+    pub(crate) overlay_payload: std::sync::Mutex<OverlayPayload>,
+    /// (time, source) of the last start/toggle trigger; see `claim_trigger`.
+    pub(crate) last_trigger: std::sync::Mutex<(u64, TriggerSource)>,
+    /// Style of the dictation being recorded; locked when recording stops.
+    pub(crate) dictation: std::sync::Mutex<DictationStyle>,
+    /// Locked style and app of the last recording, for retry and "remember".
+    pub(crate) last_dictation: std::sync::Mutex<Option<(PolishStyle, Option<AppIdentity>)>>,
+    /// Pointer is over the done capsule's "remember" offer; keeps it from hiding.
+    pub(crate) overlay_hover: AtomicBool,
+    /// monotonic_ms() when the pointer last left it; 0 = never entered.
+    pub(crate) overlay_hover_left_at: AtomicU64,
+    pub(crate) icons: crate::app_icons::IconCache,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TriggerSource {
+    Hook,
+    Webview,
+}
+
+/// Inside a NeatSay window one key press reaches us twice: from the global hook
+/// and from the window's own listener. Returns false for the second of the two
+/// (the other source fired within 250 ms), so a press toggles exactly once.
+/// Start/Toggle/Stop must run once per press: a second Stop would bump the
+/// recording generation and silently drop the first Stop's audio. Cancel is
+/// idempotent and needs no de-duplication.
+pub(crate) fn needs_claim(evt: &HotkeyEvent) -> bool {
+    matches!(
+        evt,
+        HotkeyEvent::Toggle | HotkeyEvent::Start | HotkeyEvent::Stop
+    )
+}
+
+pub(crate) fn claim_trigger(state: &SharedState, src: TriggerSource) -> bool {
+    let now = monotonic_ms();
+    let mut last = state.last_trigger.lock().unwrap();
+    if is_duplicate_trigger(*last, now, src) {
+        return false;
+    }
+    *last = (now, src);
+    true
+}
+
+pub(crate) fn is_duplicate_trigger(
+    last: (u64, TriggerSource),
+    now: u64,
+    src: TriggerSource,
+) -> bool {
+    last.1 != src && last.0 > 0 && now.saturating_sub(last.0) < 250
+}
+
+#[cfg(test)]
+mod trigger_dedup_tests {
+    use super::{is_duplicate_trigger, TriggerSource::*};
+
+    #[test]
+    fn same_press_from_other_source_is_dropped() {
+        assert!(is_duplicate_trigger((1000, Hook), 1040, Webview));
+        assert!(is_duplicate_trigger((1000, Webview), 1040, Hook));
+    }
+
+    #[test]
+    fn same_source_and_later_presses_pass() {
+        assert!(!is_duplicate_trigger((1000, Hook), 1100, Hook));
+        assert!(!is_duplicate_trigger((1000, Hook), 1300, Webview));
+        assert!(!is_duplicate_trigger((0, Hook), 10, Webview));
+    }
+}
+
+pub(crate) fn monotonic_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
