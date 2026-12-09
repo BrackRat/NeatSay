@@ -1,3 +1,5 @@
+mod secrets;
+
 use super::{HotkeyControl, HotkeyEvent};
 use crate::models::{HotkeyBinding, TriggerMode};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -1461,10 +1463,10 @@ impl Autostart for super::Windows {
 
 impl Secrets for super::Windows {
     fn protect(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
-        crate::storage::dpapi_protect(plain, entropy)
+        secrets::protect(plain, entropy)
     }
     fn unprotect(cipher: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
-        crate::storage::dpapi_unprotect(cipher, entropy)
+        secrets::unprotect(cipher, entropy)
     }
 }
 
