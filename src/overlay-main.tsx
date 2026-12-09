@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { OverlayApp } from "./OverlayApp";
+import { OverlayApp } from "./overlay/OverlayApp";
 import "./styles/globals.css";
 
 interface ErrorBoundaryState {

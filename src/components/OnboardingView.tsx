@@ -13,7 +13,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
-import { ThemeHeroStep } from "@/components/ThemeHeroStep";
+import { ThemeHeroStep } from "@/components/onboarding/ThemeHeroStep";
 import { TitleBar } from "@/components/TitleBar";
 import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
 import { Button } from "@/components/ui/button";

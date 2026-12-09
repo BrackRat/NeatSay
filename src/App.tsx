@@ -16,7 +16,7 @@ import { DictionaryView } from "@/components/DictionaryView";
 import { HistoryView } from "@/components/HistoryView";
 import { OnboardingView } from "@/components/OnboardingView";
 import { ProviderIcon } from "@/components/ProviderIcon";
-import { SettingsView } from "@/components/SettingsView";
+import { SettingsView } from "@/components/settings/SettingsView";
 import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
