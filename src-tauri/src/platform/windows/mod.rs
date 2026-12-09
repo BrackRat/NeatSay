@@ -1,4 +1,5 @@
 mod secrets;
+mod update;
 
 use super::{HotkeyControl, HotkeyEvent};
 use crate::models::{HotkeyBinding, TriggerMode};
@@ -1490,16 +1491,15 @@ impl System for super::Windows {
 
 impl SelfUpdate for super::Windows {
     fn swap_in(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
-        crate::updater::apply::swap_exe(current_exe, new_exe)
+        update::swap_exe(current_exe, new_exe)
     }
     fn undo_swap(current_exe: &Path) -> Result<(), String> {
-        crate::updater::apply::undo_swap(current_exe)
+        update::undo_swap(current_exe)
     }
     fn discard_backup(current_exe: &Path) {
-        let _ = std::fs::remove_file(crate::updater::apply::old_exe_path(current_exe));
+        update::discard_backup(current_exe)
     }
     fn record_installed_version(version: &str, current_exe: &Path) {
-        let size = std::fs::metadata(current_exe).map(|m| m.len()).unwrap_or(0);
-        let _ = crate::install_ops::update_registry_version(version, size);
+        update::record_installed_version(version, current_exe)
     }
 }
