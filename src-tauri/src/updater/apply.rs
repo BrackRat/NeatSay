@@ -241,17 +241,19 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_removes_applied_updates() {
+    fn cleanup_removes_old_and_applied() {
         let root = temp_dir("cleanup");
         let exe = root.join("neatsay.exe");
         let updates = root.join("updates");
         fs::create_dir_all(&updates).unwrap();
         fs::write(&exe, "x").unwrap();
+        fs::write(exe.with_file_name("neatsay.exe.old"), "x").unwrap();
         for f in ["0.2.0.exe", "0.2.0.br", "0.1.0.exe", "0.3.0.exe", "releases.json", "releases.json.sig"] {
             fs::write(updates.join(f), "x").unwrap();
         }
 
         cleanup_after_update(&exe, &updates, "0.2.0");
+        assert!(!exe.with_file_name("neatsay.exe.old").exists());
         assert!(!updates.join("0.2.0.exe").exists());
         assert!(!updates.join("0.2.0.br").exists());
         assert!(!updates.join("0.1.0.exe").exists());

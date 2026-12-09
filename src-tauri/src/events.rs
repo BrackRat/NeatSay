@@ -1,5 +1,5 @@
 //! Names of the events the backend pushes to the webviews. Must match the
-//! `listenEvent` calls in `src/lib/tauri.ts`.
+//! `listenEvent` calls on the frontend (`src/lib/tauri/`).
 
 pub const CONFIG_UPDATED: &str = "config-updated";
 pub const HISTORY_UPDATED: &str = "history-updated";
