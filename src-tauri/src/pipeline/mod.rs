@@ -1,0 +1,352 @@
+//! Provider HTTP: speech-to-text, LLM polish (streaming), model lists and connection checks.
+
+mod gemini;
+mod http;
+mod models_list;
+mod openai;
+mod prompts;
+mod text;
+
+use self::gemini::{dictate_gemini_single_step_streaming, normalize_gemini_base};
+use self::http::{ensure_ok_status, http_client, map_reqwest_error};
+use self::openai::{
+    polish_text_streaming, polish_text_with_provider, resolve_openai_base, transcribe_audio,
+};
+use self::text::{finalize_polished_text, normalize_cn_numbers};
+pub use models_list::fetch_provider_models;
+pub use prompts::default_prompts_map;
+
+use crate::models::{AppConfig, PolishStyle, ProviderId, SpeedTier};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+pub(super) const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com";
+pub(super) const GEMINI_API_REVISION: &str = "2026-05-20";
+pub(super) const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
+pub(super) const GROQ_API_BASE: &str = "https://api.groq.com/openai/v1";
+pub(super) const SILICONFLOW_API_BASE: &str = "https://api.siliconflow.cn/v1";
+pub(super) const DASHSCOPE_API_BASE: &str = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+pub(super) const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com/v1";
+
+#[derive(Debug, Clone)]
+pub struct DictationSuccess {
+    pub raw_text: String,
+    pub polished_text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PipelineFailure {
+    pub message: String,
+    pub raw_text: Option<String>,
+    pub is_silent: bool,
+}
+
+impl PipelineFailure {
+    fn err(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            raw_text: None,
+            is_silent: false,
+        }
+    }
+
+    fn silent() -> Self {
+        Self {
+            message: "未识别到有效语音内容".to_string(),
+            raw_text: None,
+            is_silent: true,
+        }
+    }
+}
+
+impl std::fmt::Display for PipelineFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+pub async fn test_connection(
+    config: &AppConfig,
+    provider_override: Option<ProviderId>,
+) -> Result<String, String> {
+    let provider = provider_override.unwrap_or(config.active_provider);
+    let cred = config.credential_for(provider);
+    let api_key = cred.api_key.trim();
+    if api_key.is_empty() {
+        return Err(format!("请先填写 {} 的 API Key", provider.display_name()));
+    }
+
+    let client = http_client().map_err(|e| e.message)?;
+
+    match provider {
+        ProviderId::Gemini => {
+            let base = normalize_gemini_base(cred.custom_base_url.as_deref());
+            let url = format!("{base}/v1beta/models?pageSize=1");
+            let resp = client
+                .get(&url)
+                .header("x-goog-api-key", api_key)
+                .send()
+                .await
+                .map_err(map_reqwest_error)?;
+            ensure_ok_status(resp).await?;
+            Ok("Google Gemini 连接成功，已就绪".to_string())
+        }
+        ProviderId::Openai
+        | ProviderId::Groq
+        | ProviderId::Siliconflow
+        | ProviderId::Dashscope
+        | ProviderId::Deepseek
+        | ProviderId::Custom => {
+            let base = resolve_openai_base(provider, cred.custom_base_url.as_deref())?;
+            let url = format!("{base}/models");
+            let resp = client
+                .get(&url)
+                .bearer_auth(api_key)
+                .send()
+                .await
+                .map_err(map_reqwest_error)?;
+
+            if resp.status().as_u16() == 404 {
+                if let Some(model) = resolve_llm_model(config, provider) {
+                    let ping_url = format!("{base}/chat/completions");
+                    let ping_resp = client
+                        .post(&ping_url)
+                        .bearer_auth(api_key)
+                        .json(&json!({
+                            "model": model,
+                            "messages": [{"role": "user", "content": "ok"}],
+                            "max_tokens": 1
+                        }))
+                        .send()
+                        .await
+                        .map_err(map_reqwest_error)?;
+                    ensure_ok_status(ping_resp).await?;
+                    return Ok(format!("{} 连接成功，已就绪", provider.display_name()));
+                }
+            }
+
+            ensure_ok_status(resp).await?;
+            Ok(format!("{} 连接成功，已就绪", provider.display_name()))
+        }
+    }
+}
+
+pub async fn dictate_streaming<F>(
+    config: &AppConfig,
+    dictionary: &[String],
+    wav_bytes: &[u8],
+    mut on_stage_text: F,
+) -> Result<DictationSuccess, PipelineFailure>
+where
+    F: FnMut(&str, &str) + Send,
+{
+    let client = http_client()?;
+
+    // Gemini hears audio natively: when it does both jobs, do them in one request.
+    if config.effective_asr_provider() == ProviderId::Gemini
+        && config.effective_llm_provider() == ProviderId::Gemini
+    {
+        let cred = config.credential_for(ProviderId::Gemini);
+        if cred.api_key.trim().is_empty() {
+            return Err(PipelineFailure::err("尚未配置 Google Gemini API Key"));
+        }
+        return dictate_gemini_single_step_streaming(
+            &client,
+            config,
+            &cred,
+            dictionary,
+            wav_bytes,
+            &mut on_stage_text,
+        )
+        .await;
+    }
+
+    let asr_provider = config.effective_asr_provider();
+    let llm_provider = config.effective_llm_provider();
+
+    let asr_cred = config.credential_for(asr_provider);
+    if asr_cred.api_key.trim().is_empty() {
+        return Err(PipelineFailure::err(format!(
+            "尚未配置 {} 的 API Key",
+            asr_provider.display_name()
+        )));
+    }
+
+    let raw_text = transcribe_audio(
+        &client,
+        config,
+        asr_provider,
+        &asr_cred,
+        dictionary,
+        wav_bytes,
+    )
+    .await?;
+
+    on_stage_text("asr", &raw_text);
+
+    if config.skip_polish {
+        let normalized = normalize_cn_numbers(&raw_text);
+        return Ok(DictationSuccess {
+            raw_text,
+            polished_text: normalized,
+        });
+    }
+
+    let llm_cred = config.credential_for(llm_provider);
+    if llm_cred.api_key.trim().is_empty() {
+        return Err(PipelineFailure {
+            message: format!(
+                "已识别原文，但尚未配置润色服务 {} 的 API Key",
+                llm_provider.display_name()
+            ),
+            raw_text: Some(raw_text),
+            is_silent: false,
+        });
+    }
+
+    match polish_text_streaming(
+        &client,
+        config,
+        llm_provider,
+        &llm_cred,
+        dictionary,
+        &raw_text,
+        config.polish_style.clone(),
+        |accumulated| on_stage_text("llm", accumulated),
+    )
+    .await
+    {
+        Ok(polished) => {
+            let final_text = if polished.trim().is_empty() {
+                normalize_cn_numbers(&raw_text)
+            } else {
+                finalize_polished_text(&polished, &config.polish_style, &config.styles)
+            };
+            Ok(DictationSuccess {
+                raw_text,
+                polished_text: final_text,
+            })
+        }
+        Err(msg) => Err(PipelineFailure {
+            message: msg,
+            raw_text: Some(raw_text),
+            is_silent: false,
+        }),
+    }
+}
+
+pub async fn repolish_text(
+    config: &AppConfig,
+    dictionary: &[String],
+    source_text: &str,
+    style: PolishStyle,
+) -> Result<String, String> {
+    let llm_provider = config.effective_llm_provider();
+    let cred = config.credential_for(llm_provider);
+    if cred.api_key.trim().is_empty() {
+        return Err(format!(
+            "尚未配置 {} 的 API Key",
+            llm_provider.display_name()
+        ));
+    }
+    let client = http_client().map_err(|e| e.message)?;
+    polish_text_with_provider(
+        &client,
+        config,
+        llm_provider,
+        &cred,
+        dictionary,
+        source_text,
+        style.clone(),
+    )
+    .await
+    .map(|text| finalize_polished_text(&text, &style, &config.styles))
+}
+
+pub fn resolve_asr_model(config: &AppConfig, provider: ProviderId) -> Result<String, String> {
+    let cred = config.credential_for(provider);
+    if let Some(custom) = cred
+        .custom_asr_model
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(custom.to_string());
+    }
+    match provider {
+        ProviderId::Openai => Ok("gpt-4o-mini-transcribe".to_string()),
+        ProviderId::Groq => Ok("whisper-large-v3-turbo".to_string()),
+        ProviderId::Siliconflow => Ok("Qwen/Qwen3-ASR-1.7B".to_string()),
+        ProviderId::Dashscope => Ok("qwen3-asr-flash".to_string()),
+        ProviderId::Gemini => Ok("gemini-3.5-transcribe".to_string()),
+        ProviderId::Deepseek => Err("DeepSeek 不支持语音识别".to_string()),
+        ProviderId::Custom => Err("自定义接口需要填写语音识别模型名".to_string()),
+    }
+}
+
+pub fn resolve_llm_model(config: &AppConfig, provider: ProviderId) -> Option<String> {
+    let cred = config.credential_for(provider);
+    if let Some(custom) = cred
+        .custom_llm_model
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return Some(custom.to_string());
+    }
+    match (provider, config.speed_tier) {
+        (ProviderId::Openai, _) => Some("gpt-4o-mini".to_string()),
+        (ProviderId::Groq, SpeedTier::Balanced) => Some("llama-3.3-70b-versatile".to_string()),
+        (ProviderId::Groq, SpeedTier::Fast) => Some("llama-3.1-8b-instant".to_string()),
+        (ProviderId::Siliconflow, _) => Some("Qwen/Qwen2.5-7B-Instruct".to_string()),
+        (ProviderId::Dashscope, SpeedTier::Balanced) => Some("qwen-plus".to_string()),
+        (ProviderId::Dashscope, SpeedTier::Fast) => Some("qwen-turbo".to_string()),
+        (ProviderId::Deepseek, _) => Some("deepseek-flash".to_string()),
+        (ProviderId::Gemini, SpeedTier::Balanced) => Some("gemini-4-hydrogen".to_string()),
+        (ProviderId::Gemini, SpeedTier::Fast) => Some("gemini-3.5-flash-lite".to_string()),
+        (ProviderId::Custom, _) => None,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionCheckResult {
+    pub ok: bool,
+    pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[allow(unused_imports)]
+    use crate::pipeline::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
+
+    #[test]
+    fn parses_openai_and_gemini_sse_deltas() {
+        assert_eq!(parse_openai_sse_delta("data: [DONE]"), None);
+        assert_eq!(
+            parse_openai_sse_delta(
+                r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#
+            ),
+            None
+        );
+        assert_eq!(
+            parse_openai_sse_delta(r#"data: {"choices":[{"delta":{"content":"你好"}}]}"#)
+                .as_deref(),
+            Some("你好")
+        );
+
+        assert_eq!(
+            parse_gemini_sse_delta(
+                r#"data: {"event_type":"step.delta","delta":{"type":"thought_summary","thought_summary":"..."}}"#
+            ),
+            None
+        );
+        assert_eq!(
+            parse_gemini_sse_delta(
+                r#"data: {"event_type":"step.delta","delta":{"type":"text","text":"世界"}}"#
+            )
+            .as_deref(),
+            Some("世界")
+        );
+    }
+}
