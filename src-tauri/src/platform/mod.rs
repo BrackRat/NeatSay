@@ -9,9 +9,11 @@
 //! type-checks it too: when a trait changes, the Mac side fails to compile
 //! instead of silently falling behind.
 
+mod hotkey_logic;
 // Only the tests use it on Windows; it exists to be type-checked.
 #[cfg_attr(windows, allow(dead_code))]
 mod macos;
+mod overlay_geometry;
 #[cfg(windows)]
 pub(crate) mod windows;
 
@@ -25,6 +27,7 @@ use tauri::WebviewWindow;
 use macos::MacOs;
 
 /// Error returned by every capability the macOS build does not have yet.
+#[cfg_attr(windows, allow(dead_code))]
 pub const UNSUPPORTED: &str = "macOS 尚未支持";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
