@@ -1,5 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+/**
+ * Browser-preview backend (`pnpm dev` outside Tauri): in-memory state with the
+ * same API as bridge.ts, so every screen renders without the Rust side.
+ */
 import type {
   AppConfig,
   AppIdentity,
@@ -13,17 +15,11 @@ import type {
   ProviderId,
   Release,
   UpdateStatus,
-} from "./types";
+} from "../types.ts";
 
-declare global {
-  interface Window {
-    __TAURI_INTERNALS__?: unknown;
-  }
-}
+/** A listener's unsubscribe function (same shape as Tauri's UnlistenFn). */
+type UnlistenFn = () => void;
 
-export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
-}
 
 const DEFAULT_MOCK_STATE: BootstrapState = {
   config: {
@@ -202,8 +198,7 @@ const MOCK_MODELS: Record<ProviderId, { asr: string[]; llm: string[] }> = {
 };
 
 export async function getBootstrapState(): Promise<BootstrapState> {
-  if (!isTauriRuntime()) return structuredClone(mockState);
-  return invoke<BootstrapState>("get_bootstrap_state");
+  return structuredClone(mockState);
 }
 
 function pruneMockHistory(items: HistoryItem[], retentionDays: number): HistoryItem[] {
@@ -216,252 +211,179 @@ function pruneMockHistory(items: HistoryItem[], retentionDays: number): HistoryI
 }
 
 export async function saveConfig(config: AppConfig): Promise<BootstrapState> {
-  if (!isTauriRuntime()) {
-    mockState = {
-      ...mockState,
-      config: structuredClone(config),
-      history: pruneMockHistory(mockState.history, config.history_retention_days),
-      active_provider_ready: computeReady(config),
-    };
-    return structuredClone(mockState);
-  }
-  return invoke<BootstrapState>("save_config", { config });
+  mockState = {
+    ...mockState,
+    config: structuredClone(config),
+    history: pruneMockHistory(mockState.history, config.history_retention_days),
+    active_provider_ready: computeReady(config),
+  };
+  return structuredClone(mockState);
 }
 
 export async function exportBackup(includeHistory: boolean): Promise<string> {
-  if (!isTauriRuntime()) {
-    const bundle: BackupBundle = {
-      version: 1,
-      exported_at: new Date().toISOString(),
-      config: structuredClone(mockState.config),
-      dictionary: [...mockState.dictionary],
-      ...(includeHistory
-        ? {
-            history: mockState.history.map((h) => ({ ...h, audio_file: null })),
-            daily_stats: structuredClone(mockState.daily_stats),
-          }
-        : {}),
-    };
-    return JSON.stringify(bundle, null, 2);
-  }
-  return invoke<string>("export_backup", { includeHistory });
+  const bundle: BackupBundle = {
+    version: 1,
+    exported_at: new Date().toISOString(),
+    config: structuredClone(mockState.config),
+    dictionary: [...mockState.dictionary],
+    ...(includeHistory
+      ? {
+          history: mockState.history.map((h) => ({ ...h, audio_file: null })),
+          daily_stats: structuredClone(mockState.daily_stats),
+        }
+      : {}),
+  };
+  return JSON.stringify(bundle, null, 2);
 }
 
 export async function importBackup(
   json: string,
   includeHistory: boolean
 ): Promise<BootstrapState> {
-  if (!isTauriRuntime()) {
-    const bundle = JSON.parse(json) as BackupBundle;
-    if (!bundle || typeof bundle !== "object" || (bundle.version ?? 0) < 1 || !bundle.config) {
-      throw new Error("备份文件格式无效");
-    }
-    const nextConfig: AppConfig = {
-      ...structuredClone(mockState.config),
-      ...bundle.config,
-      history_retention_days: bundle.config.history_retention_days ?? 30,
-    };
-    const nextDict = Array.isArray(bundle.dictionary)
-      ? Array.from(new Set(bundle.dictionary.map((w) => w.trim()).filter(Boolean)))
-      : mockState.dictionary;
-    let nextHistory = mockState.history;
-    let nextStats = mockState.daily_stats;
-    if (includeHistory && Array.isArray(bundle.history)) {
-      nextHistory = pruneMockHistory(
-        bundle.history.map((h) => ({ ...h, audio_file: null })),
-        nextConfig.history_retention_days
-      );
-      if (bundle.daily_stats && typeof bundle.daily_stats === "object") {
-        nextStats = bundle.daily_stats;
-      }
-    } else {
-      nextHistory = pruneMockHistory(nextHistory, nextConfig.history_retention_days);
-    }
-    mockState = {
-      ...mockState,
-      config: nextConfig,
-      dictionary: nextDict,
-      history: nextHistory,
-      daily_stats: nextStats,
-      active_provider_ready: computeReady(nextConfig),
-    };
-    return structuredClone(mockState);
+  const bundle = JSON.parse(json) as BackupBundle;
+  if (!bundle || typeof bundle !== "object" || (bundle.version ?? 0) < 1 || !bundle.config) {
+    throw new Error("备份文件格式无效");
   }
-  return invoke<BootstrapState>("import_backup", { json, includeHistory });
+  const nextConfig: AppConfig = {
+    ...structuredClone(mockState.config),
+    ...bundle.config,
+    history_retention_days: bundle.config.history_retention_days ?? 30,
+  };
+  const nextDict = Array.isArray(bundle.dictionary)
+    ? Array.from(new Set(bundle.dictionary.map((w) => w.trim()).filter(Boolean)))
+    : mockState.dictionary;
+  let nextHistory = mockState.history;
+  let nextStats = mockState.daily_stats;
+  if (includeHistory && Array.isArray(bundle.history)) {
+    nextHistory = pruneMockHistory(
+      bundle.history.map((h) => ({ ...h, audio_file: null })),
+      nextConfig.history_retention_days
+    );
+    if (bundle.daily_stats && typeof bundle.daily_stats === "object") {
+      nextStats = bundle.daily_stats;
+    }
+  } else {
+    nextHistory = pruneMockHistory(nextHistory, nextConfig.history_retention_days);
+  }
+  mockState = {
+    ...mockState,
+    config: nextConfig,
+    dictionary: nextDict,
+    history: nextHistory,
+    daily_stats: nextStats,
+    active_provider_ready: computeReady(nextConfig),
+  };
+  return structuredClone(mockState);
 }
 
 export async function testProviderConnection(
   config: AppConfig,
   provider?: ProviderId
 ): Promise<ConnectionCheckResult> {
-  if (!isTauriRuntime()) {
-    const target = provider ?? config.active_provider;
-    const ok = Boolean(config.credentials[target]?.api_key?.trim());
-    return {
-      ok,
-      message: ok ? "预览模式：格式校验通过" : "请先填写 API Key",
-    };
-  }
-  return invoke<ConnectionCheckResult>("test_provider_connection", {
-    config,
-    provider: provider ?? null,
-  });
+  const target = provider ?? config.active_provider;
+  const ok = Boolean(config.credentials[target]?.api_key?.trim());
+  return {
+    ok,
+    message: ok ? "预览模式：格式校验通过" : "请先填写 API Key",
+  };
 }
 
 export async function fetchProviderModels(
-  config: AppConfig,
+  _config: AppConfig,
   provider: ProviderId,
   role: "asr" | "llm" | "all"
 ): Promise<string[]> {
-  if (!isTauriRuntime()) {
-    const entry = MOCK_MODELS[provider] ?? { asr: [], llm: [] };
-    return role === "asr" ? entry.asr : entry.llm;
-  }
-  return invoke<string[]>("fetch_provider_models", {
-    config,
-    provider,
-    role,
-  });
+  const entry = MOCK_MODELS[provider] ?? { asr: [], llm: [] };
+  return role === "asr" ? entry.asr : entry.llm;
 }
 
 export async function addDictionaryWord(words: string[]): Promise<string[]> {
-  if (!isTauriRuntime()) {
-    for (const w of words) {
-      const clean = w.trim();
-      if (clean && !mockState.dictionary.includes(clean)) {
-        mockState.dictionary.unshift(clean);
-      }
+  for (const w of words) {
+    const clean = w.trim();
+    if (clean && !mockState.dictionary.includes(clean)) {
+      mockState.dictionary.unshift(clean);
     }
-    return [...mockState.dictionary];
   }
-  return invoke<string[]>("add_dictionary_word", { words });
+  return [...mockState.dictionary];
 }
 
 export async function removeDictionaryWord(word: string): Promise<string[]> {
-  if (!isTauriRuntime()) {
-    mockState.dictionary = mockState.dictionary.filter((w) => w !== word);
-    return [...mockState.dictionary];
-  }
-  return invoke<string[]>("remove_dictionary_word", { word });
+  mockState.dictionary = mockState.dictionary.filter((w) => w !== word);
+  return [...mockState.dictionary];
 }
 
 export async function deleteHistoryItem(id: string): Promise<HistoryItem[]> {
-  if (!isTauriRuntime()) {
-    mockState.history = mockState.history.filter((h) => h.id !== id);
-    return [...mockState.history];
-  }
-  return invoke<HistoryItem[]>("delete_history_item", { id });
+  mockState.history = mockState.history.filter((h) => h.id !== id);
+  return [...mockState.history];
 }
 
 export async function clearHistory(): Promise<void> {
-  if (!isTauriRuntime()) {
-    mockState.history = [];
-    return;
-  }
-  return invoke("clear_history");
+  mockState.history = [];
+  return;
 }
 
 export async function repolishHistoryItem(
   id: string,
   style: PolishStyle
 ): Promise<HistoryItem> {
-  if (!isTauriRuntime()) {
-    const found = mockState.history.find((h) => h.id === id);
-    if (!found) throw new Error("未找到记录");
-    found.style = style;
-    return { ...found };
-  }
-  return invoke<HistoryItem>("repolish_history_item", { id, style });
+  const found = mockState.history.find((h) => h.id === id);
+  if (!found) throw new Error("未找到记录");
+  found.style = style;
+  return { ...found };
 }
 
 export async function retryHistoryItem(id: string): Promise<HistoryItem> {
-  if (!isTauriRuntime()) {
-    const found = mockState.history.find((h) => h.id === id);
-    if (!found) throw new Error("未找到记录");
-    found.status = "success";
-    found.error_message = null;
-    found.audio_file = null;
-    return { ...found };
-  }
-  return invoke<HistoryItem>("retry_history_item", { id });
+  const found = mockState.history.find((h) => h.id === id);
+  if (!found) throw new Error("未找到记录");
+  found.status = "success";
+  found.error_message = null;
+  found.audio_file = null;
+  return { ...found };
 }
 
 export async function listMicrophones(): Promise<string[]> {
-  if (!isTauriRuntime()) return [...mockState.microphones];
-  return invoke<string[]>("list_microphones");
+  return [...mockState.microphones];
 }
 
-export async function setHotkeyCaptureMode(capturing: boolean): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("set_hotkey_capture_mode", { capturing });
-}
+export async function setHotkeyCaptureMode(_capturing: boolean): Promise<void> {}
 
 export async function triggerWebviewHotkey(
-  action: "toggle" | "start" | "stop" | "cancel"
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("trigger_webview_hotkey", { action });
-}
+  _action: "toggle" | "start" | "stop" | "cancel"
+): Promise<void> {}
 
 export async function copyText(text: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    await navigator.clipboard?.writeText(text);
-    return;
-  }
-  return invoke("copy_text", { text });
+  await navigator.clipboard?.writeText(text);
+  return;
 }
 
-export async function dismissOverlay(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("dismiss_overlay");
-}
+export async function dismissOverlay(): Promise<void> {}
 
 export async function getOverlayState(): Promise<OverlayPayload> {
-  if (!isTauriRuntime()) {
-    return {
-      state: "hidden",
-      level: 0,
-      duration_ms: 0,
-      preview: null,
-      raw_text: null,
-      error: null,
-    };
-  }
-  return invoke<OverlayPayload>("get_overlay_state");
+  return {
+    state: "hidden",
+    level: 0,
+    duration_ms: 0,
+    preview: null,
+    raw_text: null,
+    error: null,
+  };
 }
 
-export async function ackOverlayState(gen: number): Promise<void> {
-  if (!isTauriRuntime() || gen <= 0) return;
-  return invoke("ack_overlay_state", { gen });
+export async function ackOverlayState(_gen: number): Promise<void> {}
+
+export async function cancelDictation(): Promise<void> {}
+
+export async function retryLastDictation(): Promise<void> {}
+
+export async function selectDictationStyle(_style: PolishStyle, _viaWheel = false): Promise<boolean> {
+  return true;
 }
 
-export async function cancelDictation(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("cancel_dictation");
-}
-
-export async function retryLastDictation(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("retry_last_dictation");
-}
-
-/** Change the style of the dictation being recorded. False once it is locked. */
-export async function selectDictationStyle(style: PolishStyle, viaWheel = false): Promise<boolean> {
-  if (!isTauriRuntime()) return true;
-  return invoke<boolean>("select_dictation_style", { style, viaWheel });
-}
-
-/** Save the last dictation's style as its app's rule. */
 export async function rememberAppStyle(): Promise<AppConfig | null> {
-  if (!isTauriRuntime()) return null;
-  return invoke<AppConfig>("remember_app_style");
+  return null;
 }
 
-/** Pointer over the done capsule's "remember" offer: keep it from hiding. */
-export async function setOverlayHover(hovering: boolean): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("set_overlay_hover", { hovering });
-}
+export async function setOverlayHover(_hovering: boolean): Promise<void> {}
 
 const MOCK_ICON = (color: string) =>
   `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${color}"/></svg>`)}`;
@@ -471,48 +393,31 @@ const MOCK_ICONS: Record<string, string> = {
   "code.exe": MOCK_ICON("#0078D4"),
 };
 
-/** Cached app icons (PNG data URLs) by exe; exes without one are left out. */
 export async function getAppIcons(exes: string[]): Promise<Record<string, string>> {
-  if (!isTauriRuntime()) {
-    return Object.fromEntries(exes.filter((e) => MOCK_ICONS[e]).map((e) => [e, MOCK_ICONS[e]]));
-  }
-  return invoke<Record<string, string>>("get_app_icons", { exes });
+  return Object.fromEntries(exes.filter((e) => MOCK_ICONS[e]).map((e) => [e, MOCK_ICONS[e]]));
 }
 
 /** Mock icon for the overlay's dev loop. */
 export const DEV_WECHAT_ICON = MOCK_ICONS["wechat.exe"];
 
-/** Apps NeatSay has recently dictated into, newest first. */
 export async function listRecentApps(): Promise<AppIdentity[]> {
-  if (!isTauriRuntime()) {
-    return [
-      { exe: "wechat.exe", display_name: "微信" },
-      { exe: "winword.exe", display_name: "Microsoft Word" },
-      { exe: "code.exe", display_name: "Visual Studio Code" },
-    ];
-  }
-  return invoke<AppIdentity[]>("list_recent_apps");
+  return [
+    { exe: "wechat.exe", display_name: "微信" },
+    { exe: "winword.exe", display_name: "Microsoft Word" },
+    { exe: "code.exe", display_name: "Visual Studio Code" },
+  ];
 }
 
-export async function startManualDictation(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("start_manual_dictation");
-}
+export async function startManualDictation(): Promise<void> {}
 
-export async function stopManualDictation(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("stop_manual_dictation");
-}
+export async function stopManualDictation(): Promise<void> {}
 
 export async function listenEvent<T>(
   event: string,
   handler: (payload: T) => void
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) {
-    if (event === "update-status") return mockUpdateListen(handler as (s: UpdateStatus) => void);
-    return () => {};
-  }
-  return listen<T>(event, (e) => handler(e.payload));
+  if (event === "update-status") return mockUpdateListen(handler as (s: UpdateStatus) => void);
+  return () => {};
 }
 
 // ---- updates --------------------------------------------------------------
@@ -581,39 +486,25 @@ const MOCK_RELEASES: Release[] = [
 ];
 
 export async function getUpdateStatus(): Promise<UpdateStatus> {
-  if (!isTauriRuntime()) return structuredClone(mockUpdate);
-  return invoke<UpdateStatus>("get_update_status");
+  return structuredClone(mockUpdate);
 }
 
 export async function checkForUpdates(): Promise<UpdateStatus> {
-  if (!isTauriRuntime()) return structuredClone(mockUpdate);
-  return invoke<UpdateStatus>("check_for_updates");
+  return structuredClone(mockUpdate);
 }
 
-export async function installUpdateNow(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("install_update_now");
-}
+export async function installUpdateNow(): Promise<void> {}
 
 export async function getReleaseNotes(): Promise<Release[]> {
-  if (!isTauriRuntime()) return structuredClone(MOCK_RELEASES);
-  return invoke<Release[]>("get_release_notes");
+  return structuredClone(MOCK_RELEASES);
 }
 
 export async function ackWhatsNew(): Promise<void> {
-  if (!isTauriRuntime()) {
-    mockUpdate = { ...mockUpdate, whats_new_from: null };
-    return;
-  }
-  return invoke("ack_whats_new");
+  mockUpdate = { ...mockUpdate, whats_new_from: null };
+  return;
 }
 
-/** Opens an external link in the default browser (the webview ignores target="_blank"). */
 export async function openUrl(url: string): Promise<void> {
   if (!url) return;
-  if (!isTauriRuntime()) {
-    window.open(url, "_blank", "noopener");
-    return;
-  }
-  await invoke("open_url", { url });
+  window.open(url, "_blank", "noopener");
 }

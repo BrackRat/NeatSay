@@ -1,12 +1,7 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
-import {
-  buildChordBinding,
-  codeToVkAndLabel,
-  type KeyEntry,
-  PRESET_HOTKEYS,
-  sameHotkeyBinding,
-} from "@/lib/providers";
+import { buildChordBinding, type KeyEntry, sameHotkeyBinding } from "@/lib/hotkeys";
+import { keymap } from "@/lib/platform";
 import { setHotkeyCaptureMode } from "@/lib/tauri";
 import type { HotkeyBinding } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -45,7 +40,7 @@ export function HotkeyPicker({
         setCapturing(false);
         return;
       }
-      const entry = codeToVkAndLabel(e.code, e.key, e.keyCode);
+      const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode);
       if (!entry) return;
       if (!heldKeysRef.current.has(entry.vk)) heldKeysRef.current.set(entry.vk, entry);
       const current = Array.from(heldKeysRef.current.values()).slice(0, 3);
@@ -57,7 +52,7 @@ export function HotkeyPicker({
     const onKeyUp = async (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const entry = codeToVkAndLabel(e.code, e.key, e.keyCode);
+      const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode);
       if (entry) heldKeysRef.current.delete(entry.vk);
       if (heldKeysRef.current.size === 0 && peakChordRef.current.length > 0) {
         const binding = buildChordBinding(peakChordRef.current);
@@ -82,7 +77,7 @@ export function HotkeyPicker({
 
   return (
     <div className={cn("flex flex-wrap items-center gap-2", className)}>
-      {PRESET_HOTKEYS.map((preset) => {
+      {keymap().presetHotkeys.map((preset) => {
         const selected = sameHotkeyBinding(value, preset);
         return (
           <button

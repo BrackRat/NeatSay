@@ -21,13 +21,9 @@ import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
 import { SimpleTooltip, TooltipProvider } from "@/components/ui/tooltip";
-import {
-  ALL_PROVIDER_LABELS,
-  codeToVkAndLabel,
-  getBindingKeys,
-  isHotkeyChordSatisfied,
-  keyBelongsToHotkey,
-} from "@/lib/providers";
+import { getBindingKeys, isHotkeyChordSatisfied, keyBelongsToHotkey } from "@/lib/hotkeys";
+import { keymap, setCurrentPlatform } from "@/lib/platform";
+import { ALL_PROVIDER_LABELS } from "@/lib/providers";
 import {
   ackWhatsNew,
   addDictionaryWord,
@@ -147,6 +143,7 @@ export function App() {
 
   React.useEffect(() => {
     getBootstrapState().then((boot) => {
+      setCurrentPlatform(boot.platform);
       setState(boot);
       applyThemeClass(boot.config.theme);
     });
@@ -239,7 +236,7 @@ export function App() {
         return;
       }
       if (e.repeat) return;
-      const entry = codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
+      const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
       if (!entry) return;
       held.add(entry.vk);
       if (
@@ -254,7 +251,7 @@ export function App() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      const entry = codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
+      const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
       if (entry) held.delete(entry.vk);
       if (chordActive && !isHotkeyChordSatisfied(bindingKeys, held)) {
         chordActive = false;
