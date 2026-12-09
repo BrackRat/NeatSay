@@ -29,6 +29,7 @@ pub fn get_bootstrap_state(state: State<'_, Arc<SharedState>>) -> BootstrapState
         active_provider_ready,
         default_prompts: pipeline::default_prompts_map(),
         daily_stats,
+        platform: crate::platform::NAME,
     }
 }
 

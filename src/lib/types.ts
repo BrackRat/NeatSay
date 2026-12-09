@@ -138,6 +138,8 @@ export interface OverlayPayload {
   app_icon?: string | null;
 }
 
+export type Platform = "windows" | "macos";
+
 export interface BootstrapState {
   config: AppConfig;
   history: HistoryItem[];
@@ -146,6 +148,7 @@ export interface BootstrapState {
   active_provider_ready: boolean;
   default_prompts: Record<PolishStyle, string>;
   daily_stats: Record<string, DailyStat>;
+  platform: Platform;
 }
 
 export interface ConnectionCheckResult {

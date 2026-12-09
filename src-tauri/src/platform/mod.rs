@@ -127,6 +127,10 @@ pub struct Windows;
 pub type Current = Windows;
 #[cfg(target_os = "macos")]
 pub type Current = MacOs;
+#[cfg(windows)]
+pub const NAME: crate::models::Platform = crate::models::Platform::Windows;
+#[cfg(target_os = "macos")]
+pub const NAME: crate::models::Platform = crate::models::Platform::Macos;
 #[cfg(not(any(windows, target_os = "macos")))]
 compile_error!("NeatSay 只支持 Windows 与 macOS");
 

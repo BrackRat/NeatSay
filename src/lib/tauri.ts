@@ -106,6 +106,7 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
   microphones: ["默认麦克风 (Realtek Audio)", "USB Studio Mic"],
   active_provider_ready: false,
   daily_stats: mockDailyStats(),
+  platform: "windows",
 };
 
 /** Browser-preview only: a few months of plausible activity for the dashboard. */
