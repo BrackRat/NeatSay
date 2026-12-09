@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[path = "../../src-tauri/src/install_ops.rs"]
+#[path = "../../src-tauri/src/platform/windows/install/ops.rs"]
 mod install_ops;
 
 use serde::Serialize;

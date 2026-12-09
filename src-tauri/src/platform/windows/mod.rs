@@ -1,3 +1,4 @@
+pub(crate) mod install;
 mod secrets;
 mod update;
 
@@ -1106,15 +1107,15 @@ fn key_input(vk: VIRTUAL_KEY, flags: u32) -> INPUT {
 
 #[cfg_attr(debug_assertions, allow(dead_code))]
 pub fn is_autostart_enabled() -> bool {
-    crate::install_ops::is_autostart_enabled()
+    install::ops::is_autostart_enabled()
 }
 
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("读取程序路径失败: {e}"))?;
-        crate::install_ops::set_autostart_for_exe(&exe, true)
+        install::ops::set_autostart_for_exe(&exe, true)
     } else {
-        crate::install_ops::set_autostart_for_exe(std::path::Path::new(""), false)
+        install::ops::set_autostart_for_exe(std::path::Path::new(""), false)
     }
 }
 
@@ -1169,7 +1170,7 @@ mod tests {
 
     #[test]
     fn autostart_command_quotes_exe_and_appends_flag() {
-        let cmd = crate::install_ops::autostart_command(std::path::Path::new(r"C:\Program Files\NeatSay\neatsay.exe"));
+        let cmd = install::ops::autostart_command(std::path::Path::new(r"C:\Program Files\NeatSay\neatsay.exe"));
         assert_eq!(cmd, "\"C:\\Program Files\\NeatSay\\neatsay.exe\" --autostart");
     }
 
@@ -1440,7 +1441,7 @@ impl Foreground for super::Windows {
 
 impl Windowing for super::Windows {
     fn prepare_webview_window(window: &WebviewWindow) {
-        crate::install_ops::disable_default_context_menu(window)
+        install::ops::disable_default_context_menu(window)
     }
     fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool) {
         apply_overlay_style_and_position(window, width_logical, clickable)

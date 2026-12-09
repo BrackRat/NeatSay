@@ -50,7 +50,7 @@ All `invoke` calls and event listening go through `src/lib/tauri.ts`; shared sha
 - Release-only behavior is gated with `#[cfg(not(debug_assertions))]` (e.g. syncing autostart with the registry), so `tauri dev` won't touch it.
 
 ### Installer (`src-installer/`, `scripts/build-installer.mjs`)
-Not Tauri's NSIS bundler. The script builds `neatsay.exe` with `tauri build --no-bundle`, builds `dist-installer/` via `vite.installer.config.ts`, Brotli-compresses the exe into `src-installer/payload/neatsay.exe.br` (8-byte LE size header), then compiles the `neatsay-setup` crate which `include_bytes!`s that payload. The setup crate shares code by `#[path]`-including `src-tauri/src/install_ops.rs` — changes there affect both the app's uninstaller and the setup exe. The setup crate won't compile until the payload exists.
+Not Tauri's NSIS bundler. The script builds `neatsay.exe` with `tauri build --no-bundle`, builds `dist-installer/` via `vite.installer.config.ts`, Brotli-compresses the exe into `src-installer/payload/neatsay.exe.br` (8-byte LE size header), then compiles the `neatsay-setup` crate which `include_bytes!`s that payload. The setup crate shares code by `#[path]`-including `src-tauri/src/platform/windows/install/ops.rs` — changes there affect both the app's uninstaller and the setup exe. The setup crate won't compile until the payload exists.
 
 ### Design references
 `design/` holds standalone prototypes (`art-bible.html`, `capsule-motion.js`, `pixel-icons.js`). `src/lib/capsuleMotion.ts` is a port of `design/capsule-motion.js` (the dot-pool capsule animation: listening/polishing/done/error states); keep them aligned when changing the motion. `docs/superpowers/specs|plans/` contain dated design specs and implementation plans for past features.

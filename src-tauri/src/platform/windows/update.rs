@@ -39,7 +39,7 @@ pub fn discard_backup(current_exe: &Path) {
 /// Keeps the "Apps & features" entry's version and size current.
 pub fn record_installed_version(version: &str, current_exe: &Path) {
     let size = std::fs::metadata(current_exe).map(|m| m.len()).unwrap_or(0);
-    let _ = crate::install_ops::update_registry_version(version, size);
+    let _ = super::install::ops::update_registry_version(version, size);
 }
 
 #[cfg(test)]
