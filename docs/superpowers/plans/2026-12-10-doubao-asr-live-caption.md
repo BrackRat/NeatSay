@@ -30,6 +30,18 @@
 4. **Dictionary empty, or a single word longer than the 100-token budget** → nothing breaks; the word is skipped and counted as overflow. Test: Task 2 `oversized_single_word_is_skipped`.
 5. **Short / silent recording with Doubao selected** → no paste, sockets closed, the caption never opens. Test: Task 6 `silent_recording_closes_sessions_without_result`.
 
+## Amendments after the live probe (override the tasks below)
+
+See the spec section "实测后的修订". Concretely:
+
+- **Task 1 is done** (commit `6fb2896`). `doubao_proto.rs` already has the offline binary codec, `offline_request_json`, `offline_text`, the realtime JSON helpers (`realtime_session_create`, `realtime_append`, `realtime_close`, `parse_realtime` → `RealtimeEvent`) and `merge`. The `AsrUpdate`/`parse_update`/`request_json` items in Task 1 are superseded.
+- **Task 2:** `HotwordLimit` keeps only `Words(5000)`; Doubao is `DoubaoContext { limit: Words(5000) }` in both modes, and `stream_only` drops out of `channel_for`. Replace `stream_budget_keeps_newest_first` / `oversized_single_word_is_skipped` with `words_budget_keeps_newest_first` (5003 words → 5000 kept, overflow 3, kept words are the first 5000) and `empty_dictionary`. Drop `estimate_tokens` and `stream_limit`.
+- **Task 3:** add `ProviderCredential.asr_extra: Option<String>` (JSON text, `#[serde(default)]`); default resource `volc.seedasr.sauc.duration`, and `DOUBAO_RESOURCES` lists the 2.0 IDs first.
+- **Task 4:** the Stream session speaks the realtime JSON protocol over text frames (wait for `Created` before sending audio; buffer until then). Updates are `LiveUpdate { text: String, definite: usize, audio_end_ms: Option<u64> }`, built as completed-sentences text + current partial; `definite` = chars of completed sentences. Stream-only final = completed sentences joined, after `Closed`. A fatal `RealtimeEvent::Error` ends the session; a non-fatal one is logged. The Offline session uses the binary codec. Both sessions apply the parsed `asr_extra` (`realtime` / `offline` parts) through `merge`, before the app-owned fields. Mock-server tests: realtime partial → completed → closed; offline as written.
+- **Task 6:** unchanged except `stream_second_pass` goes away.
+- **Task 11:** `DictionaryBudget { fits, total }` (no `stream_limit`), `None` unless overflow over 5000 words; notice has no button; test `budget_only_over_5000`.
+- **Task 12:** also add the "高级参数" row (Collapsible from `src/components/ui/collapsible.tsx`, a mono `Textarea`, a "恢复默认" ghost button; invalid JSON keeps the field red-bordered and unsaved). Default text = `{"realtime": {...}, "offline": {...}}` from a backend-exported default so both sides agree: add command `doubao_default_params() -> String`.
+
 ---
 
 ### Task 1: Doubao frame codec and a live probe

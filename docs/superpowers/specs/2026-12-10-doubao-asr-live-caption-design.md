@@ -2,6 +2,18 @@
 
 日期：2026-12-10
 
+## 实测后的修订（2026-12-10，优先于下文）
+
+用测试账号跑通了两个接口（`src-tauri/examples/doubao_probe.rs`），据此修订：
+
+1. **流式改用新版实时协议。** 地址 `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`，纯 JSON 文本帧：`session.create` → `input_audio_buffer.append`（base64 PCM）→ `session.close`，等收到 `session.closed` 再断开。模型 `seed-asr-realtime-2.0`，只需 `X-Api-Key`。服务端自动分句，每句先发多次 `…transcription.partial`（本句完整临时文本），结束后发一次 `…transcription.completed`（本句定稿）。热词放在 `session.audio.input.transcription.keywords`（字符串数组）。没有二遍识别：仅用流式模式下，最终文字就是各句 `completed` 按顺序拼接。实测首个临时结果约在开口后 0.75 秒，之后每 0.3–0.5 秒一条，松手后约 0.15 秒定稿。
+2. **离线仍是 `bigmodel_nostream`**（文档称"一句话识别"，推荐用于语音输入）。热词 `corpus.context` 是 JSON 字符串，已确认。默认资源改为 2.0：`volc.seedasr.sauc.duration`。实测松手后约 0.9 秒出结果，比流式多约 0.8 秒；默认仍用离线（用户的决定）。
+3. **热词上限两种方式都按 5000 个词。** 实时接口传 200、1000、5000 个热词都正常返回，旧协议的 100 token 限制不再适用。因此：
+   - 第 3 节的豆包流式预算 `StreamTokens(100)` 取消，两种方式都是 `Words(5000)`；
+   - 第 7 节的红点和提示保留，但只在词典超过 5000 个词时出现；提示不带按钮（`dictionary_budget` 去掉 `stream_limit` 字段）。
+4. **`definite` 与时间：** 实时协议没有"已确认前缀"字段。已确认的字 = 之前各句 `completed` 的文字；当前句的 `partial` 都算未确认。每句的结束时间用 `speech_stopped.audio_end_ms`；临时结果的时间先按"收到时录音时长 − 420 ms"估算。`show_words_timestamps` 在 `session.extension.request` 下没有返回字级时间，实现时再确认字段位置，确认不了就用估算。
+5. **高级参数（新增）。** 豆包识别卡片最下方一行可折叠的"高级参数"，展开是一个等宽字体的 JSON 输入框，预填当前生效的参数，分 `realtime`（合并进 `session.create` 的 `session`）和 `offline`（合并进请求的 `request`）两部分；一个"恢复默认"按钮；JSON 不合法时不保存。音频格式、采样率、模型、热词由应用填写，高级参数里改了也会被覆盖。存在 `ProviderCredential.asr_extra: Option<String>`（JSON 文本）。默认参数由用户稍后挑选；在此之前用：实时 `delay: "medium"`、`silence_duration_ms: 800`；离线 `enable_itn`、`enable_punc`、`show_utterances` 为 true。
+
 ## 意图
 
 1. **词典要真正进到语音识别。** 现在词典只在润色时可靠生效。到了识别阶段，两个默认模型（硅基流动 `Qwen/Qwen3-ASR-1.7B`、百炼 `qwen3-asr-flash`）都拿不到词典。原因是代码按服务商判断要不要传，但硅基流动和百炼都是中转，里面跑的是别家的模型。要不要传、怎么传，应该由模型决定。
