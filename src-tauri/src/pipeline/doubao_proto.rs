@@ -147,6 +147,8 @@ pub(crate) fn offline_request_json(hotwords: &[String], extra: Option<&Value>) -
     if let Some(extra) = extra {
         merge(&mut req["request"], extra);
     }
+    // App-owned: the audio we actually send and the only model this endpoint has.
+    req["request"]["model_name"] = json!("bigmodel");
     if !hotwords.is_empty() {
         let words: Vec<Value> = hotwords.iter().map(|w| json!({ "word": w })).collect();
         req["request"]["corpus"]["context"] =
@@ -183,6 +185,10 @@ pub(crate) fn realtime_session_create(event_id: &str, keywords: &[String], extra
     if let Some(extra) = extra {
         merge(&mut ev["session"], extra);
     }
+    // App-owned: the audio we actually send and the realtime model.
+    ev["session"]["type"] = json!("transcription");
+    ev["session"]["audio"]["input"]["format"] = json!({ "type": "pcm", "rate": 16000 });
+    ev["session"]["audio"]["input"]["transcription"]["model"] = json!(REALTIME_MODEL);
     if !keywords.is_empty() {
         ev["session"]["audio"]["input"]["transcription"]["keywords"] = json!(keywords);
     }
@@ -351,6 +357,19 @@ mod tests {
             parse_realtime(f),
             RealtimeEvent::Error { fatal: true, code: "quota".into(), message: "no".into() }
         );
+    }
+
+    #[test]
+    fn realtime_extra_cannot_change_audio_or_model() {
+        let extra = json!({"audio": {"input": {
+            "format": {"type": "mp3", "rate": 8000},
+            "transcription": {"model": "x", "delay": "low"}
+        }}});
+        let ev = realtime_session_create("e", &[], Some(&extra));
+        let input = &ev["session"]["audio"]["input"];
+        assert_eq!(input["format"], json!({"type": "pcm", "rate": 16000}));
+        assert_eq!(input["transcription"]["model"], json!(REALTIME_MODEL));
+        assert_eq!(input["transcription"]["delay"], json!("low"));
     }
 
     #[test]

@@ -28,6 +28,18 @@ pub(super) async fn transcribe_audio(
         ProviderId::Deepseek => Err(PipelineFailure::err(
             "DeepSeek 仅支持文本润色，请在语音识别中选择硅基流动、百炼或其他服务商",
         )),
+        ProviderId::Doubao => {
+            let pcm = super::doubao::pcm_from_wav(wav_bytes);
+            let text = super::doubao::recognize_pcm(cred, dictionary, pcm)
+                .await
+                .map_err(PipelineFailure::err)?;
+            let text = clean_asr_text(&text);
+            if has_meaningful_speech_text(&text) {
+                Ok(text)
+            } else {
+                Err(PipelineFailure::silent())
+            }
+        }
         ProviderId::Gemini => {
             let base = normalize_gemini_base(cred.custom_base_url.as_deref());
             let url = format!("{base}/v1beta/interactions");
@@ -359,6 +371,7 @@ pub(super) fn resolve_openai_base(
         ProviderId::Deepseek => Ok(DEEPSEEK_API_BASE.to_string()),
         ProviderId::Custom => Err("自定义接口需要填写 Base URL".to_string()),
         ProviderId::Gemini => Ok(GEMINI_API_BASE.to_string()),
+        ProviderId::Doubao => Err("豆包只提供语音识别".to_string()),
     }
 }
 

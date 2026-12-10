@@ -565,6 +565,7 @@ custom = \"整理成邮件\"
                 custom_base_url: None,
                 custom_asr_model: None,
                 custom_llm_model: None,
+                ..Default::default()
             },
         );
         storage.save_config(&cfg).expect("save config");

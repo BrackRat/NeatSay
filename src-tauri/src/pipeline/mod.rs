@@ -1,6 +1,8 @@
 //! Provider HTTP: speech-to-text, LLM polish (streaming), model lists and connection checks.
 
 mod gemini;
+pub mod asr_hotwords;
+pub mod doubao;
 mod doubao_proto;
 mod http;
 mod models_list;
@@ -80,6 +82,10 @@ pub async fn test_connection(
     let client = http_client().map_err(|e| e.message)?;
 
     match provider {
+        ProviderId::Doubao => {
+            doubao::test_connection(&cred).await?;
+            Ok("豆包 连接成功，已就绪".to_string())
+        }
         ProviderId::Gemini => {
             let base = normalize_gemini_base(cred.custom_base_url.as_deref());
             let url = format!("{base}/v1beta/models?pageSize=1");
@@ -282,6 +288,7 @@ pub fn resolve_asr_model(config: &AppConfig, provider: ProviderId) -> Result<Str
         ProviderId::Gemini => Ok("gemini-3.5-transcribe".to_string()),
         ProviderId::Deepseek => Err("DeepSeek 不支持语音识别".to_string()),
         ProviderId::Custom => Err("自定义接口需要填写语音识别模型名".to_string()),
+        ProviderId::Doubao => Ok("volc.seedasr.sauc.duration".to_string()),
     }
 }
 
@@ -306,6 +313,7 @@ pub fn resolve_llm_model(config: &AppConfig, provider: ProviderId) -> Option<Str
         (ProviderId::Gemini, SpeedTier::Balanced) => Some("gemini-4-hydrogen".to_string()),
         (ProviderId::Gemini, SpeedTier::Fast) => Some("gemini-3.5-flash-lite".to_string()),
         (ProviderId::Custom, _) => None,
+        (ProviderId::Doubao, _) => None,
     }
 }
 

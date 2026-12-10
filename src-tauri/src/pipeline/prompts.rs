@@ -141,7 +141,7 @@ pub fn apply_thinking_param(provider: ProviderId, thinking_mode: ThinkingMode, b
                 body["reasoning_effort"] = json!("low");
             }
         }
-        ProviderId::Groq => {}
+        ProviderId::Groq | ProviderId::Doubao => {}
     }
 }
 
