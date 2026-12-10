@@ -3,10 +3,11 @@
  *
  * Recognised text gathers out of the waveform's own dots as it flows left: the
  * sound a word came from becomes that word, drawn on the caption's 14px font.
- * The glyphs sit on one continuous line (no overlap), keep flowing left, fade at
- * the capsule's left edge, and in that moment appear in the caption above with
- * the app's `ns-incoming-in` entrance. When speech outruns the line, the line
- * speeds up smoothly.
+ * The glyphs sit on one continuous line (no overlap), keep flowing left and fade
+ * at the capsule's left edge. The caption above shows each character the moment it
+ * arrives (the app's `ns-incoming-in` entrance), at the same time as it starts to
+ * form in the capsule, so someone reading the caption sees no extra delay. When
+ * speech outruns the line, the line speeds up smoothly.
  */
 import type { createCapsuleMotion } from "@/lib/capsuleMotion";
 import { commonPrefix, lineSpeedTarget } from "@/lib/liveCaption";
@@ -166,7 +167,6 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
   function stepWords(t: number, dtMs: number) {
     const w = waveRect();
     const fadeW = 0.12 * w.w; // the waveform canvas's own left fade
-    const portal = fadeW * 0.5; // a glyph crosses over halfway through it
     const formX = fadeW + 6; // fully formed here
     line.v += (lineSpeedTarget(V0, line.tail - line.off, w.w) - line.v) * easeK(dtMs, 220);
     if (scrolling) line.off += line.v * dtMs;
@@ -182,7 +182,6 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
       let alive = false, gx0 = Infinity, gx1 = -Infinity;
       for (const g of word.glyphs) {
         const gx = g.sx - line.off;
-        if (!g.shown && gx + g.sample.adv / 2 < portal) showGlyph(g);
         gx0 = Math.min(gx0, gx);
         gx1 = Math.max(gx1, gx + g.sample.adv);
         for (const c of g.cells) {
@@ -325,9 +324,9 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
           const end = Math.max(spokenAt, audioCursor + 1);
           claimWord(fresh, audioCursor, end, t);
           audioCursor = end;
-        } else {
-          fresh.forEach(showGlyph);
         }
+        // The caption and the capsule start together.
+        fresh.forEach(showGlyph);
       }
       for (let j = 0; j < Math.min(definite, model.length); j++) {
         const m = model[j];
