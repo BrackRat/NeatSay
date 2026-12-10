@@ -16,6 +16,8 @@ pub(crate) struct SharedState {
     pub(crate) dictionary: std::sync::Mutex<Vec<String>>,
     pub(crate) daily_stats: std::sync::Mutex<HashMap<String, DailyStat>>,
     pub(crate) recorder: std::sync::Mutex<Option<AudioRecorder>>,
+    /// Recognition running alongside the current recording, if any.
+    pub(crate) live: std::sync::Mutex<Option<crate::dictation::live::LiveDictation>>,
     pub(crate) last_audio: std::sync::Mutex<Option<(Vec<u8>, u64)>>,
     pub(crate) last_raw_text: std::sync::Mutex<Option<String>>,
     pub(crate) last_failed_item_id: std::sync::Mutex<Option<String>>,

@@ -75,6 +75,10 @@ export function createCapsuleMotion(
       setColors(_c: { ink?: string; accent?: string; error?: string }) {},
       destroy() {},
       get size() { return { width: cols * pitch, height: ROWS * pitch }; },
+      setHold(_ranges: Array<[number, number]>) {},
+      snapshot(_c0: number, _c1: number): Array<{ x: number; y: number; a: number }> { return []; },
+      pitch,
+      dot,
     };
   }
   const ctx = maybeCtx;
@@ -95,6 +99,10 @@ export function createCapsuleMotion(
   let level = 0;
   let env = 0;
   const hist = new Array(cols).fill(0);
+  // Columns that yield to something drawn in their place (live-caption glyphs).
+  // holdT is set per frame; holdV fades toward it and rides with the wave.
+  const holdT = new Array(cols).fill(0);
+  const holdV = new Array(cols).fill(0);
   let lastPush = performance.now();
   let xOff = 0;
   let raf = 0;
@@ -132,6 +140,8 @@ export function createCapsuleMotion(
 
   /** Hand every dot's state to the column on its left (the wave moves, dots ride it). */
   function shiftColumns() {
+    holdV.shift();
+    holdV.push(0);
     for (let c = 0; c < cols - 1; c++) for (let k = 0; k < ROWS; k++) {
       const a = grid[c][k], b = grid[c + 1][k];
       a.y = b.y; a.a = b.a; a.hot = b.hot;
@@ -295,6 +305,7 @@ export function createCapsuleMotion(
     const kFade = reduce ? 1 : 1 - Math.exp(-dt / 0.055);
     const kHot = reduce ? 1 : 1 - Math.exp(-dt / 0.028);
     const base = state === "error" ? error : ink;
+    for (let c = 0; c < cols; c++) holdV[c] += (holdT[c] - holdV[c]) * kFade;
     for (const col of grid) for (const d of col) {
       if (now >= d.wait) {
         d.x += (d.tx - d.x) * kPos;
@@ -303,11 +314,13 @@ export function createCapsuleMotion(
         d.hot += (d.thot - d.hot) * kHot;
       }
       if (d.a < 0.02) continue;
+      const keep = 1 - holdV[Math.max(0, Math.min(cols - 1, Math.round(d.x + xOff)))];
+      if (keep < 0.02) continue;
       const X = (d.x + xOff) * pitch + pad;
       const Y = d.y * pitch + pad;
       const hot = state === "error" ? 0 : d.hot;
-      if (hot < 0.98) { ctx.globalAlpha = Math.min(1, d.a) * (1 - hot); ctx.fillStyle = base; ctx.fillRect(X, Y, dot, dot); }
-      if (hot > 0.02) { ctx.globalAlpha = Math.min(1, d.a) * hot; ctx.fillStyle = accent; ctx.fillRect(X, Y, dot, dot); }
+      if (hot < 0.98) { ctx.globalAlpha = Math.min(1, d.a) * (1 - hot) * keep; ctx.fillStyle = base; ctx.fillRect(X, Y, dot, dot); }
+      if (hot > 0.02) { ctx.globalAlpha = Math.min(1, d.a) * hot * keep; ctx.fillStyle = accent; ctx.fillRect(X, Y, dot, dot); }
     }
     ctx.globalAlpha = 1;
   }
@@ -330,6 +343,24 @@ export function createCapsuleMotion(
     destroy() { cancelAnimationFrame(raf); running = false; },
     /** CSS size of the dot field. */
     get size() { return { width: cols * pitch, height: ROWS * pitch }; },
+    /** Screen-column ranges [c0, c1) that yield this frame; everything else shows. */
+    setHold(ranges: Array<[number, number]>) {
+      holdT.fill(0);
+      for (const [c0, c1] of ranges) for (let c = Math.max(0, Math.floor(c0)); c < Math.min(cols, Math.ceil(c1)); c++) holdT[c] = 1;
+    },
+    /** The dots drawn in screen columns [c0, c1), in canvas CSS px. */
+    snapshot(c0: number, c1: number) {
+      const pad = (pitch - dot) / 2;
+      const out: Array<{ x: number; y: number; a: number }> = [];
+      for (const col of grid) for (const d of col) {
+        const sc = d.x + xOff;
+        if (sc < c0 || sc >= c1 || d.a < 0.05) continue;
+        out.push({ x: sc * pitch + pad, y: d.y * pitch + pad, a: Math.min(1, d.a) });
+      }
+      return out;
+    },
+    pitch,
+    dot,
   };
 }
 

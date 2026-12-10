@@ -31,6 +31,9 @@ ed25519-dalek = "2"
 sha2 = "0.10"
 semver = "1"
 brotli-decompressor = "6"
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+futures-util = "0.3"
+flate2 = "1"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

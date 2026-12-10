@@ -46,6 +46,7 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
     let dictation = state.dictation.lock().unwrap().clone();
     overlay_style_fields(&dictation, &config, &mut payload);
     attach_app_icon(state, dictation.app.as_ref(), &mut payload);
+    payload.caption = crate::dictation::live::wants_live(&config);
     payload
 }
 
@@ -72,6 +73,31 @@ pub(crate) fn base_overlay_width_logical(payload: &OverlayPayload) -> f64 {
 /// Never shrink the OS window while transitioning between two visible states
 /// (e.g. Listening -> Silent), so the capsule can animate down without clipping
 /// or shifting horizontally mid-flight.
+pub(crate) const OVERLAY_HEIGHT: f64 = 100.0;
+/// Room for the live caption above the capsule.
+pub(crate) const OVERLAY_HEIGHT_CAPTION: f64 = 174.0;
+
+pub(crate) fn base_overlay_height_logical(payload: &OverlayPayload) -> f64 {
+    let shows_caption = payload.caption
+        && matches!(payload.state, OverlayState::Listening | OverlayState::Polishing);
+    if shows_caption {
+        OVERLAY_HEIGHT_CAPTION
+    } else {
+        OVERLAY_HEIGHT
+    }
+}
+
+/// Window size for `next`; like the width, the height never shrinks between two visible states.
+pub(crate) fn overlay_size_logical(prev: &OverlayPayload, next: &OverlayPayload) -> (f64, f64) {
+    let h = base_overlay_height_logical(next);
+    let h = if prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden {
+        h.max(base_overlay_height_logical(prev))
+    } else {
+        h
+    };
+    (overlay_width_logical(prev, next), h)
+}
+
 pub(crate) fn overlay_width_logical(prev: &OverlayPayload, next: &OverlayPayload) -> f64 {
     let target = base_overlay_width_logical(next);
     if prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden {
@@ -89,11 +115,11 @@ pub(crate) fn show_overlay(
 ) -> u64 {
     let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     payload.gen = gen;
-    let width_logical = {
+    let (width_logical, height_logical) = {
         let mut guard = state.overlay_payload.lock().unwrap();
-        let width = overlay_width_logical(&guard, &payload);
+        let size = overlay_size_logical(&guard, &payload);
         *guard = payload.clone();
-        width
+        size
     };
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.emit(crate::events::OVERLAY_STATE, &payload);
@@ -102,7 +128,7 @@ pub(crate) fn show_overlay(
         let payload_for_main = payload.clone();
         let _ = overlay.run_on_main_thread(move || {
             if state_for_main.overlay_gen.load(Ordering::SeqCst) == gen {
-                apply_overlay_style_and_position(&overlay_for_main, width_logical, clickable);
+                apply_overlay_style_and_position(&overlay_for_main, width_logical, height_logical, clickable);
                 let _ = overlay_for_main.emit(crate::events::OVERLAY_STATE, &payload_for_main);
             }
         });
@@ -126,7 +152,7 @@ pub(crate) fn show_overlay(
                 let pl_main = payload_watch.clone();
                 let _ = overlay_watch.run_on_main_thread(move || {
                     if st_main.overlay_gen.load(Ordering::SeqCst) == gen {
-                        apply_overlay_style_and_position(&ov_main, width_logical, clickable);
+                        apply_overlay_style_and_position(&ov_main, width_logical, height_logical, clickable);
                         let _ = ov_main.emit(crate::events::OVERLAY_STATE, &pl_main);
                     }
                 });
@@ -255,5 +281,18 @@ mod tests {
         assert_eq!(overlay_width_logical(&hidden, &silent), 360.0);
         assert_eq!(overlay_width_logical(&listening_plain, &silent), 360.0);
         assert_eq!(overlay_width_logical(&listening_styled, &silent), 640.0);
+    }
+
+    #[test]
+    fn caption_raises_the_window_only_while_it_shows() {
+        let listening = OverlayPayload { state: OverlayState::Listening, caption: true, ..Default::default() };
+        let polishing = OverlayPayload { state: OverlayState::Polishing, caption: true, ..Default::default() };
+        let done = OverlayPayload { state: OverlayState::Done, ..Default::default() };
+        let hidden = OverlayPayload::default();
+        assert_eq!(overlay_size_logical(&hidden, &listening).1, 174.0);
+        assert_eq!(overlay_size_logical(&listening, &polishing).1, 174.0);
+        // Done keeps the taller window it came from, so the capsule does not jump.
+        assert_eq!(overlay_size_logical(&polishing, &done).1, 174.0);
+        assert_eq!(overlay_size_logical(&hidden, &done).1, 100.0);
     }
 }

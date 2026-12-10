@@ -306,6 +306,23 @@
     animation: ns-incoming-in 0.32s var(--ease-out-quint) both;
   }
   .ns-incoming.is-out { animation: ns-incoming-out 0.3s var(--ease-out-quint) both; }
+  /* Live caption box above the capsule: sized per frame, enters like the capsule. */
+  .ns-caption {
+    width: 0;
+    height: 0;
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+    transition: opacity 0.2s ease-in, transform 0.22s cubic-bezier(0.4, 0, 1, 1), width 0.24s var(--ease-out-quint), height 0.24s var(--ease-out-quint);
+  }
+  .ns-caption.on {
+    opacity: 1;
+    transform: none;
+    transition: opacity 0.16s ease-out, transform 0.42s cubic-bezier(0.16, 1, 0.3, 1), width 0.24s var(--ease-out-quint), height 0.24s var(--ease-out-quint);
+  }
+  /* Live caption glyphs: each appears as it arrives, then joins the plain text run. */
+  .ns-cap-g { display: inline-block; opacity: 0; }
+  .ns-cap-g.show { opacity: 1; animation: ns-incoming-in 0.32s var(--ease-out-quint) both; }
+  .ns-cap-g.snap { animation: none; }
 }
 
 @keyframes ns-incoming-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }

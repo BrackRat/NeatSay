@@ -5,7 +5,8 @@ export type ProviderId =
   | "dashscope"
   | "deepseek"
   | "groq"
-  | "custom";
+  | "custom"
+  | "doubao";
 
 export type SpeedTier = "balanced" | "fast";
 /** A style id: "light" | "natural" | "concise" for the built-ins, anything else is the user's. */
@@ -59,6 +60,10 @@ export interface ProviderCredential {
   custom_base_url?: string | null;
   custom_asr_model?: string | null;
   custom_llm_model?: string | null;
+  /** Run an offline pass beside the stream and use it as the final text (Doubao). */
+  asr_offline_final?: boolean;
+  /** Advanced request parameters, JSON text (Doubao). */
+  asr_extra?: string | null;
 }
 
 export interface AppConfig {
@@ -127,6 +132,8 @@ export interface OverlayPayload {
   error: string | null;
   live_text?: string | null;
   live_stage?: string | null;
+  /** The live caption shows above the capsule (recognition runs while speaking). */
+  caption?: boolean;
   gen?: number;
   style?: PolishStyle | null;
   style_label?: string | null;

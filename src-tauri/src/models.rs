@@ -11,6 +11,8 @@ pub enum ProviderId {
     Deepseek,
     Groq,
     Custom,
+    /// Volcengine Doubao: speech recognition only.
+    Doubao,
 }
 
 impl ProviderId {
@@ -23,6 +25,7 @@ impl ProviderId {
             Self::Deepseek => "DeepSeek",
             Self::Groq => "Groq",
             Self::Custom => "自定义接口",
+            Self::Doubao => "豆包",
         }
     }
 }
@@ -190,6 +193,13 @@ pub struct ProviderCredential {
     pub custom_asr_model: Option<String>,
     #[serde(default)]
     pub custom_llm_model: Option<String>,
+    /// Run an offline pass alongside the stream and use it as the final text.
+    /// Off by default: the streaming result is final. Doubao only, for now.
+    #[serde(default)]
+    pub asr_offline_final: bool,
+    /// Advanced request parameters as JSON text, merged into the provider's requests.
+    #[serde(default)]
+    pub asr_extra: Option<String>,
 }
 
 fn default_history_retention_days() -> u32 {
@@ -348,6 +358,9 @@ impl AppConfig {
         if for_asr && provider == ProviderId::Deepseek {
             return false;
         }
+        if !for_asr && provider == ProviderId::Doubao {
+            return false;
+        }
         let cred = self.credential_for(provider);
         let has_key = !cred.api_key.trim().is_empty();
         if provider == ProviderId::Custom {
@@ -440,6 +453,9 @@ pub struct OverlayPayload {
     pub live_text: Option<String>,
     #[serde(default)]
     pub live_stage: Option<String>,
+    /// The capsule shows the live caption above it (recognition runs while speaking).
+    #[serde(default)]
+    pub caption: bool,
     #[serde(default)]
     pub gen: u64,
     #[serde(default)]
@@ -470,6 +486,7 @@ impl Default for OverlayPayload {
             error: None,
             live_text: None,
             live_stage: None,
+            caption: false,
             gen: 0,
             style: None,
             style_label: None,

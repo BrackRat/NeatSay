@@ -1,6 +1,9 @@
 //! Provider HTTP: speech-to-text, LLM polish (streaming), model lists and connection checks.
 
 mod gemini;
+pub mod asr_hotwords;
+pub mod doubao;
+mod doubao_proto;
 mod http;
 mod models_list;
 mod openai;
@@ -79,6 +82,10 @@ pub async fn test_connection(
     let client = http_client().map_err(|e| e.message)?;
 
     match provider {
+        ProviderId::Doubao => {
+            doubao::test_connection(&cred).await?;
+            Ok("豆包 连接成功，已就绪".to_string())
+        }
         ProviderId::Gemini => {
             let base = normalize_gemini_base(cred.custom_base_url.as_deref());
             let url = format!("{base}/v1beta/models?pageSize=1");
@@ -131,10 +138,16 @@ pub async fn test_connection(
     }
 }
 
-pub async fn dictate_streaming<F>(
+/// Recognition already running alongside the recording (Doubao), resolving to the final text.
+pub type LiveAsr = futures_util::future::BoxFuture<'static, Result<String, String>>;
+
+/// Record → text → polish. Takes the text from `live` when given; if that
+/// fails, the recording is sent again the normal way.
+pub async fn dictate_streaming_live<F>(
     config: &AppConfig,
     dictionary: &[String],
     wav_bytes: &[u8],
+    live: Option<LiveAsr>,
     mut on_stage_text: F,
 ) -> Result<DictationSuccess, PipelineFailure>
 where
@@ -172,15 +185,24 @@ where
         )));
     }
 
-    let raw_text = transcribe_audio(
-        &client,
-        config,
-        asr_provider,
-        &asr_cred,
-        dictionary,
-        wav_bytes,
-    )
-    .await?;
+    let live_text = match live {
+        Some(fut) => match fut.await {
+            Ok(t) => Some(text::clean_asr_text(&t)),
+            Err(e) => {
+                eprintln!("[asr] live recognition failed, retrying with the recording: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+    let raw_text = match live_text {
+        Some(t) if text::has_meaningful_speech_text(&t) => t,
+        Some(_) => return Err(PipelineFailure::silent()),
+        None => {
+            transcribe_audio(&client, config, asr_provider, &asr_cred, dictionary, wav_bytes)
+                .await?
+        }
+    };
 
     on_stage_text("asr", &raw_text);
 
@@ -281,6 +303,7 @@ pub fn resolve_asr_model(config: &AppConfig, provider: ProviderId) -> Result<Str
         ProviderId::Gemini => Ok("gemini-3.5-transcribe".to_string()),
         ProviderId::Deepseek => Err("DeepSeek 不支持语音识别".to_string()),
         ProviderId::Custom => Err("自定义接口需要填写语音识别模型名".to_string()),
+        ProviderId::Doubao => Ok("volc.seedasr.sauc.duration".to_string()),
     }
 }
 
@@ -305,6 +328,7 @@ pub fn resolve_llm_model(config: &AppConfig, provider: ProviderId) -> Option<Str
         (ProviderId::Gemini, SpeedTier::Balanced) => Some("gemini-4-hydrogen".to_string()),
         (ProviderId::Gemini, SpeedTier::Fast) => Some("gemini-3.5-flash-lite".to_string()),
         (ProviderId::Custom, _) => None,
+        (ProviderId::Doubao, _) => None,
     }
 }
 

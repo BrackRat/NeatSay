@@ -121,6 +121,7 @@ pub async fn retry_history_item(
                 false,
                 retry_style,
                 retry_app,
+                None,
             )
             .await;
         }

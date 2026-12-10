@@ -56,6 +56,7 @@ unsafe fn active_monitor_work_area() -> Option<RECT> {
 pub fn apply_overlay_style_and_position(
     window: &WebviewWindow,
     width_logical: f64,
+    height_logical: f64,
     _clickable: bool,
 ) {
     // Call show() first so tao's WindowFlags::VISIBLE stays true and uses SW_SHOWNOACTIVATE
@@ -84,7 +85,7 @@ pub fn apply_overlay_style_and_position(
 
         let scale = window.scale_factor().unwrap_or(1.0);
         let desired_w = (width_logical * scale).round() as i32;
-        let desired_h = (100.0 * scale).round() as i32;
+        let desired_h = (height_logical * scale).round() as i32;
 
         let work_area = active_monitor_work_area();
         let (x, y, w, h, have_work_area) = if let Some(wa) = work_area {

@@ -56,6 +56,7 @@ import type {
 } from "@/lib/types";
 import { hasUpdateBadge, notesSince } from "@/lib/updateStatus";
 import { cn } from "@/lib/utils";
+import { hotwordLimit, overflowCount, OVERFLOW_SEEN_KEY, showOverflowDot } from "@/lib/dictionaryBudget";
 
 type NavTab = "dashboard" | "styles" | "dictionary" | "history" | "settings" | "about";
 const NAV_TABS: NavTab[] = ["dashboard", "styles", "dictionary", "history", "settings", "about"];
@@ -358,6 +359,17 @@ export function App() {
       ? state.config.asr_provider ?? state.config.active_provider
       : state.config.active_provider
     : "openai";
+  // Dictionary past the speech provider's hotword limit: a dot on 词典 until it is viewed.
+  const hotwordCap = hotwordLimit(statusPrimaryProvider);
+  const dictOverflow = overflowCount(state?.dictionary.length ?? 0, hotwordCap);
+  const [overflowSeen, setOverflowSeen] = React.useState(() => Number(localStorage.getItem(OVERFLOW_SEEN_KEY)) || 0);
+  React.useEffect(() => {
+    if (tab !== "dictionary" || dictOverflow === overflowSeen) return;
+    localStorage.setItem(OVERFLOW_SEEN_KEY, String(dictOverflow));
+    setOverflowSeen(dictOverflow);
+  }, [tab, dictOverflow, overflowSeen]);
+  const dictionaryDot = tab !== "dictionary" && showOverflowDot(dictOverflow, overflowSeen);
+
   const llmForStatus = state?.config.split_providers
     ? state.config.llm_provider ?? state.config.active_provider
     : statusPrimaryProvider;
@@ -476,6 +488,9 @@ export function App() {
                     />
                     {item.label}
                   </span>
+                  {item.id === "dictionary" && dictionaryDot ? (
+                    <span className="relative z-10 ml-auto h-1.5 w-1.5 rounded-full bg-err" />
+                  ) : null}
                 </button>
               );
             })}
@@ -569,6 +584,7 @@ export function App() {
                   ) : tab === "dictionary" ? (
                     <DictionaryView
                       words={state.dictionary}
+                      hotwordLimit={hotwordCap}
                       onAddWords={handleAddWords}
                       onRemoveWord={handleRemoveWord}
                     />

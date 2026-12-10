@@ -20,6 +20,7 @@ export const {
   importBackup,
   testProviderConnection,
   fetchProviderModels,
+  doubaoDefaultParams,
   addDictionaryWord,
   removeDictionaryWord,
   deleteHistoryItem,

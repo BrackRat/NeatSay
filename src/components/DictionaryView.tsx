@@ -8,16 +8,22 @@ import { Input } from "@/components/ui/input";
 
 interface DictionaryViewProps {
   words: string[];
+  /** Hotwords the speech provider takes; words past it only help the polish. */
+  hotwordLimit?: number | null;
   onAddWords: (words: string[]) => Promise<void>;
   onRemoveWord: (word: string) => Promise<void>;
 }
 
 export function DictionaryView({
   words,
+  hotwordLimit = null,
   onAddWords,
   onRemoveWord,
 }: DictionaryViewProps) {
   const [draft, setDraft] = React.useState("");
+  const cut = hotwordLimit != null && words.length > hotwordLimit ? hotwordLimit : words.length;
+  const overflow = words.length - cut;
+  const animateChips = words.length <= 300;
 
   const handleAdd = async () => {
     const parsed = draft
@@ -42,6 +48,12 @@ export function DictionaryView({
           共 <span className="font-mono text-ink-2">{words.length}</span> 个词
         </span>
       </div>
+
+      {overflow > 0 ? (
+        <div className="rounded-lg border border-err/30 bg-err/5 px-3 py-2 text-xs text-ink-2">
+          {overflow} 个词超出热词上限，仅用于润色
+        </div>
+      ) : null}
 
       <Card className="p-4">
         <div className="flex items-center gap-2">
@@ -71,27 +83,49 @@ export function DictionaryView({
           ) : (
             <div className="flex flex-wrap gap-2">
               <AnimatePresence initial={false}>
-                {words.map((word) => (
-                  <motion.div
-                    key={word}
-                    layout
-                    initial={{ opacity: 0, scale: 0.92 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    transition={{ duration: 0.15 }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-line/90 bg-bg/75 px-2.5 py-1.5 text-xs font-medium text-ink shadow-[0_1px_1px_rgba(0,0,0,0.03)]"
-                  >
-                    <span>{word}</span>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveWord(word)}
-                      aria-label={`移除 ${word}`}
-                      className="inline-flex h-4 w-4 cursor-default items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                    >
-                      <X size={11} />
-                    </button>
-                  </motion.div>
-                ))}
+                {words
+                  .map((word, i) => {
+                    const className =
+                      i < cut
+                        ? "inline-flex items-center gap-1.5 rounded-lg border border-line/90 bg-bg/75 px-2.5 py-1.5 text-xs font-medium text-ink shadow-[0_1px_1px_rgba(0,0,0,0.03)]"
+                        : "inline-flex items-center gap-1.5 rounded-lg border border-dashed border-line-2 px-2.5 py-1.5 text-xs font-medium text-ink-3";
+                    const content = (
+                      <>
+                        <span>{word}</span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveWord(word)}
+                          aria-label={`移除 ${word}`}
+                          className="inline-flex h-4 w-4 cursor-default items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        >
+                          <X size={11} />
+                        </button>
+                      </>
+                    );
+                    // Thousands of chips: no per-chip layout animation, it would stall the page.
+                    return animateChips ? (
+                      <motion.div
+                        key={word}
+                        layout
+                        initial={{ opacity: 0, scale: 0.92 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        transition={{ duration: 0.15 }}
+                        className={className}
+                      >
+                        {content}
+                      </motion.div>
+                    ) : (
+                      <div key={word} className={className}>
+                        {content}
+                      </div>
+                    );
+                  })
+                  .flatMap((chip, i) =>
+                    overflow > 0 && i === cut
+                      ? [<div key="ns-hotword-divider" className="my-0.5 h-px basis-full bg-line" />, chip]
+                      : [chip]
+                  )}
               </AnimatePresence>
             </div>
           )}

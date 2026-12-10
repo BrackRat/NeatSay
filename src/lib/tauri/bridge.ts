@@ -36,6 +36,11 @@ export async function importBackup(
   return invoke<BootstrapState>("import_backup", { json, includeHistory });
 }
 
+/** Doubao's default advanced parameters, as pretty JSON. */
+export async function doubaoDefaultParams(): Promise<string> {
+  return invoke<string>("doubao_default_params");
+}
+
 export async function testProviderConnection(
   config: AppConfig,
   provider?: ProviderId

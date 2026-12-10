@@ -47,6 +47,7 @@ pub async fn retry_last_dictation(
             true,
             style,
             app_id,
+            None,
         )
         .await;
     } else {

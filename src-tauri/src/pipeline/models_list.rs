@@ -21,6 +21,22 @@ pub async fn fetch_provider_models(
         ));
     }
 
+    // Doubao has no model list endpoint; these are its offline resource IDs.
+    if provider == ProviderId::Doubao {
+        return Ok(if role == "asr" {
+            [
+                "volc.seedasr.sauc.duration",
+                "volc.seedasr.sauc.concurrent",
+                "volc.bigasr.sauc.duration",
+                "volc.bigasr.sauc.concurrent",
+            ]
+            .map(str::to_string)
+            .to_vec()
+        } else {
+            Vec::new()
+        });
+    }
+
     let client = http_client().map_err(|e| e.message)?;
     let base = match provider {
         ProviderId::Gemini => normalize_gemini_base(cred.custom_base_url.as_deref()),

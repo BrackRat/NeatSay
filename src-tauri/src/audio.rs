@@ -18,14 +18,58 @@ pub struct RecordedAudio {
 }
 
 #[derive(Clone)]
-#[allow(dead_code)] // kept for a possible future live-preview mode
 pub struct AudioSnapshotHandle {
     samples: Arc<Mutex<Vec<f32>>>,
     sample_rate: u32,
 }
 
+/// Reads the recording as it grows, as 16 kHz mono s16le bytes. Produces the
+/// same samples `resample_to_16khz_mono` gives for the whole recording.
+pub struct AudioFeed {
+    handle: AudioSnapshotHandle,
+    produced: usize,
+}
+
+impl AudioFeed {
+    pub fn take_new_pcm(&mut self) -> Vec<u8> {
+        let Ok(guard) = self.handle.samples.lock() else {
+            return Vec::new();
+        };
+        let rate = self.handle.sample_rate;
+        if rate == 0 {
+            return Vec::new();
+        }
+        let ratio = rate as f64 / TARGET_SAMPLE_RATE as f64;
+        let mut out = Vec::new();
+        loop {
+            let src_pos = self.produced as f64 * ratio;
+            let idx = src_pos.floor() as usize;
+            let sample = if rate == TARGET_SAMPLE_RATE {
+                match guard.get(idx) {
+                    Some(&s) => s,
+                    None => break,
+                }
+            } else {
+                // Needs the next sample to interpolate; wait for it.
+                let (Some(&s0), Some(&s1)) = (guard.get(idx), guard.get(idx + 1)) else {
+                    break;
+                };
+                s0 + (s1 - s0) * (src_pos - idx as f64) as f32
+            };
+            let v = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            out.extend_from_slice(&v.to_le_bytes());
+            self.produced += 1;
+        }
+        out
+    }
+}
+
 #[allow(dead_code)]
 impl AudioSnapshotHandle {
+    pub fn feed(&self) -> AudioFeed {
+        AudioFeed { handle: self.clone(), produced: 0 }
+    }
+
     pub fn sample_count(&self) -> usize {
         self.samples.lock().map(|g| g.len()).unwrap_or(0)
     }
@@ -61,7 +105,6 @@ impl AudioSnapshotHandle {
 pub struct AudioRecorder {
     stop_flag: Arc<AtomicBool>,
     result_rx: mpsc::Receiver<Result<RecordedAudio, String>>,
-    #[allow(dead_code)]
     snapshot: AudioSnapshotHandle,
     join_handle: Option<JoinHandle<()>>,
 }
@@ -78,7 +121,6 @@ pub fn list_input_devices() -> Vec<String> {
 }
 
 impl AudioRecorder {
-    #[allow(dead_code)]
     pub fn snapshot_handle(&self) -> AudioSnapshotHandle {
         self.snapshot.clone()
     }
@@ -573,5 +615,27 @@ mod tests {
         assert_eq!(total, 48_000 * 6);
         // 2 seconds at 16kHz * 2 bytes + 44 header
         assert_eq!(wav.len(), 44 + 16_000 * 2 * 2);
+    }
+
+    #[test]
+    fn feed_matches_whole_file_resampling_across_polls() {
+        for rate in [16_000u32, 44_100, 48_000] {
+            let all: Vec<f32> = (0..rate as usize).map(|i| ((i as f32) * 0.013).sin() * 0.5).collect();
+            let samples = Arc::new(Mutex::new(Vec::new()));
+            let handle = AudioSnapshotHandle { samples: samples.clone(), sample_rate: rate };
+            let mut feed = handle.feed();
+            let mut got = Vec::new();
+            for piece in all.chunks(997) {
+                samples.lock().unwrap().extend_from_slice(piece);
+                got.extend(feed.take_new_pcm());
+            }
+            let whole: Vec<u8> = resample_to_16khz_mono(&all, rate)
+                .iter()
+                .flat_map(|s| s.to_le_bytes())
+                .collect();
+            // The feed may hold back the very last sample (it waits for a neighbour).
+            assert!(whole.len() - got.len() <= 2, "rate {rate}");
+            assert_eq!(&whole[..got.len()], &got[..], "rate {rate}");
+        }
     }
 }

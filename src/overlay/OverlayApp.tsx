@@ -2,6 +2,7 @@ import * as React from "react";
 import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, type MotionState } from "@/lib/capsuleMotion";
+import { spokenAt } from "@/lib/liveCaption";
 import {
   ackOverlayState,
   cancelDictation,
@@ -24,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
 import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, Slot } from "./capsuleParts";
 import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
+import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -67,6 +69,11 @@ export function OverlayApp() {
   const lampRef = React.useRef<HTMLSpanElement>(null);
   const pickerRowRef = React.useRef<HTMLSpanElement>(null);
   const engineRef = React.useRef<ReturnType<typeof createCapsuleMotion> | null>(null);
+  const fxRef = React.useRef<HTMLCanvasElement>(null);
+  const captionRef = React.useRef<HTMLDivElement>(null);
+  const captionTextRef = React.useRef<HTMLDivElement>(null);
+  const glyphsRef = React.useRef<LiveGlyphs | null>(null);
+  const listenStartRef = React.useRef(0);
   const payloadRef = React.useRef<OverlayPayload>(HIDDEN_PAYLOAD);
   const stateRef = React.useRef<OverlayState>("hidden");
   const exitTimerRef = React.useRef(0);
@@ -123,7 +130,13 @@ export function OverlayApp() {
     const engine = createCapsuleMotion(canvas, { ink: INK, accent: ACC, error: ERR });
     engineRef.current = engine;
     setCanvasW(engine.size.width);
-    return () => engine.destroy();
+    const fx = fxRef.current, caption = captionRef.current, text = captionTextRef.current;
+    const glyphs = fx && caption && text ? createLiveGlyphs({ fx, wave: canvas, caption, text, engine }) : null;
+    glyphsRef.current = glyphs;
+    return () => {
+      glyphs?.destroy();
+      engine.destroy();
+    };
   }, []);
 
   React.useEffect(() => {
@@ -132,6 +145,7 @@ export function OverlayApp() {
     let stateSeq = 0;
     let unlistenState: (() => void) | undefined;
     let unlistenLevel: (() => void) | undefined;
+    let unlistenLive: (() => void) | undefined;
 
     const applyPayload = (next: OverlayPayload) => {
       const wasListening = stateRef.current === "listening";
@@ -201,6 +215,16 @@ export function OverlayApp() {
       }
     });
 
+    // Recognition while speaking (Doubao): text gathers out of the waveform into the caption.
+    void listenEvent<{ text: string; definite: number }>("overlay-live", (data) => {
+      const s = stateRef.current;
+      if (s !== "listening" && s !== "polishing") return;
+      glyphsRef.current?.applyText(data.text, data.definite, spokenAt(performance.now(), listenStartRef.current, null, 0));
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenLive = fn;
+    });
+
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         pullState(true);
@@ -226,6 +250,7 @@ export function OverlayApp() {
       window.removeEventListener("pageshow", onShowOrFocus);
       unlistenState?.();
       unlistenLevel?.();
+      unlistenLive?.();
     };
   }, []);
 
@@ -265,7 +290,32 @@ export function OverlayApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  useDevCapsuleLoop(commitPayload, engineRef, setLiveMs);
+  // Dev only: lets a console script replay recognition results into the caption.
+  if (import.meta.env.DEV && !isTauriRuntime()) {
+    (window as unknown as { __nsLive?: (t: string, d: number) => void }).__nsLive = (text, definite) =>
+      glyphsRef.current?.applyText(text, definite, spokenAt(performance.now(), listenStartRef.current, null, 0));
+  }
+  useDevCapsuleLoop(commitPayload, engineRef, setLiveMs, (text, definite) =>
+    glyphsRef.current?.applyText(text, definite, spokenAt(performance.now(), listenStartRef.current, null, 0))
+  );
+
+  // The live caption follows the dictation: fresh on listening, flushed on release, gone after.
+  const prevStateRef = React.useRef<OverlayState>("hidden");
+  React.useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = state;
+    const glyphs = glyphsRef.current;
+    if (!glyphs || prev === state) return;
+    if (state === "listening") {
+      glyphs.reset();
+      listenStartRef.current = performance.now();
+    } else if (state === "polishing") {
+      glyphs.flush();
+    } else {
+      glyphs.flush();
+      glyphs.close();
+    }
+  }, [state]);
 
   // Drive the dot engine and the per-state choreography.
   React.useEffect(() => {
@@ -450,7 +500,26 @@ export function OverlayApp() {
   const lampOn = shownState === "listening" || shownState === "polishing";
 
   return (
-    <div className="flex h-screen w-screen items-end justify-center bg-transparent pb-10 select-none">
+    <div className="flex h-screen w-screen flex-col items-center justify-end gap-2.5 bg-transparent pb-10 select-none">
+      <canvas ref={fxRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
+      <div
+        ref={captionRef}
+        aria-hidden
+        className="ns-caption pointer-events-none relative shrink-0 overflow-hidden rounded-xl"
+        style={{
+          background: "#111113",
+          color: INK,
+          boxShadow: "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)",
+        }}
+      >
+        <div className="absolute inset-x-3.5 inset-y-2.5 overflow-hidden">
+          <div
+            ref={captionTextRef}
+            className="absolute top-0 left-0 w-max text-[14px] leading-[22px] break-all whitespace-pre-wrap"
+            style={{ maxWidth: "min(392px, calc(100vw - 52px))", transition: `transform .24s ${EASE}` }}
+          />
+        </div>
+      </div>
       <div
         ref={capsuleRef}
         aria-live="polite"
