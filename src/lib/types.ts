@@ -127,6 +127,8 @@ export interface OverlayPayload {
   error: string | null;
   live_text?: string | null;
   live_stage?: string | null;
+  /** The live caption shows above the capsule (recognition runs while speaking). */
+  caption?: boolean;
   gen?: number;
   style?: PolishStyle | null;
   style_label?: string | null;

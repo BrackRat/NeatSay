@@ -82,7 +82,7 @@ pub trait Foreground {
 pub trait Windowing {
     /// One-time setup of a NeatSay webview window (e.g. no browser context menu).
     fn prepare_webview_window(window: &WebviewWindow);
-    fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool);
+    fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, height_logical: f64, clickable: bool);
     fn ensure_overlay_topmost(window: &WebviewWindow);
     fn hide_overlay_window(window: &WebviewWindow);
 }
@@ -161,8 +161,8 @@ pub fn prepare_webview_window(window: &WebviewWindow) {
     <Current as Windowing>::prepare_webview_window(window)
 }
 
-pub fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool) {
-    <Current as Windowing>::apply_overlay_style_and_position(window, width_logical, clickable)
+pub fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, height_logical: f64, clickable: bool) {
+    <Current as Windowing>::apply_overlay_style_and_position(window, width_logical, height_logical, clickable)
 }
 
 pub fn ensure_overlay_topmost(window: &WebviewWindow) {

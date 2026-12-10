@@ -361,6 +361,7 @@ pub(crate) async fn process_recorded_audio(
                 let mut p = OverlayPayload {
                     state: OverlayState::Polishing,
                     duration_ms,
+                    caption: live_asr.is_some(),
                     ..Default::default()
                 };
                 overlay_style_fields(&shown, &state.config.lock().unwrap(), &mut p);

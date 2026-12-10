@@ -63,7 +63,7 @@ impl Foreground for MacOs {
 impl Windowing for MacOs {
     fn prepare_webview_window(_window: &WebviewWindow) {}
 
-    fn apply_overlay_style_and_position(_window: &WebviewWindow, _width_logical: f64, _clickable: bool) {}
+    fn apply_overlay_style_and_position(_window: &WebviewWindow, _width_logical: f64, _height_logical: f64, _clickable: bool) {}
 
     fn ensure_overlay_topmost(_window: &WebviewWindow) {}
 

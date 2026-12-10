@@ -453,6 +453,9 @@ pub struct OverlayPayload {
     pub live_text: Option<String>,
     #[serde(default)]
     pub live_stage: Option<String>,
+    /// The capsule shows the live caption above it (recognition runs while speaking).
+    #[serde(default)]
+    pub caption: bool,
     #[serde(default)]
     pub gen: u64,
     #[serde(default)]
@@ -483,6 +486,7 @@ impl Default for OverlayPayload {
             error: None,
             live_text: None,
             live_stage: None,
+            caption: false,
             gen: 0,
             style: None,
             style_label: None,

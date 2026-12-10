@@ -54,8 +54,8 @@ impl Windowing for super::Windows {
     fn prepare_webview_window(window: &WebviewWindow) {
         install::ops::disable_default_context_menu(window)
     }
-    fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, clickable: bool) {
-        overlay::apply_overlay_style_and_position(window, width_logical, clickable)
+    fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, height_logical: f64, clickable: bool) {
+        overlay::apply_overlay_style_and_position(window, width_logical, height_logical, clickable)
     }
     fn ensure_overlay_topmost(window: &WebviewWindow) {
         overlay::ensure_overlay_topmost(window)
