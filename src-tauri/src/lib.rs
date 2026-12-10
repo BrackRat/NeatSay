@@ -312,6 +312,7 @@ pub fn run() {
             commands::config::save_config,
             commands::provider::test_provider_connection,
             commands::provider::fetch_provider_models,
+            commands::provider::doubao_default_params,
             commands::dictionary::add_dictionary_word,
             commands::dictionary::remove_dictionary_word,
             commands::history::delete_history_item,

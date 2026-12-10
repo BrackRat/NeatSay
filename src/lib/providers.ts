@@ -109,6 +109,14 @@ export const ASR_PROVIDERS: RoleProviderMeta[] = [
     defaultModel: "whisper-large-v3-turbo",
   },
   {
+    id: "doubao",
+    name: "豆包",
+    hint: "Seed-ASR 2.0",
+    keyPlaceholder: "xxxxxxxx-xxxx-…",
+    keyUrl: "https://console.volcengine.com/speech/new/setting/apikeys",
+    defaultModel: "volc.seedasr.sauc.duration",
+  },
+  {
     id: "custom",
     name: "自定义接口",
     hint: "OpenAI 兼容语音接口",
@@ -185,6 +193,7 @@ export const DEFAULT_ASR_MODELS: Record<ProviderId, string> = {
   deepseek: "",
   groq: "whisper-large-v3-turbo",
   custom: "",
+  doubao: "volc.seedasr.sauc.duration",
 };
 
 export const DEFAULT_LLM_MODELS: Record<ProviderId, string> = {
@@ -195,6 +204,7 @@ export const DEFAULT_LLM_MODELS: Record<ProviderId, string> = {
   deepseek: "deepseek-flash",
   groq: "llama-3.3-70b-versatile",
   custom: "",
+  doubao: "",
 };
 
 export const ALL_PROVIDER_LABELS: Record<ProviderId, string> = {
@@ -205,6 +215,7 @@ export const ALL_PROVIDER_LABELS: Record<ProviderId, string> = {
   openai: "OpenAI",
   groq: "Groq",
   custom: "自定义接口",
+  doubao: "豆包",
 };
 
 /** Card copy for the built-in styles. */

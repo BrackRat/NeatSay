@@ -98,7 +98,13 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
       status: "success",
     },
   ],
-  dictionary: ["NeatSay", "Tauri", "Base UI", "Qwen-ASR", "SiliconFlow"],
+  // Browser mock: add ?bigdict to review a dictionary past Doubao's 5000-hotword limit.
+  dictionary: [
+    ...(typeof location !== "undefined" && new URLSearchParams(location.search).has("bigdict")
+      ? Array.from({ length: 5003 }, (_, i) => `词条${5003 - i}`)
+      : []),
+    "NeatSay", "Tauri", "Base UI", "Qwen-ASR", "SiliconFlow",
+  ],
   microphones: ["默认麦克风 (Realtek Audio)", "USB Studio Mic"],
   active_provider_ready: false,
   daily_stats: mockDailyStats(),
@@ -135,6 +141,7 @@ function isProviderReady(
   forAsr: boolean
 ): boolean {
   if (forAsr && provider === "deepseek") return false;
+  if (!forAsr && provider === "doubao") return false;
   const cred = cfg.credentials[provider];
   if (!cred?.api_key?.trim()) return false;
   if (provider === "custom") {
@@ -194,6 +201,10 @@ const MOCK_MODELS: Record<ProviderId, { asr: string[]; llm: string[] }> = {
   custom: {
     asr: ["whisper-1"],
     llm: ["gpt-4o-mini"],
+  },
+  doubao: {
+    asr: ["volc.seedasr.sauc.duration", "volc.seedasr.sauc.concurrent", "volc.bigasr.sauc.duration", "volc.bigasr.sauc.concurrent"],
+    llm: [],
   },
 };
 
@@ -274,6 +285,20 @@ export async function importBackup(
     active_provider_ready: computeReady(nextConfig),
   };
   return structuredClone(mockState);
+}
+
+export async function doubaoDefaultParams(): Promise<string> {
+  return JSON.stringify(
+    {
+      realtime: {
+        audio: { input: { transcription: { delay: "medium" }, turn_detection: { type: "server_vad", silence_duration_ms: 800 } } },
+        extension: { request: { enable_itn: true, enable_punc: true } },
+      },
+      offline: { enable_itn: true, enable_punc: true },
+    },
+    null,
+    2
+  );
 }
 
 export async function testProviderConnection(

@@ -22,3 +22,9 @@ pub async fn fetch_provider_models(
 ) -> Result<Vec<String>, String> {
     crate::pipeline::fetch_provider_models(&config, provider, &role).await
 }
+
+/// Doubao's default advanced parameters, pretty-printed JSON (the editor's starting text).
+#[tauri::command]
+pub fn doubao_default_params() -> String {
+    serde_json::to_string_pretty(&crate::pipeline::doubao::default_params()).unwrap_or_default()
+}

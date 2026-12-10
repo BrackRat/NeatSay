@@ -1,6 +1,7 @@
 import { Sliders } from "@phosphor-icons/react";
 import bailianColorUrl from "@lobehub/icons-static-svg/icons/bailian-color.svg";
 import deepseekColorUrl from "@lobehub/icons-static-svg/icons/deepseek-color.svg";
+import doubaoColorUrl from "@lobehub/icons-static-svg/icons/doubao-color.svg";
 import geminiColorUrl from "@lobehub/icons-static-svg/icons/gemini-color.svg";
 import groqUrl from "@lobehub/icons-static-svg/icons/groq.svg";
 import openaiUrl from "@lobehub/icons-static-svg/icons/openai.svg";
@@ -22,6 +23,7 @@ const ICON_URLS: Partial<Record<ProviderId, string>> = {
   deepseek: deepseekColorUrl,
   openai: openaiUrl,
   groq: groqUrl,
+  doubao: doubaoColorUrl,
 };
 
 const MONOCHROME_PROVIDERS = new Set<ProviderId>(["openai", "groq"]);

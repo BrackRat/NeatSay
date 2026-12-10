@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { ModelPicker } from "@/components/ModelPicker";
 import { ExternalLink } from "@/components/ExternalLink";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { DoubaoAdvanced, DoubaoModeRow } from "@/components/settings/DoubaoOptions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -112,6 +113,7 @@ function ProviderSlotPanel({
   }, [selectedProvider, config.credentials]);
 
   const meta = providers.find((p) => p.id === selectedProvider) ?? providers[0];
+  const doubao = role === "asr" && selectedProvider === "doubao";
   const modelValue = role === "asr" ? cred.custom_asr_model : cred.custom_llm_model;
   const defaultModel =
     role === "asr"
@@ -268,8 +270,13 @@ function ProviderSlotPanel({
         </div>
       ) : null}
 
+      {doubao ? (
+        <DoubaoModeRow cred={cred} onSave={(patch) => onSaveCredential("doubao", patch)} />
+      ) : null}
+
+      {doubao && !cred.asr_offline_final ? null : (
       <ModelPicker
-        label={role === "asr" ? "语音识别模型（ASR）" : "文本润色模型（LLM）"}
+        label={doubao ? "离线识别资源" : role === "asr" ? "语音识别模型（ASR）" : "文本润色模型（LLM）"}
         config={config}
         provider={selectedProvider}
         role={role}
@@ -289,6 +296,11 @@ function ProviderSlotPanel({
           );
         }}
       />
+      )}
+
+      {doubao ? (
+        <DoubaoAdvanced cred={cred} onSave={(patch) => onSaveCredential("doubao", patch)} />
+      ) : null}
 
       {role === "llm" && onChangeThinking ? (
         <ThinkingModeRow
