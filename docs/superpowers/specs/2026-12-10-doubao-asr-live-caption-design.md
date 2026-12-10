@@ -4,6 +4,8 @@
 
 ## 实测后的修订（2026-12-10，优先于下文）
 
+**再修订（用户决定）：默认改为仅用流式。** 两种方式热词上限相同，松手后的等待只差约 0.8 秒，所以豆包默认只开实时连接，以它的定稿作为最终文字；离线识别作为选项由用户打开（`ProviderCredential.asr_offline_final`，默认 false，取代 `asr_stream_only`）。设置里"识别方式"两个选项改为 `流式识别`（默认）和 `离线识别`。词典超过 5000 个词的提示保留。
+
 用测试账号跑通了两个接口（`src-tauri/examples/doubao_probe.rs`），据此修订：
 
 1. **流式改用新版实时协议。** 地址 `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`，纯 JSON 文本帧：`session.create` → `input_audio_buffer.append`（base64 PCM）→ `session.close`，等收到 `session.closed` 再断开。模型 `seed-asr-realtime-2.0`，只需 `X-Api-Key`。服务端自动分句，每句先发多次 `…transcription.partial`（本句完整临时文本），结束后发一次 `…transcription.completed`（本句定稿）。热词放在 `session.audio.input.transcription.keywords`（字符串数组）。没有二遍识别：仅用流式模式下，最终文字就是各句 `completed` 按顺序拼接。实测首个临时结果约在开口后 0.75 秒，之后每 0.3–0.5 秒一条，松手后约 0.15 秒定稿。

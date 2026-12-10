@@ -32,6 +32,8 @@
 
 ## Amendments after the live probe (override the tasks below)
 
+**Default flipped (user decision):** Doubao defaults to stream-only. The credential field is `asr_offline_final: bool` (default false), replacing `asr_stream_only` everywhere below; Task 6 opens the Offline session only when it is true. Task 12 options: `流式识别` → false (default), `离线识别` → true.
+
 See the spec section "实测后的修订". Concretely:
 
 - **Task 1 is done** (commit `6fb2896`). `doubao_proto.rs` already has the offline binary codec, `offline_request_json`, `offline_text`, the realtime JSON helpers (`realtime_session_create`, `realtime_append`, `realtime_close`, `parse_realtime` → `RealtimeEvent`) and `merge`. The `AsrUpdate`/`parse_update`/`request_json` items in Task 1 are superseded.
