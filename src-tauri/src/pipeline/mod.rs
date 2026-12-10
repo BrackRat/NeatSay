@@ -138,10 +138,16 @@ pub async fn test_connection(
     }
 }
 
-pub async fn dictate_streaming<F>(
+/// Recognition already running alongside the recording (Doubao), resolving to the final text.
+pub type LiveAsr = futures_util::future::BoxFuture<'static, Result<String, String>>;
+
+/// Record → text → polish. Takes the text from `live` when given; if that
+/// fails, the recording is sent again the normal way.
+pub async fn dictate_streaming_live<F>(
     config: &AppConfig,
     dictionary: &[String],
     wav_bytes: &[u8],
+    live: Option<LiveAsr>,
     mut on_stage_text: F,
 ) -> Result<DictationSuccess, PipelineFailure>
 where
@@ -179,15 +185,24 @@ where
         )));
     }
 
-    let raw_text = transcribe_audio(
-        &client,
-        config,
-        asr_provider,
-        &asr_cred,
-        dictionary,
-        wav_bytes,
-    )
-    .await?;
+    let live_text = match live {
+        Some(fut) => match fut.await {
+            Ok(t) => Some(text::clean_asr_text(&t)),
+            Err(e) => {
+                eprintln!("[asr] live recognition failed, retrying with the recording: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+    let raw_text = match live_text {
+        Some(t) if text::has_meaningful_speech_text(&t) => t,
+        Some(_) => return Err(PipelineFailure::silent()),
+        None => {
+            transcribe_audio(&client, config, asr_provider, &asr_cred, dictionary, wav_bytes)
+                .await?
+        }
+    };
 
     on_stage_text("asr", &raw_text);
 

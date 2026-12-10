@@ -134,6 +134,7 @@ pub fn run() {
                 dictionary: std::sync::Mutex::new(dictionary),
                 daily_stats: std::sync::Mutex::new(daily_stats),
                 recorder: std::sync::Mutex::new(None),
+                live: std::sync::Mutex::new(None),
                 last_audio: std::sync::Mutex::new(None),
                 last_raw_text: std::sync::Mutex::new(None),
                 last_failed_item_id: std::sync::Mutex::new(None),

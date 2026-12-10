@@ -117,9 +117,23 @@ pub struct Session {
     task: JoinHandle<Result<String, String>>,
 }
 
+/// Another handle for pushing audio. The session's audio ends only when every
+/// pusher is dropped and `finish` is called.
+pub struct Pusher(mpsc::UnboundedSender<Vec<u8>>);
+
+impl Pusher {
+    pub fn push(&self, pcm: &[u8]) {
+        let _ = self.0.send(pcm.to_vec());
+    }
+}
+
 impl Session {
     pub fn push(&self, pcm: &[u8]) {
         let _ = self.audio.send(pcm.to_vec());
+    }
+
+    pub fn pusher(&self) -> Pusher {
+        Pusher(self.audio.clone())
     }
 
     /// Ends the audio and waits for the final text.
@@ -129,7 +143,7 @@ impl Session {
     }
 
     /// Drops the session without waiting.
-    pub fn abort(self) {
+    pub fn abort(&self) {
         self.task.abort();
     }
 }

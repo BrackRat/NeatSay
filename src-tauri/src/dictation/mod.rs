@@ -1,5 +1,6 @@
 //! One dictation: record → transcribe → polish → paste, plus cancel and interrupted saves.
 
+pub(crate) mod live;
 pub(crate) mod style;
 
 use crate::audio::AudioRecorder;
@@ -40,6 +41,9 @@ pub(crate) fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>)
         state.hotkey_ctrl.set_listening(false);
         let _ = state.recorder.lock().unwrap().take();
         let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
+    }
+    if let Some(live) = state.live.lock().unwrap().take() {
+        live.abort();
     }
     if let Some(handle) = state.active_pipeline.lock().unwrap().take() {
         handle.abort();
@@ -130,6 +134,21 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
                     if state_async.recording_gen.load(Ordering::SeqCst) == rec_gen
                         && state_async.is_recording.load(Ordering::SeqCst)
                     {
+                        // Start recognising while the user speaks, when the provider can.
+                        let config = state_async.config.lock().unwrap().clone();
+                        let started = live::wants_live(&config).then(|| {
+                            let dictionary = state_async.dictionary.lock().unwrap().clone();
+                            live::start(
+                                &app_async,
+                                &config,
+                                &dictionary,
+                                recorder.snapshot_handle(),
+                                rec_gen,
+                            )
+                        });
+                        if let Some(old) = std::mem::replace(&mut *state_async.live.lock().unwrap(), started) {
+                            old.abort();
+                        }
                         *guard = Some(recorder);
                         true
                     } else {
@@ -202,6 +221,8 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
+    // Aborted on every early return below; taken for the final text at the end.
+    let mut live = live::LiveGuard(state.live.lock().unwrap().take());
     let Some(rec) = recorder else {
         if state.recording_gen.load(Ordering::SeqCst) == finish_gen {
             state.hotkey_ctrl.set_active(false);
@@ -210,6 +231,9 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         return;
     };
 
+    if let Some(l) = live.0.as_mut() {
+        l.stop_feeding().await;
+    }
     let recorded = match tokio::task::spawn_blocking(move || rec.stop()).await {
         Ok(Ok(data)) => data,
         Ok(Err(err)) => {
@@ -283,6 +307,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     *state.last_audio.lock().unwrap() = Some((recorded.wav_bytes.clone(), recorded.duration_ms));
     *state.last_failed_item_id.lock().unwrap() = None;
 
+    let live_final = live.0.take().map(live::LiveDictation::into_final);
     let _ = process_recorded_audio(
         app,
         state,
@@ -292,6 +317,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         true,
         locked_style,
         locked_app,
+        live_final,
     )
     .await;
 }
@@ -305,6 +331,7 @@ pub(crate) async fn process_recorded_audio(
     auto_paste: bool,
     style: PolishStyle,
     app_id: Option<AppIdentity>,
+    live_asr: Option<pipeline::LiveAsr>,
 ) -> Result<HistoryItem, String> {
     let app_exe = app_id.as_ref().map(|a| a.exe.clone());
     let app_name = app_id.as_ref().map(|a| a.display_name.clone());
@@ -354,7 +381,8 @@ pub(crate) async fn process_recorded_audio(
     let cfg_for_task = config.clone();
     let dict_for_task = dictionary.clone();
     let task = tokio::spawn(async move {
-        pipeline::dictate_streaming(&cfg_for_task, &dict_for_task, &wav_for_task, |_, _| {}).await
+        pipeline::dictate_streaming_live(&cfg_for_task, &dict_for_task, &wav_for_task, live_asr, |_, _| {})
+            .await
     });
     *state.active_pipeline.lock().unwrap() = Some(task.abort_handle());
 
