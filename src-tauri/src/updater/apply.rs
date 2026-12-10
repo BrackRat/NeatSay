@@ -1,7 +1,7 @@
 //! Applying a downloaded update: when it is safe, how the exe is swapped,
 //! and the relaunch handshake.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const DEFAULT_IDLE_THRESHOLD_MS: u64 = 300_000;
 pub const MAX_APPLY_FAILURES: u32 = 3;
@@ -41,35 +41,6 @@ where
     None
 }
 
-pub fn old_exe_path(exe: &Path) -> PathBuf {
-    let mut name = exe.file_name().unwrap_or_default().to_os_string();
-    name.push(".old");
-    exe.with_file_name(name)
-}
-
-/// Renames the running exe aside and copies the new one into its place.
-/// Restores the original if the copy fails.
-pub fn swap_exe(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
-    let old = old_exe_path(current_exe);
-    if old.exists() {
-        std::fs::remove_file(&old).map_err(|e| format!("无法删除旧的备份文件: {e}"))?;
-    }
-    std::fs::rename(current_exe, &old).map_err(|e| format!("无法移开当前程序: {e}"))?;
-    if let Err(e) = std::fs::copy(new_exe, current_exe) {
-        let _ = std::fs::remove_file(current_exe);
-        let _ = std::fs::rename(&old, current_exe);
-        return Err(format!("无法写入新版本: {e}"));
-    }
-    Ok(())
-}
-
-/// Puts the original exe back after a swap whose relaunch must not happen.
-pub fn undo_swap(current_exe: &Path) -> Result<(), String> {
-    let old = old_exe_path(current_exe);
-    std::fs::remove_file(current_exe).map_err(|e| format!("无法移除新版本: {e}"))?;
-    std::fs::rename(&old, current_exe).map_err(|e| format!("无法恢复原程序: {e}"))
-}
-
 /// Whether a failed apply is shown in the About page: always when the user
 /// asked for it, otherwise once auto-apply gives up.
 pub fn apply_error_visible(failures: u32, user_initiated: bool) -> bool {
@@ -79,7 +50,7 @@ pub fn apply_error_visible(failures: u32, user_initiated: bool) -> bool {
 /// After a successful start: drop the backup exe and update files for this
 /// version or older. The cached manifest stays.
 pub fn cleanup_after_update(current_exe: &Path, updates_dir: &Path, current_version: &str) {
-    let _ = std::fs::remove_file(old_exe_path(current_exe));
+    crate::platform::update::discard_backup(current_exe);
     let Ok(current) = semver::Version::parse(current_version) else { return };
     let Ok(entries) = std::fs::read_dir(updates_dir) else { return };
     for entry in entries.flatten() {
@@ -106,7 +77,7 @@ use tauri::{AppHandle, Manager};
 const APPLY_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 fn is_busy(app: &AppHandle) -> bool {
-    let shared = app.state::<Arc<crate::SharedState>>();
+    let shared = app.state::<Arc<crate::state::SharedState>>();
     shared.is_recording.load(Ordering::SeqCst) || shared.is_processing.load(Ordering::SeqCst)
 }
 
@@ -126,14 +97,14 @@ pub fn apply_update(app: &AppHandle, relaunch_visible: bool) -> Result<(), Strin
     let (version, new_exe) = state.ready_exe.lock().unwrap().clone().ok_or("没有已就绪的更新")?;
     let current_exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序: {e}"))?;
 
-    if let Err(e) = swap_exe(&current_exe, &new_exe) {
+    if let Err(e) = crate::platform::update::swap_in(&current_exe, &new_exe) {
         state.failures.fetch_add(1, Ordering::SeqCst);
         super::runtime::log(&state, &format!("apply {version} failed: {e}"));
         return Err(e);
     }
     // The copy takes a moment; a dictation started meanwhile must not be cut off.
     if is_busy(app) {
-        undo_swap(&current_exe)?;
+        crate::platform::update::undo_swap(&current_exe)?;
         return Err("正在听写，请稍后再试".to_string());
     }
     let mut cmd = std::process::Command::new(&current_exe);
@@ -146,16 +117,12 @@ pub fn apply_update(app: &AppHandle, relaunch_visible: bool) -> Result<(), Strin
     }
     if let Err(e) = cmd.spawn() {
         // Never leave an exe on disk that would not start: put the old one back.
-        let restored = undo_swap(&current_exe);
+        let restored = crate::platform::update::undo_swap(&current_exe);
         state.failures.fetch_add(1, Ordering::SeqCst);
         super::runtime::log(&state, &format!("relaunch {version} failed: {e}; restored: {restored:?}"));
         return Err(format!("无法启动新版本: {e}"));
     }
-    #[cfg(windows)]
-    {
-        let size = std::fs::metadata(&current_exe).map(|m| m.len()).unwrap_or(0);
-        let _ = crate::install_ops::update_registry_version(&version, size);
-    }
+    crate::platform::update::record_installed_version(&version, &current_exe);
     super::runtime::log(&state, &format!("applied {version}, relaunching"));
     app.exit(0);
     Ok(())
@@ -172,7 +139,7 @@ pub fn spawn_apply_loop(app: AppHandle) {
             if state.ready_exe.lock().unwrap().is_none() {
                 continue;
             }
-            let auto_update = app.state::<Arc<crate::SharedState>>().config.lock().unwrap().auto_update;
+            let auto_update = app.state::<Arc<crate::state::SharedState>>().config.lock().unwrap().auto_update;
             let conditions = ApplyConditions {
                 auto_update,
                 busy: is_busy(&app),
@@ -230,6 +197,7 @@ pub fn cleanup_on_start(app: &AppHandle) {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     fn ok() -> ApplyConditions {
         ApplyConditions { auto_update: true, busy: false, main_visible: false, idle_ms: 300_000, failures: 0 }
@@ -265,57 +233,11 @@ mod tests {
     }
 
     #[test]
-    fn swap_exe_handles_unicode_and_spaces() {
-        let root = temp_dir("unicode");
-        let inst = root.join("我的 软件");
-        fs::create_dir_all(&inst).unwrap();
-        let exe = inst.join("neatsay.exe");
-        let new = root.join("0.3.0.exe");
-        fs::write(&exe, "old").unwrap();
-        fs::write(&new, "new").unwrap();
-
-        swap_exe(&exe, &new).unwrap();
-        assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
-        assert_eq!(fs::read_to_string(old_exe_path(&exe)).unwrap(), "old");
-
-        // A leftover .old from an earlier update does not block the next one.
-        fs::write(&new, "newer").unwrap();
-        swap_exe(&exe, &new).unwrap();
-        assert_eq!(fs::read_to_string(&exe).unwrap(), "newer");
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn undo_swap_restores_original() {
-        let root = temp_dir("undo");
-        let exe = root.join("neatsay.exe");
-        let new = root.join("0.3.0.exe");
-        fs::write(&exe, "old").unwrap();
-        fs::write(&new, "new").unwrap();
-        swap_exe(&exe, &new).unwrap();
-        undo_swap(&exe).unwrap();
-        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
-        assert!(!old_exe_path(&exe).exists());
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
     fn apply_errors_surface_for_user_or_after_max_failures() {
         assert!(apply_error_visible(1, true));
         assert!(!apply_error_visible(1, false));
         assert!(!apply_error_visible(2, false));
         assert!(apply_error_visible(3, false));
-    }
-
-    #[test]
-    fn swap_exe_restores_on_copy_failure() {
-        let root = temp_dir("restore");
-        let exe = root.join("neatsay.exe");
-        fs::write(&exe, "old").unwrap();
-        assert!(swap_exe(&exe, &root.join("missing.exe")).is_err());
-        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
-        assert!(!old_exe_path(&exe).exists());
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -325,13 +247,13 @@ mod tests {
         let updates = root.join("updates");
         fs::create_dir_all(&updates).unwrap();
         fs::write(&exe, "x").unwrap();
-        fs::write(old_exe_path(&exe), "x").unwrap();
+        fs::write(exe.with_file_name("neatsay.exe.old"), "x").unwrap();
         for f in ["0.2.0.exe", "0.2.0.br", "0.1.0.exe", "0.3.0.exe", "releases.json", "releases.json.sig"] {
             fs::write(updates.join(f), "x").unwrap();
         }
 
         cleanup_after_update(&exe, &updates, "0.2.0");
-        assert!(!old_exe_path(&exe).exists());
+        assert!(!exe.with_file_name("neatsay.exe.old").exists());
         assert!(!updates.join("0.2.0.exe").exists());
         assert!(!updates.join("0.2.0.br").exists());
         assert!(!updates.join("0.1.0.exe").exists());

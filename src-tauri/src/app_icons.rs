@@ -92,7 +92,7 @@ impl IconCache {
         if !safe_name(exe) || self.mem.lock().unwrap().contains_key(exe) {
             return None;
         }
-        match crate::platform::extract_exe_icon_png(path) {
+        match crate::platform::app_icon_png(path) {
             Some(png) => {
                 self.store(exe, &png);
                 Some(data_url(&png))

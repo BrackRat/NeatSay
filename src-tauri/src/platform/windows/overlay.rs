@@ -1,0 +1,159 @@
+//! The overlay capsule window: no-activate, topmost, bottom-centre.
+
+use tauri::WebviewWindow;
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow,
+    GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+};
+use crate::platform::overlay_geometry::compute_overlay_rect;
+
+unsafe fn active_monitor_work_area() -> Option<RECT> {
+    let fg = GetForegroundWindow();
+    let monitor = if !fg.is_null() {
+        MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+    } else {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) != 0 {
+            MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+        } else {
+            std::ptr::null_mut()
+        }
+    };
+
+    if !monitor.is_null() {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: std::mem::zeroed(),
+            rcWork: std::mem::zeroed(),
+            dwFlags: 0,
+        };
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            return Some(info.rcWork);
+        }
+    }
+
+    let mut work_area: RECT = std::mem::zeroed();
+    if SystemParametersInfoW(
+        SPI_GETWORKAREA,
+        0,
+        &mut work_area as *mut RECT as *mut std::ffi::c_void,
+        0,
+    ) != 0
+    {
+        Some(work_area)
+    } else {
+        None
+    }
+}
+
+pub fn apply_overlay_style_and_position(
+    window: &WebviewWindow,
+    width_logical: f64,
+    _clickable: bool,
+) {
+    // Call show() first so tao's WindowFlags::VISIBLE stays true and uses SW_SHOWNOACTIVATE
+    // (overlay has `"focus": false`). Without this, tao may later hide or re-strip styles.
+    let _ = window.show();
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = raw_hwnd.0 as HWND;
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // Never set WS_EX_LAYERED without SetLayeredWindowAttributes: doing so on Windows
+        // turns a WebView2/DWM window completely invisible. Also clear WS_EX_TRANSPARENT
+        // so the capsule stays clickable and properly composited.
+        let desired = (ex_style
+            | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize)
+            & !((WS_EX_TRANSPARENT | WS_EX_LAYERED) as isize);
+        let style_changed = desired != ex_style;
+        if style_changed {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let desired_w = (width_logical * scale).round() as i32;
+        let desired_h = (100.0 * scale).round() as i32;
+
+        let work_area = active_monitor_work_area();
+        let (x, y, w, h, have_work_area) = if let Some(wa) = work_area {
+            let (rx, ry, rw, rh) =
+                compute_overlay_rect(wa.left, wa.top, wa.right, wa.bottom, desired_w, desired_h);
+            (rx, ry, rw, rh, true)
+        } else {
+            (0, 0, desired_w, desired_h, false)
+        };
+
+        let need_resize = match window.outer_size() {
+            Ok(size) if size.width > 0 && size.height > 0 => {
+                size.width as i32 != w || size.height as i32 != h
+            }
+            _ => true,
+        };
+
+        let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        if !need_resize {
+            flags |= SWP_NOSIZE;
+        }
+        if !have_work_area {
+            flags |= SWP_NOMOVE;
+        }
+        if style_changed {
+            flags |= SWP_FRAMECHANGED;
+        }
+
+        // Do NOT pass SWP_NOZORDER so HWND_TOPMOST always promotes the overlay on top.
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            if need_resize { w } else { 0 },
+            if need_resize { h } else { 0 },
+            flags,
+        );
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+pub fn ensure_overlay_topmost(window: &WebviewWindow) {
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = raw_hwnd.0 as HWND;
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+pub fn hide_overlay_window(window: &WebviewWindow) {
+    let _ = window.hide();
+    if let Ok(raw_hwnd) = window.hwnd() {
+        let hwnd = raw_hwnd.0 as HWND;
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}

@@ -409,7 +409,7 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn protect_payload(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
-    let encrypted = dpapi_protect(plain, entropy)?;
+    let encrypted = crate::platform::protect_secret(plain, entropy)?;
     let mut out = Vec::with_capacity(ENC_MAGIC.len() + encrypted.len());
     out.extend_from_slice(ENC_MAGIC);
     out.extend_from_slice(&encrypted);
@@ -420,117 +420,7 @@ fn unprotect_payload(data: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
     let Some(cipher) = data.strip_prefix(ENC_MAGIC) else {
         return Err("无效的加密文件格式".to_string());
     };
-    dpapi_unprotect(cipher, entropy)
-}
-
-#[cfg(windows)]
-fn dpapi_protect(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-    };
-
-    let mut in_buf = plain.to_vec();
-    let in_blob = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(in_buf.len()).map_err(|_| "数据过大".to_string())?,
-        pbData: if in_buf.is_empty() {
-            null_mut()
-        } else {
-            in_buf.as_mut_ptr()
-        },
-    };
-    let mut ent_buf = entropy.to_vec();
-    let ent_blob = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(ent_buf.len()).unwrap_or(0),
-        pbData: ent_buf.as_mut_ptr(),
-    };
-    let mut out_blob = CRYPT_INTEGER_BLOB {
-        cbData: 0,
-        pbData: null_mut(),
-    };
-
-    let ok = unsafe {
-        CryptProtectData(
-            &in_blob,
-            std::ptr::null(),
-            &ent_blob,
-            null_mut(),
-            null_mut(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut out_blob,
-        )
-    };
-    if ok == 0 || out_blob.pbData.is_null() {
-        return Err("DPAPI 加密失败".to_string());
-    }
-    let out = unsafe {
-        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
-        let vec = slice.to_vec();
-        LocalFree(out_blob.pbData as _);
-        vec
-    };
-    Ok(out)
-}
-
-#[cfg(windows)]
-fn dpapi_unprotect(cipher: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{
-        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-    };
-
-    let mut in_buf = cipher.to_vec();
-    let in_blob = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(in_buf.len()).map_err(|_| "密文过大".to_string())?,
-        pbData: if in_buf.is_empty() {
-            null_mut()
-        } else {
-            in_buf.as_mut_ptr()
-        },
-    };
-    let mut ent_buf = entropy.to_vec();
-    let ent_blob = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(ent_buf.len()).unwrap_or(0),
-        pbData: ent_buf.as_mut_ptr(),
-    };
-    let mut out_blob = CRYPT_INTEGER_BLOB {
-        cbData: 0,
-        pbData: null_mut(),
-    };
-
-    let ok = unsafe {
-        CryptUnprotectData(
-            &in_blob,
-            null_mut(),
-            &ent_blob,
-            null_mut(),
-            null_mut(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut out_blob,
-        )
-    };
-    if ok == 0 || out_blob.pbData.is_null() {
-        return Err("DPAPI 解密失败".to_string());
-    }
-    let out = unsafe {
-        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
-        let vec = slice.to_vec();
-        LocalFree(out_blob.pbData as _);
-        vec
-    };
-    Ok(out)
-}
-
-#[cfg(not(windows))]
-fn dpapi_protect(plain: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
-    Ok(plain.to_vec())
-}
-
-#[cfg(not(windows))]
-fn dpapi_unprotect(cipher: &[u8], _entropy: &[u8]) -> Result<Vec<u8>, String> {
-    Ok(cipher.to_vec())
+    crate::platform::unprotect_secret(cipher, entropy)
 }
 
 #[cfg(test)]

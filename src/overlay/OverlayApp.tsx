@@ -1,14 +1,29 @@
 import * as React from "react";
 import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
-import { createCapsuleMotion, fakeSpeech, type MotionState } from "@/lib/capsuleMotion";
-import { ackOverlayState, cancelDictation, copyText, dismissOverlay, getBootstrapState, getOverlayState, isTauriRuntime, listenEvent, rememberAppStyle, retryLastDictation, selectDictationStyle, setOverlayHover, DEV_WECHAT_ICON } from "@/lib/tauri";
+import { createCapsuleMotion, type MotionState } from "@/lib/capsuleMotion";
+import {
+  ackOverlayState,
+  cancelDictation,
+  copyText,
+  dismissOverlay,
+  getBootstrapState,
+  getOverlayState,
+  isTauriRuntime,
+  listenEvent,
+  rememberAppStyle,
+  retryLastDictation,
+  selectDictationStyle,
+  setOverlayHover,
+} from "@/lib/tauri";
 import { quickStyles, stepStyle, styleName as nameOf } from "@/lib/styleLibrary";
 import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint, shouldShowWheelHint, WHEEL_HINT_LIMIT } from "@/lib/styleChip";
 import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent } from "@/lib/stylePicker";
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
+import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, Slot } from "./capsuleParts";
+import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -19,98 +34,6 @@ import { AppIcon } from "@/components/AppIcon";
  * mark. Every other part of the capsule is a "slot" that animates its own width,
  * so the capsule grows and shrinks with its content instead of snapping.
  */
-
-const INK = "#F2F2F0";
-const ACC = "#FF6A2B";
-const ERR = "#FF5A5F";
-const EASE = "cubic-bezier(.2,0,0,1)";
-
-const LABEL: Record<Exclude<OverlayState, "hidden">, string> = {
-  listening: "聆听中",
-  polishing: "整理中",
-  done: "已输入",
-  silent: "没听到声音",
-  error: "处理失败",
-};
-
-function formatTimer(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-/** A capsule section that animates its width to fit its content (0 when closed). */
-function Slot({
-  open,
-  contentKey,
-  snap,
-  className,
-  children,
-}: {
-  open: boolean;
-  contentKey: string;
-  snap?: boolean;
-  className?: string;
-  children?: React.ReactNode;
-}) {
-  const outer = React.useRef<HTMLSpanElement>(null);
-  const inner = React.useRef<HTMLSpanElement>(null);
-  const noAnim = !open && !!snap;
-  React.useLayoutEffect(() => {
-    const el = outer.current;
-    const content = inner.current;
-    if (!el || !content) return;
-    if (noAnim) {
-      el.style.width = "0px";
-      return;
-    }
-    const sync = () => {
-      const w0 = el.offsetWidth;
-      const w1 = open ? content.offsetWidth : 0;
-      if (w0 === w1) return;
-      el.style.width = `${w0}px`;
-      void el.offsetWidth;
-      el.style.width = `${w1}px`;
-    };
-    sync();
-    if (!open || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(sync);
-    ro.observe(content);
-    return () => ro.disconnect();
-  }, [open, contentKey, noAnim]);
-  return (
-    <span
-      ref={outer}
-      className={cn("inline-flex shrink-0 items-center overflow-hidden", open ? "ml-3 opacity-100" : "ml-0 opacity-0", className)}
-      style={{
-        width: 0,
-        transition: noAnim ? "none" : `width .24s ${EASE}, margin .24s ${EASE}, opacity .18s`,
-      }}
-    >
-      <span ref={inner} className="inline-flex w-max items-center gap-1.5 whitespace-nowrap">
-        {children}
-      </span>
-    </span>
-  );
-}
-
-/** Label that prints in with an orange head whenever it changes. */
-function PrintLabel({ text, className }: { text: string; className?: string }) {
-  return (
-    <span key={text} className={cn("print", className)}>
-      <span className="ink-in">{text}</span>
-      <span className="head" style={{ background: ACC }} />
-    </span>
-  );
-}
-
-const HIDDEN_PAYLOAD: OverlayPayload = {
-  state: "hidden",
-  level: 0,
-  duration_ms: 0,
-  preview: null,
-  raw_text: null,
-  error: null,
-};
 
 export function OverlayApp() {
   const [payload, setPayload] = React.useState<OverlayPayload>(HIDDEN_PAYLOAD);
@@ -342,38 +265,7 @@ export function OverlayApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  // Dev only, outside Tauri: loop through a dictation so the capsule can be reviewed in a browser.
-  React.useEffect(() => {
-    if (!import.meta.env.DEV || isTauriRuntime()) return;
-    document.documentElement.style.background = "#2A2A2E";
-    const base = { level: 0, duration_ms: 0, preview: null, raw_text: null, error: null };
-    const steps: [OverlayPayload, number][] = [
-      [{ ...base, state: "hidden" }, 900],
-      [{ ...base, state: "listening", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", app_icon: DEV_WECHAT_ICON }, 4200],
-      [{ ...base, state: "polishing", style: "natural", style_label: "自然书面", style_source: "app", app_name: "微信", app_icon: DEV_WECHAT_ICON, style_locked: true }, 2400],
-      [{ ...base, state: "done", preview: "下午三点半先过一下界面细节，重点看胶囊动效。", style: "concise", app_name: "微信", app_icon: DEV_WECHAT_ICON, offer_rule: true }, 2600],
-      [{ ...base, state: "hidden" }, 900],
-      [{ ...base, state: "listening" }, 2600],
-      [{ ...base, state: "polishing" }, 1400],
-      [{ ...base, state: "error", error: "网络超时", raw_text: "那个，下午三点半咱们先过一下" }, 3000],
-    ];
-    let i = 0;
-    let timer = 0;
-    let listenStart = 0;
-    const next = () => {
-      const [p, ms] = steps[i++ % steps.length];
-      if (p.state === "listening") listenStart = performance.now();
-      commitPayload(p);
-      timer = window.setTimeout(next, ms);
-    };
-    next();
-    const level = window.setInterval(() => {
-      const t = (performance.now() - listenStart) / 1000;
-      engineRef.current?.setLevel(engineRef.current.state === "listening" ? fakeSpeech(t) : 0);
-      setLiveMs(performance.now() - listenStart);
-    }, 30);
-    return () => { clearTimeout(timer); clearInterval(level); };
-  }, []);
+  useDevCapsuleLoop(commitPayload, engineRef, setLiveMs);
 
   // Drive the dot engine and the per-state choreography.
   React.useEffect(() => {

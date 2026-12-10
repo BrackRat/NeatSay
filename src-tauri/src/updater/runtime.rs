@@ -202,7 +202,7 @@ pub fn set_status(app: &AppHandle, f: impl FnOnce(&mut UpdateStatus)) {
         f(&mut s);
         s.clone()
     };
-    let _ = app.emit("update-status", &snapshot);
+    let _ = app.emit(crate::events::UPDATE_STATUS, &snapshot);
 }
 
 // ---- network ------------------------------------------------------------
@@ -418,7 +418,7 @@ pub fn spawn_update_loop(app: AppHandle) {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             let status = check_now(&app, false).await;
-            let auto = app.state::<Arc<crate::SharedState>>().config.lock().unwrap().auto_update;
+            let auto = app.state::<Arc<crate::state::SharedState>>().config.lock().unwrap().auto_update;
             if auto && status.phase == UpdatePhase::Available {
                 let _ = download_latest(&app).await;
             }

@@ -15,6 +15,8 @@ const next = {
 const updated = withConfig(prev, next);
 assert(updated?.config === next, "config replaced by the pushed one");
 assert(updated?.dictionary === prev.dictionary, "rest of the state kept");
+const onMac = { ...prev, platform: "macos" } as BootstrapState;
+assert(withConfig(onMac, next)?.platform === "macos", "platform kept when config changes");
 assert(prev.config === oldConfig, "previous state not mutated");
 assert(withConfig(null, next) === null, "no state yet stays null");
 

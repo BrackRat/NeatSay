@@ -8,33 +8,23 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { BrandMark } from "@/components/BrandMark";
-
-interface ExistingInstall {
-  install_dir: string;
-  version: string;
-}
-
-interface SetupStateDto {
-  mode: "install" | "uninstall";
-  version: string;
-  default_dir: string;
-  existing_install: ExistingInstall | null;
-  payload_size_bytes: number;
-}
-
-interface SetupProgress {
-  percent: number;
-  stage: string;
-  detail: string;
-}
-
-interface SetupDonePayload {
-  ok: boolean;
-  error?: string | null;
-}
+import {
+  closeSetupWindow,
+  getSetupState,
+  isTauri,
+  launchApp,
+  minimizeSetupWindow,
+  onSetupDone,
+  onSetupProgress,
+  pickInstallDir,
+  showSetupWindow,
+  startInstall,
+  startUninstall,
+  type SetupDonePayload,
+  type SetupStateDto,
+  type UnlistenFn,
+} from "@/installer/bridge";
 
 type ViewPhase =
   | "ready"
@@ -43,15 +33,6 @@ type ViewPhase =
   | "uninstall-confirm"
   | "uninstalling"
   | "uninstalled";
-
-declare global {
-  interface Window {
-    __TAURI_INTERNALS__?: unknown;
-  }
-}
-
-const isTauri = () =>
-  typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 
 const EASE_QUINT = [0.2, 0, 0, 1] as const;
 const MIN_PROGRESS_MS = 1150;
@@ -133,19 +114,19 @@ export function InstallerApp() {
 
     const init = async () => {
       if (isTauri()) {
-        unlistenProgress = await listen<SetupProgress>("setup-progress", (e) => {
+        unlistenProgress = await onSetupProgress((p) => {
           realPercentRef.current = Math.max(
             realPercentRef.current,
-            e.payload.percent
+            p.percent
           );
         });
-        unlistenDone = await listen<SetupDonePayload>("setup-done", (e) => {
-          if (e.payload.ok) {
+        unlistenDone = await onSetupDone((done) => {
+          if (done.ok) {
             realPercentRef.current = 100;
-            pendingDoneRef.current = e.payload;
+            pendingDoneRef.current = done;
           } else {
             pendingDoneRef.current = null;
-            setErrorMsg(e.payload.error ?? "操作未完成，请重试");
+            setErrorMsg(done.error ?? "操作未完成，请重试");
             if (phaseRef.current === "installing") {
               setPhase("ready");
             } else if (phaseRef.current === "uninstalling") {
@@ -154,14 +135,14 @@ export function InstallerApp() {
           }
         });
 
-        const st = await invoke<SetupStateDto>("get_setup_state");
+        const st = await getSetupState();
         setSetupState(st);
         setInstallDir(st.existing_install?.install_dir || st.default_dir);
         if (st.mode === "uninstall") {
           setPhase("uninstall-confirm");
         }
         requestAnimationFrame(() => {
-          void invoke("show_setup_window");
+          void showSetupWindow();
         });
       } else {
         const mock: SetupStateDto = {
@@ -236,21 +217,19 @@ export function InstallerApp() {
   const busy = phase === "installing" || phase === "uninstalling";
 
   const handleMinimize = () => {
-    if (isTauri()) void invoke("minimize_setup_window");
+    if (isTauri()) void minimizeSetupWindow();
   };
 
   const handleClose = () => {
     if (busy) return;
-    if (isTauri()) void invoke("close_setup_window");
+    if (isTauri()) void closeSetupWindow();
   };
 
   const handleBrowse = async () => {
     if (!isTauri() || busy) return;
     setErrorMsg(null);
     try {
-      const picked = await invoke<string | null>("pick_install_dir", {
-        currentDir: installDir,
-      });
+      const picked = await pickInstallDir(installDir);
       if (picked) {
         setInstallDir(picked);
       }
@@ -273,7 +252,7 @@ export function InstallerApp() {
     setPhase("installing");
     if (!isTauri()) return;
     try {
-      await invoke("start_install", {
+      await startInstall({
         installDir: trimmed,
         createDesktopShortcut,
         autostart,
@@ -295,7 +274,7 @@ export function InstallerApp() {
     setPhase("uninstalling");
     if (!isTauri()) return;
     try {
-      await invoke("start_uninstall", {
+      await startUninstall({
         installDir: targetDir,
         deleteData: deleteUserData,
       });
@@ -307,7 +286,7 @@ export function InstallerApp() {
 
   const handleLaunchNow = () => {
     if (isTauri()) {
-      void invoke("launch_app", { installDir });
+      void launchApp(installDir);
     }
   };
 

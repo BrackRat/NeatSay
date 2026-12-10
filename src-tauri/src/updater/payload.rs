@@ -17,7 +17,7 @@ pub fn verify_and_decode(br: &[u8], info: &PayloadInfo) -> Result<Vec<u8>, Strin
     if !sha256_hex(br).eq_ignore_ascii_case(info.sha256.trim()) {
         return Err("更新包校验失败".to_string());
     }
-    // Same header as install_ops::parse_payload_header (kept local: that module is Windows-only).
+    // Same header as platform::windows::install::ops::parse_payload_header (kept local: that module is Windows-only).
     if br.len() < 8 {
         return Err("更新包文件头不完整".to_string());
     }

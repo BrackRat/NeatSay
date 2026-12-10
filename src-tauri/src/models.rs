@@ -482,6 +482,14 @@ impl Default for OverlayPayload {
     }
 }
 
+/// Which OS the backend runs on; lets the UI pick platform-specific pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Windows,
+    Macos,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BootstrapState {
     pub config: AppConfig,
@@ -491,6 +499,7 @@ pub struct BootstrapState {
     pub active_provider_ready: bool,
     pub default_prompts: HashMap<PolishStyle, String>,
     pub daily_stats: HashMap<String, DailyStat>,
+    pub platform: Platform,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -508,6 +517,12 @@ pub struct BackupBundle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn platform_serializes_lowercase() {
+        assert_eq!(serde_json::to_string(&super::Platform::Windows).unwrap(), "\"windows\"");
+        assert_eq!(serde_json::to_string(&super::Platform::Macos).unwrap(), "\"macos\"");
+    }
+
     use super::*;
 
     #[test]
