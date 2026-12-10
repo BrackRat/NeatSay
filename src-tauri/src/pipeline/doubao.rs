@@ -151,41 +151,60 @@ impl Session {
 // ---------- realtime ----------
 
 /// Sentence-by-sentence state of a realtime session.
+///
+/// Sentences are kept in the order they started. In long speech the server can
+/// open the next sentence before it completes the previous one, so a partial
+/// result only ever replaces its own sentence, never another one.
 #[derive(Default)]
 struct Transcript {
-    done: Vec<(String, String)>, // (item, text) in completion order
-    partial: Option<(String, String)>,
+    items: Vec<Sentence>,
     end_ms: Option<u64>,
 }
 
+struct Sentence {
+    id: String,
+    text: String,
+    done: bool,
+}
+
 impl Transcript {
-    fn definite_text(&self) -> String {
-        self.done.iter().map(|(_, t)| t.as_str()).collect()
+    /// Everything recognised so far, finished or not.
+    fn final_text(&self) -> String {
+        self.items.iter().map(|s| s.text.as_str()).collect()
     }
     fn update(&self) -> LiveUpdate {
-        let definite = self.definite_text();
-        let n = definite.chars().count();
-        let tail = self.partial.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
-        LiveUpdate { text: definite + tail, definite: n, audio_end_ms: self.end_ms }
+        // Settled: the run of completed sentences from the start.
+        let definite = self.items.iter().take_while(|s| s.done).map(|s| s.text.chars().count()).sum();
+        LiveUpdate { text: self.final_text(), definite, audio_end_ms: self.end_ms }
+    }
+    fn sentence(&mut self, id: &str) -> &mut Sentence {
+        match self.items.iter().position(|s| s.id == id) {
+            Some(i) => &mut self.items[i],
+            None => {
+                self.items.push(Sentence { id: id.to_string(), text: String::new(), done: false });
+                self.items.last_mut().unwrap()
+            }
+        }
     }
     /// Applies an event; true when the visible text changed.
     fn apply(&mut self, ev: &RealtimeEvent) -> bool {
         match ev {
             RealtimeEvent::Partial { item, text, end_ms } => {
                 self.end_ms = end_ms.or(self.end_ms);
-                self.partial = Some((item.clone(), text.clone()));
+                let s = self.sentence(item);
+                if s.done || s.text == *text {
+                    return false; // a late partial for a completed sentence
+                }
+                s.text = text.clone();
                 true
             }
             RealtimeEvent::Completed { item, text, end_ms } => {
                 self.end_ms = end_ms.or(self.end_ms);
-                if self.partial.as_ref().is_some_and(|(i, _)| i == item) {
-                    self.partial = None;
-                }
-                match self.done.iter_mut().find(|(i, _)| i == item) {
-                    Some(slot) => slot.1 = text.clone(),
-                    None => self.done.push((item.clone(), text.clone())),
-                }
-                true
+                let s = self.sentence(item);
+                let changed = !s.done || s.text != *text;
+                s.text = text.clone();
+                s.done = true;
+                changed
             }
             RealtimeEvent::SpeechStopped { end_ms, .. } => {
                 self.end_ms = Some(*end_ms);
@@ -283,11 +302,7 @@ where
         }
         let _ = sink.close().await;
         // A sentence the server never completed still counts.
-        let mut text = transcript.definite_text();
-        if let Some((_, partial)) = transcript.partial {
-            text.push_str(&partial);
-        }
-        Ok(text)
+        Ok(transcript.final_text())
     });
     Session { audio: tx, task }
 }
@@ -442,6 +457,40 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
+
+    fn partial(item: &str, text: &str) -> RealtimeEvent {
+        RealtimeEvent::Partial { item: item.into(), text: text.into(), end_ms: None }
+    }
+    fn completed(item: &str, text: &str) -> RealtimeEvent {
+        RealtimeEvent::Completed { item: item.into(), text: text.into(), end_ms: None }
+    }
+
+    #[test]
+    fn overlapping_sentences_never_drop_text() {
+        let mut t = Transcript::default();
+        t.apply(&partial("a", "整体的流程"));
+        t.apply(&partial("a", "整体的流程会非常快，"));
+        // The next sentence starts before the first one is completed.
+        t.apply(&partial("b", "就是"));
+        let u = t.update();
+        assert_eq!(u.text, "整体的流程会非常快，就是");
+        assert_eq!(u.definite, 0);
+        t.apply(&completed("a", "整体的流程会非常快，"));
+        let u = t.update();
+        assert_eq!(u.text, "整体的流程会非常快，就是");
+        assert_eq!(u.definite, 10);
+        // A late partial for a completed sentence changes nothing.
+        t.apply(&partial("a", "整体"));
+        assert_eq!(t.update().text, "整体的流程会非常快，就是");
+        // A sentence completed out of order counts only once the ones before it are.
+        t.apply(&partial("c", "这个字"));
+        t.apply(&completed("c", "这个字。"));
+        let u = t.update();
+        assert_eq!(u.text, "整体的流程会非常快，就是这个字。");
+        assert_eq!(u.definite, 10);
+        // An unfinished sentence still reaches the final text.
+        assert_eq!(t.final_text(), "整体的流程会非常快，就是这个字。");
+    }
 
     fn cred() -> ProviderCredential {
         ProviderCredential { api_key: "k".into(), ..Default::default() }
