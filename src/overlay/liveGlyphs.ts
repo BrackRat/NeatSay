@@ -24,9 +24,12 @@ interface Sample { adv: number; cols: number; dots: Array<{ c: number; r: number
 interface Seed { x: number; y: number; a: number }
 interface Dot { x: number; y: number; a: number; sz: number; g: number; tx: number; ty: number; ta: number; tsz: number; tg: number; dead?: boolean }
 interface Cell { s: { c: number; r: number; a: number }; lx: number; ly: number; seed: Seed; share: number; dot: Dot }
-interface Glyph { ch: string; span: HTMLSpanElement; pending: boolean; sample: Sample; cells: Cell[]; sx: number; shown: boolean; word?: Word }
+interface Glyph { ch: string; span: HTMLSpanElement; pending: boolean; sample: Sample; cells: Cell[]; sx: number; shown: boolean; shownAt: number; word?: Word }
 interface Word { glyphs: Glyph[]; t0: number; sc0: number; sc1: number; seeds: Seed[]; startX: number; flushed: boolean }
 interface Entry { ch: string; span: HTMLSpanElement; glyph: Glyph; final: boolean }
+
+const LINE_H = 22; // the caption's line height
+const ENTRANCE_MS = 340; // ns-incoming-in, plus a frame
 
 const easeK = (dt: number, tau: number) => 1 - Math.exp(-dt / tau);
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -83,6 +86,16 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
   let dots: Dot[] = [];
   let words: Word[] = [];
   let model: Entry[] = [];
+  // Characters whose entrance has finished join one plain text run, so the caption
+  // is set like any other text (kerning, punctuation spacing, CJK–Latin spacing).
+  // Only the newest few stay separate boxes while they animate in.
+  const settled = document.createElement("span");
+  text.appendChild(settled);
+  let settledN = 0;
+  const syncSettled = () => {
+    const s = model.slice(0, settledN).map((m) => m.ch).join("");
+    if (settled.textContent !== s) settled.textContent = s;
+  };
   const line = { off: 0, tail: 0, v: V0 };
   let scrolling = true;
   let audioCursor = 0;
@@ -148,7 +161,7 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
     words.push(word);
   }
 
-  const showGlyph = (g: Glyph) => { g.shown = true; g.span.classList.add("show"); };
+  const showGlyph = (g: Glyph) => { g.shown = true; g.shownAt = performance.now(); g.span.classList.add("show"); };
 
   function stepWords(t: number, dtMs: number) {
     const w = waveRect();
@@ -180,7 +193,7 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
           d.ty = w.y + ty;
           d.ta = (c.seed.a * c.share * (1 - e) + c.s.a * e) * clamp01(tx / fadeW) * clamp01((w.w - tx) / 4);
           d.tsz = engine.dot + (DOT_G - engine.dot) * e;
-          d.tg = g.pending ? 0 : 1;
+          d.tg = g.pending ? e : 1; // ink as it takes shape
           if (tx > -2) alive = true;
         }
       }
@@ -196,8 +209,17 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
   }
 
   function layoutCaption() {
+    const now = performance.now();
+    let n = settledN;
+    while (n < model.length && model[n].glyph.shown && now - model[n].glyph.shownAt > ENTRANCE_MS) model[n++].span.remove();
+    if (n !== settledN) { settledN = n; syncSettled(); }
     let right = 0, bottom = 0;
-    for (const m of model) {
+    if (settledN) {
+      right = settled.offsetLeft + settled.offsetWidth;
+      bottom = Math.ceil((settled.offsetTop + settled.offsetHeight) / LINE_H) * LINE_H;
+    }
+    for (let k = settledN; k < model.length; k++) {
+      const m = model[k];
       if (!m.glyph.shown) break;
       right = Math.max(right, m.span.offsetLeft + m.span.offsetWidth);
       bottom = Math.max(bottom, m.span.offsetTop + m.span.offsetHeight);
@@ -221,6 +243,8 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
     stepWords(t, rawMs); // the line moves on real elapsed time, like the waveform
     const kFade = easeK(dt, 0.055), kTrack = easeK(dt, 0.03);
     for (const d of dots) {
+      // A dot no glyph owns any more fades out where it stands (nothing else updates it).
+      if (d.dead) d.ta = 0;
       d.x += (d.tx - d.x) * kTrack;
       d.y += (d.ty - d.y) * kTrack;
       d.sz += (d.tsz - d.sz) * kTrack;
@@ -261,7 +285,9 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
         const m = model[j], g = m.glyph;
         m.ch = chars[j];
         g.ch = chars[j];
-        if (g.shown) {
+        if (j < settledN) {
+          // Settled text is corrected in place.
+        } else if (g.shown) {
           // A revision in the caption is a quiet swap.
           m.span.classList.add("snap");
           m.span.classList.remove("show");
@@ -282,13 +308,15 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
         model[j].glyph.cells = [];
       }
       model.length = Math.min(model.length, chars.length);
+      settledN = Math.min(settledN, model.length);
+      syncSettled();
       const fresh: Glyph[] = [];
       for (let j = model.length; j < chars.length; j++) {
         const span = document.createElement("span");
         span.className = "ns-cap-g";
         span.textContent = chars[j];
         text.appendChild(span);
-        const g: Glyph = { ch: chars[j], span, pending: true, sample: sample(chars[j], PD), cells: [], sx: 0, shown: false };
+        const g: Glyph = { ch: chars[j], span, pending: true, sample: sample(chars[j], PD), cells: [], sx: 0, shown: false, shownAt: 0 };
         fresh.push(g);
         model.push({ ch: chars[j], span, glyph: g, final: false });
       }
@@ -303,7 +331,7 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
       }
       for (let j = 0; j < Math.min(definite, model.length); j++) {
         const m = model[j];
-        if (!m.final) { m.final = true; m.span.classList.add("final"); m.glyph.pending = false; }
+        if (!m.final) { m.final = true; m.glyph.pending = false; }
       }
     },
     /** Recording stopped: the waveform stops, so what is still in the capsule goes to the caption. */
@@ -328,6 +356,8 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
     reset() {
       for (const m of model) m.span.remove();
       model = [];
+      settledN = 0;
+      settled.textContent = "";
       words = [];
       for (const d of dots) d.dead = true;
       line.off = 0; line.tail = 0; line.v = V0;
@@ -339,6 +369,8 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
     },
     destroy() {
       cancelAnimationFrame(raf);
+      for (const m of model) m.span.remove();
+      settled.remove();
       engine.setHold([]);
     },
   };

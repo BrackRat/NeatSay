@@ -290,6 +290,11 @@ export function OverlayApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
+  // Dev only: lets a console script replay recognition results into the caption.
+  if (import.meta.env.DEV && !isTauriRuntime()) {
+    (window as unknown as { __nsLive?: (t: string, d: number) => void }).__nsLive = (text, definite) =>
+      glyphsRef.current?.applyText(text, definite, spokenAt(performance.now(), listenStartRef.current, null, 0));
+  }
   useDevCapsuleLoop(commitPayload, engineRef, setLiveMs, (text, definite) =>
     glyphsRef.current?.applyText(text, definite, spokenAt(performance.now(), listenStartRef.current, null, 0))
   );
