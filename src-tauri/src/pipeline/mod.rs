@@ -1,6 +1,7 @@
 //! Provider HTTP: speech-to-text, LLM polish (streaming), model lists and connection checks.
 
 mod gemini;
+mod doubao_proto;
 mod http;
 mod models_list;
 mod openai;
