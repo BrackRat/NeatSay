@@ -143,11 +143,25 @@ export function App() {
   isRecordingRef.current = isRecording;
 
   React.useEffect(() => {
-    getBootstrapState().then((boot) => {
-      setCurrentPlatform(boot.platform);
-      setState(boot);
-      applyThemeClass(boot.config.theme);
-    });
+    let disposed = false;
+    let retryTimer: number | undefined;
+    // A failed call would otherwise leave the loading screen up for good.
+    const loadBootstrap = () => {
+      getBootstrapState().then(
+        (boot) => {
+          if (disposed) return;
+          setCurrentPlatform(boot.platform);
+          setState(boot);
+          applyThemeClass(boot.config.theme);
+        },
+        (err) => {
+          if (disposed) return;
+          console.error("get_bootstrap_state failed, retrying", err);
+          retryTimer = window.setTimeout(loadBootstrap, 500);
+        },
+      );
+    };
+    loadBootstrap();
 
     let unlistenHistory: (() => void) | undefined;
     let unlistenStats: (() => void) | undefined;
@@ -194,6 +208,8 @@ export function App() {
     });
 
     return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
       unlistenConfig?.();
       unlistenNavigate?.();
       unlistenHistory?.();
