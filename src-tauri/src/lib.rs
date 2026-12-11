@@ -34,7 +34,7 @@ use crate::storage::{
 };
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 
 fn is_silent_launch<I, S>(args: I) -> bool
 where
@@ -157,6 +157,13 @@ pub fn run() {
             });
 
             app.manage(shared.clone());
+            // Windows are `create: false` in tauri.conf.json and built only now: Tauri
+            // builds config windows before this closure runs, and a page that invokes a
+            // command before `SharedState` is managed gets "state not managed" and never
+            // leaves its loading screen.
+            for window_config in app.config().app.windows.clone() {
+                WebviewWindowBuilder::from_config(app.handle(), &window_config)?.build()?;
+            }
             updater::runtime::spawn_update_loop(app.handle().clone());
 
             // Tray setup
