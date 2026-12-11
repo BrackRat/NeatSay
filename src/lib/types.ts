@@ -96,6 +96,8 @@ export interface AppConfig {
   auto_update: boolean;
   last_seen_version: string;
   wheel_style_hint_count?: number;
+  /** With text selected in the app in front, the hotkey rewrites it by voice. */
+  rewrite_selection: boolean;
 }
 
 export interface HistoryItem {
@@ -113,6 +115,9 @@ export interface HistoryItem {
   app_name?: string | null;
   /** The style's name when this was dictated. */
   style_name?: string | null;
+  /** Set when this rewrote selected text: the text as it was. `raw_text` is the
+   *  spoken instruction and `polished_text` the replacement. */
+  rewrite_source?: string | null;
 }
 
 export type OverlayState =
@@ -143,6 +148,15 @@ export interface OverlayPayload {
   offer_rule?: boolean;
   /** PNG data URL of the app's icon, when known. */
   app_icon?: string | null;
+  /** Set when this dictation rewrites the text selected in the target app. */
+  rewrite?: RewriteInfo | null;
+}
+
+export interface RewriteInfo {
+  /** Characters selected. */
+  chars: number;
+  /** The start of the selected text, for showing what is being rewritten. */
+  excerpt: string;
 }
 
 export type Platform = "windows" | "macos";

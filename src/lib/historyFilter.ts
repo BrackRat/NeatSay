@@ -60,7 +60,9 @@ export function indexHistoryItems(
     const d = new Date(item.created_at);
     const timestampMs = Number.isNaN(d.getTime()) ? 0 : d.getTime();
     const { dayKey, dayLabel } = formatDayInfo(d, startOfTodayMs);
-    const rawTrimmed = item.raw_text?.trim() ?? "";
+    // A rewrite's "before" is the selected text; its raw_text is the spoken instruction.
+    const before = item.rewrite_source ?? item.raw_text ?? "";
+    const rawTrimmed = before.trim();
     const polishedTrimmed = item.polished_text?.trim() ?? "";
     const isFailed = item.status === "failed";
     const textForCount = isFailed ? item.raw_text ?? "" : item.polished_text ?? "";
@@ -73,8 +75,8 @@ export function indexHistoryItems(
       timeText: formatTimeText(d),
       durationText: formatDuration(item.duration_ms),
       charCount: Array.from(textForCount).length,
-      searchText: `${item.polished_text ?? ""}\n${item.raw_text ?? ""}`.toLowerCase(),
-      rawSearchText: (item.raw_text ?? "").toLowerCase(),
+      searchText: `${item.polished_text ?? ""}\n${item.raw_text ?? ""}\n${item.rewrite_source ?? ""}`.toLowerCase(),
+      rawSearchText: `${before}\n${item.rewrite_source ? item.raw_text ?? "" : ""}`.toLowerCase(),
       hasDiff: !isFailed && rawTrimmed.length > 0 && rawTrimmed !== polishedTrimmed,
     };
   });

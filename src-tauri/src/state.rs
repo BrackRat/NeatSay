@@ -37,6 +37,10 @@ pub(crate) struct SharedState {
     pub(crate) dictation: std::sync::Mutex<DictationStyle>,
     /// Locked style and app of the last recording, for retry and "remember".
     pub(crate) last_dictation: std::sync::Mutex<Option<(PolishStyle, Option<AppIdentity>)>>,
+    /// The selection the dictation being recorded rewrites, read at the hotkey press.
+    pub(crate) rewrite: std::sync::Mutex<Option<crate::rewrite::RewriteJob>>,
+    /// The last recording's rewrite, for retry from the capsule.
+    pub(crate) last_rewrite: std::sync::Mutex<Option<crate::rewrite::RewriteJob>>,
     /// Pointer is over the done capsule's "remember" offer; keeps it from hiding.
     pub(crate) overlay_hover: AtomicBool,
     /// monotonic_ms() when the pointer last left it; 0 = never entered.

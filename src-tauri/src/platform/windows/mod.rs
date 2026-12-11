@@ -7,6 +7,7 @@ mod input;
 pub(crate) mod install;
 mod overlay;
 mod secrets;
+mod selection;
 mod system;
 mod update;
 
@@ -21,7 +22,10 @@ use hotkey::HotkeyController;
 
 // ---- capability impls -----------------------------------------------------
 
-use super::{Autostart, Foreground, Hotkeys, Secrets, SelfUpdate, System, TextInput, Windowing};
+use super::{
+    Autostart, Foreground, Hotkeys, Secrets, SelectedText, Selection, SelectionTarget, SelfUpdate,
+    System, TextInput, Windowing,
+};
 use crate::style_select::AppIdentity;
 use std::path::Path;
 
@@ -38,6 +42,15 @@ impl Hotkeys for super::Windows {
 impl TextInput for super::Windows {
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
         input::paste_text_preserving_clipboard(text)
+    }
+}
+
+impl SelectedText for super::Windows {
+    fn read_selection() -> Option<Selection> {
+        selection::read_selection()
+    }
+    fn selection_still_there(target: &SelectionTarget, text: &str) -> bool {
+        selection::selection_still_there(target, text)
     }
 }
 

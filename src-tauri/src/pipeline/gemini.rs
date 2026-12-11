@@ -1,7 +1,9 @@
 //! Gemini: single-step audio → polished text, SSE and interaction parsing.
 
 use super::http::{consume_sse_or_json, map_reqwest_error, parse_ok_json};
-use super::prompts::{apply_thinking_param, build_polish_instruction};
+use super::prompts::{
+    apply_thinking_param, build_polish_instruction, build_rewrite_instruction, rewrite_user_text,
+};
 use super::text::{
     clean_asr_text, finalize_polished_text, has_meaningful_speech_text, normalize_cn_numbers,
 };
@@ -136,6 +138,55 @@ where
             polished_text: finalize_polished_text(&clean, &config.polish_style, &config.styles),
         })
     }
+}
+
+/// Rewrite in one request: the selection as text, the spoken instruction as audio.
+/// There is no separate transcript, so `raw_text` comes back empty.
+pub(super) async fn rewrite_gemini_single_step_streaming<F>(
+    client: &Client,
+    config: &AppConfig,
+    cred: &ProviderCredential,
+    dictionary: &[String],
+    wav_bytes: &[u8],
+    source: &str,
+    on_stage_text: &mut F,
+) -> Result<DictationSuccess, PipelineFailure>
+where
+    F: FnMut(&str, &str) + Send,
+{
+    let base = normalize_gemini_base(cred.custom_base_url.as_deref());
+    let url = format!("{base}/v1beta/interactions");
+    let model = resolve_llm_model(config, ProviderId::Gemini)
+        .unwrap_or_else(|| "gemini-4-hydrogen".to_string());
+    let mut body = json!({
+        "model": model,
+        "store": false,
+        "stream": true,
+        "system_instruction": build_rewrite_instruction(dictionary, true),
+        "input": [
+            { "type": "text", "text": rewrite_user_text(source, None) },
+            { "type": "audio", "data": BASE64.encode(wav_bytes), "mime_type": "audio/wav" }
+        ]
+    });
+    apply_thinking_param(ProviderId::Gemini, config.thinking_mode, &mut body);
+    let resp = client
+        .post(&url)
+        .header("x-goog-api-key", cred.api_key.trim())
+        .header("Api-Revision", GEMINI_API_REVISION)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| PipelineFailure::err(map_reqwest_error(e)))?;
+    let text = consume_sse_or_json(resp, true, &mut |acc| on_stage_text("llm", acc))
+        .await
+        .map_err(PipelineFailure::err)?;
+    if text.trim().is_empty() {
+        return Err(PipelineFailure::err("Gemini 返回结果为空"));
+    }
+    Ok(DictationSuccess {
+        raw_text: String::new(),
+        polished_text: crate::rewrite::finish(source, &text),
+    })
 }
 
 pub fn parse_gemini_sse_delta(line: &str) -> Option<String> {

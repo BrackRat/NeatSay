@@ -72,6 +72,29 @@ pub trait TextInput {
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String>;
 }
 
+/// Text selected in another app, and where it was read.
+#[derive(Debug, Clone)]
+pub struct Selection {
+    pub text: String,
+    pub target: SelectionTarget,
+}
+
+/// Where a selection was read: checked again before the rewrite replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionTarget {
+    /// The foreground window at the time (an OS handle, opaque here).
+    pub window: isize,
+}
+
+pub trait SelectedText {
+    /// The text selected in the focused text control of the app in front, read
+    /// without touching the clipboard. `None` when there is none, it is a
+    /// password field or NeatSay itself, or the app does not answer in time.
+    fn read_selection() -> Option<Selection>;
+    /// The same window is in front and still has exactly `text` selected.
+    fn selection_still_there(target: &SelectionTarget, text: &str) -> bool;
+}
+
 pub trait Foreground {
     /// The app in front right now with its executable path; `None` when unknown or NeatSay itself.
     fn foreground_app() -> Option<(AppIdentity, String)>;
@@ -147,6 +170,14 @@ pub fn start_hotkey_listener(
 
 pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
     <Current as TextInput>::paste_text_preserving_clipboard(text)
+}
+
+pub fn read_selection() -> Option<Selection> {
+    <Current as SelectedText>::read_selection()
+}
+
+pub fn selection_still_there(target: &SelectionTarget, text: &str) -> bool {
+    <Current as SelectedText>::selection_still_there(target, text)
 }
 
 pub fn foreground_app() -> Option<(AppIdentity, String)> {
@@ -239,6 +270,8 @@ mod tests {
         assert!(<MacOs as SelfUpdate>::swap_in(Path::new("a"), Path::new("b")).is_err());
         assert!(<MacOs as SelfUpdate>::undo_swap(Path::new("a")).is_err());
         assert!(<MacOs as Foreground>::foreground_app().is_none());
+        assert!(<MacOs as SelectedText>::read_selection().is_none());
+        assert!(!<MacOs as SelectedText>::selection_still_there(&SelectionTarget { window: 1 }, "x"));
         assert!(<MacOs as Foreground>::app_icon_png("a").is_none());
         assert_eq!(<MacOs as System>::system_idle_ms(), 0);
     }

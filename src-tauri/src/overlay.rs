@@ -47,6 +47,12 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
     overlay_style_fields(&dictation, &config, &mut payload);
     attach_app_icon(state, dictation.app.as_ref(), &mut payload);
     payload.caption = crate::dictation::live::wants_live(&config);
+    payload.rewrite = state
+        .rewrite
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|j| crate::rewrite::overlay_info(&j.source));
     payload
 }
 

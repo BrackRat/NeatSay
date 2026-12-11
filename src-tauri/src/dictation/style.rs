@@ -132,6 +132,7 @@ mod tests {
             app_exe: Some("wechat.exe".into()),
             app_name: Some("微信".into()),
             style_name: None,
+            rewrite_source: None,
         };
         let (style, app) = retry_context(&item);
         assert_eq!(style, PolishStyle::Light);
