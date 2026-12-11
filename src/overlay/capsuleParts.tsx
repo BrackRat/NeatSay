@@ -15,6 +15,13 @@ export const LABEL: Record<Exclude<OverlayState, "hidden">, string> = {
   error: "处理失败",
 };
 
+/** Labels while rewriting a selection: the speech is an instruction, not text to type. */
+export const REWRITE_LABEL: Partial<Record<OverlayState, string>> = {
+  listening: "修改中",
+  polishing: "修改中",
+  done: "已修改",
+};
+
 export function formatTimer(ms: number): string {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

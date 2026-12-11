@@ -80,4 +80,26 @@ const hits = segs.filter((s) => s.hit).map((s) => s.text);
 assertEq(hits.join("|"), "C++|NeatSay|(v1)", "preserves original casing and matches metacharacters");
 assertEq(segs.map((s) => s.text).join(""), "Use C++ or NeatSay (v1)?", "reconstructs exact original string");
 
+// 4. A rewrite: "before" is the selected text, and the instruction is searchable too.
+const [rw] = indexHistoryItems(
+  [
+    {
+      id: "rewrite",
+      created_at: "2026-12-07T10:00:00+08:00",
+      duration_ms: 2000,
+      provider: "gemini",
+      style: "natural",
+      raw_text: "改正式一点",
+      polished_text: "明日下午三点召开会议。",
+      rewrite_source: "明天下午三点开个会",
+      status: "success",
+    },
+  ],
+  now
+);
+assertEq(rw.hasDiff, true, "rewrite shows its before text");
+assertEq(rw.rawSearchText.includes("明天下午三点开个会"), true, "rewrite before text is the raw side");
+assertEq(rw.rawSearchText.includes("改正式一点"), true, "rewrite instruction is searchable");
+assertEq(rw.searchText.includes("开个会"), true, "rewrite source in full search");
+
 console.log("historyFilter.test.ts: all checks passed");

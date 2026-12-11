@@ -1,0 +1,67 @@
+{
+  "schema": "sound-effects/1",
+  "title": "NeatSay cues",
+  "variants": 1,
+  "channels": 1,
+  "style": {"space": {"size": 0.4, "decay": 0.3, "mix": 0.06}, "tilt_db": 0},
+  "notes": "NeatSay 的听写提示音：开始录音（每次听写都会响，要短而克制）与完成（文字已粘贴，干净地收尾）。Art Bible「印版仪表」：清晰、精确、仪器感。2026-12-11 用户暂不安装 music-production / Surge XT，全部用合成层制作；在本项目中不再询问。第 1 轮反馈：a_start 可以；铃声式的 notify、琶音加和弦的 success 都显得俗气、廉价；toggle 式上滑不像启动。第 2 轮：完成音不用旋律、不用亮铃，改为短、暗、有触感的收尾；开始音沿 a_start 的语言。",
+  "sounds": [
+    {"id": "a_start", "category": "ui", "recipe": "ui.confirm",
+     "params": {"base_hz": 783.99, "interval": 5, "note_length": 0.05, "brightness": 0.2},
+     "trim_db": -4, "notes": "第 1 轮保留：两个柔和的三角波上行 G5→C6"},
+
+    {"id": "m_done", "category": "ui", "recipe": "ui.back",
+     "params": {"base_hz": 1046.5, "interval": 5, "note_length": 0.05, "brightness": 0.12},
+     "trim_db": -7, "notes": "1 镜像：a_start 倒过来 C6→G5，更轻更暗，像把括号合上"},
+
+    {"id": "s_start", "category": "ui", "notes": "2 印章：a_start 的两个音前面加一下很轻的按压声",
+     "layers": [
+       {"source": {"type": "noise", "color": "pink"}, "start": 0, "length": 0.018, "filter": {"type": "bandpass", "cutoff": 2400, "q": 1.2}, "env": {"attack": 0.0005, "decay": 0.0175, "curve": "db"}, "gain_db": -10},
+       {"source": {"type": "osc", "wave": "triangle"}, "start": 0, "length": 0.08, "pitch": 783.99, "filter": {"type": "lowpass", "cutoff": 3000}, "env": {"attack": 0.0015, "decay": 0.0785, "curve": "db"}, "gain_db": 0},
+       {"source": {"type": "osc", "wave": "triangle"}, "start": 0.05, "length": 0.1, "pitch": 1046.5, "filter": {"type": "lowpass", "cutoff": 3000}, "env": {"attack": 0.0015, "decay": 0.0985, "curve": "db"}, "gain_db": -2}
+     ],
+     "trim_db": -4},
+    {"id": "s_done", "category": "ui", "notes": "2 印章：盖章落下的一声闷响，带一点几乎听不出的音高",
+     "layers": [
+       {"source": {"type": "noise", "color": "brown"}, "start": 0, "length": 0.035, "filter": {"type": "lowpass", "cutoff": 1400}, "env": {"attack": 0.0005, "decay": 0.0345, "curve": "db"}, "gain_db": -4},
+       {"source": {"type": "modal", "material": "rubber", "shape": "membrane", "modes": 6, "hardness": 0.35}, "start": 0, "length": 0.12, "pitch": 170, "gain_db": 0},
+       {"source": {"type": "osc", "wave": "sine"}, "start": 0.004, "length": 0.14, "pitch": 523.25, "env": {"attack": 0.002, "decay": 0.138, "curve": "db"}, "gain_db": -9}
+     ],
+     "chain": {"eq": {"low_cut_hz": 90, "high_cut_hz": 5000}}, "trim_db": -3},
+
+    {"id": "h_start", "category": "ui", "notes": "3 气息：一口很短的吸气，底下一个轻轻上扬的音",
+     "layers": [
+       {"source": {"type": "noise", "color": "pink"}, "start": 0, "length": 0.13, "filter": {"type": "bandpass", "cutoff": [[0, 900], [0.13, 3200]], "q": 2.0}, "env": [[0, 0.5], [0.08, 1], [0.13, 0, "db"]], "gain_db": -6},
+       {"source": {"type": "osc", "wave": "sine"}, "start": 0, "length": 0.12, "pitch": [[0, 783.99], [0.06, 1046.5]], "env": {"attack": 0.002, "decay": 0.118, "curve": "db"}, "gain_db": -8}
+     ],
+     "chain": {"eq": {"low_cut_hz": 300}}, "trim_db": -5},
+    {"id": "h_done", "category": "ui", "notes": "3 气息：一口短短的呼气落下，收在一个低而软的音上",
+     "layers": [
+       {"source": {"type": "noise", "color": "pink"}, "start": 0, "length": 0.16, "filter": {"type": "bandpass", "cutoff": [[0, 2600], [0.16, 700]], "q": 2.0}, "env": [[0, 1], [0.16, 0, "db"]], "gain_db": -7},
+       {"source": {"type": "osc", "wave": "sine"}, "start": 0.03, "length": 0.15, "pitch": 523.25, "env": {"attack": 0.003, "decay": 0.147, "curve": "db"}, "gain_db": -8}
+     ],
+     "chain": {"eq": {"low_cut_hz": 200}}, "trim_db": -5},
+
+    {"id": "i_start", "category": "ui", "notes": "4 仪表：精密开关拨下的一声，紧跟一个很短的就绪音",
+     "layers": [
+       {"source": {"type": "noise", "color": "white"}, "start": 0, "length": 0.008, "filter": {"type": "highpass", "cutoff": 3000}, "env": {"attack": 0.0003, "decay": 0.0077, "curve": "db"}, "gain_db": -8},
+       {"source": {"type": "modal", "material": "steel", "modes": 4, "hardness": 0.8}, "start": 0, "length": 0.05, "pitch": 2600, "env": {"attack": 0.0005, "decay": 0.0495, "curve": "db"}, "gain_db": -12},
+       {"source": {"type": "osc", "wave": "sine"}, "start": 0.028, "length": 0.09, "pitch": 1046.5, "env": {"attack": 0.002, "hold": 0.03, "decay": 0.058, "curve": "db"}, "gain_db": -3}
+     ],
+     "chain": {"eq": {"low_cut_hz": 400}}, "trim_db": -5},
+    {"id": "i_done", "category": "ui", "notes": "4 仪表：卡扣合上，两下短而闷的咔嗒，没有旋律",
+     "layers": [
+       {"source": {"type": "noise", "color": "pink"}, "start": 0, "length": 0.012, "filter": {"type": "bandpass", "cutoff": 1800, "q": 1.5}, "env": {"attack": 0.0003, "decay": 0.0117, "curve": "db"}, "gain_db": -6},
+       {"source": {"type": "modal", "material": "wood", "modes": 5, "hardness": 0.5}, "start": 0, "length": 0.06, "pitch": 520, "gain_db": -2},
+       {"source": {"type": "noise", "color": "pink"}, "start": 0.045, "length": 0.014, "filter": {"type": "bandpass", "cutoff": 1300, "q": 1.5}, "env": {"attack": 0.0003, "decay": 0.0137, "curve": "db"}, "gain_db": -7},
+       {"source": {"type": "modal", "material": "wood", "modes": 5, "hardness": 0.4}, "start": 0.045, "length": 0.09, "pitch": 390, "gain_db": -1}
+     ],
+     "chain": {"eq": {"low_cut_hz": 150, "high_cut_hz": 6000}}, "trim_db": -4}
+  ],
+  "flows": [
+    {"name": "1 镜像：开始 → 说话 → 完成", "sounds": ["a_start", "m_done"], "gap": 1.2},
+    {"name": "2 印章：开始 → 说话 → 完成", "sounds": ["s_start", "s_done"], "gap": 1.2},
+    {"name": "3 气息：开始 → 说话 → 完成", "sounds": ["h_start", "h_done"], "gap": 1.2},
+    {"name": "4 仪表：开始 → 说话 → 完成", "sounds": ["i_start", "i_done"], "gap": 1.2}
+  ]
+}

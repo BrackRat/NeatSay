@@ -10,10 +10,13 @@ mod openai;
 mod prompts;
 mod text;
 
-use self::gemini::{dictate_gemini_single_step_streaming, normalize_gemini_base};
+use self::gemini::{
+    dictate_gemini_single_step_streaming, normalize_gemini_base, rewrite_gemini_single_step_streaming,
+};
 use self::http::{ensure_ok_status, http_client, map_reqwest_error};
 use self::openai::{
-    polish_text_streaming, polish_text_with_provider, resolve_openai_base, transcribe_audio,
+    polish_text_streaming, polish_text_with_provider, resolve_openai_base, rewrite_text_streaming,
+    transcribe_audio,
 };
 use self::text::{finalize_polished_text, normalize_cn_numbers};
 pub use models_list::fetch_provider_models;
@@ -148,6 +151,7 @@ pub async fn dictate_streaming_live<F>(
     dictionary: &[String],
     wav_bytes: &[u8],
     live: Option<LiveAsr>,
+    rewrite: Option<&str>,
     mut on_stage_text: F,
 ) -> Result<DictationSuccess, PipelineFailure>
 where
@@ -162,6 +166,18 @@ where
         let cred = config.credential_for(ProviderId::Gemini);
         if cred.api_key.trim().is_empty() {
             return Err(PipelineFailure::err("尚未配置 Google Gemini API Key"));
+        }
+        if let Some(source) = rewrite {
+            return rewrite_gemini_single_step_streaming(
+                &client,
+                config,
+                &cred,
+                dictionary,
+                wav_bytes,
+                source,
+                &mut on_stage_text,
+            )
+            .await;
         }
         return dictate_gemini_single_step_streaming(
             &client,
@@ -205,6 +221,12 @@ where
     };
 
     on_stage_text("asr", &raw_text);
+
+    // A rewrite always needs the model, whatever the style says.
+    if let Some(source) = rewrite {
+        return rewrite_selection(&client, config, llm_provider, dictionary, source, raw_text, on_stage_text)
+            .await;
+    }
 
     if config.skip_polish {
         let normalized = normalize_cn_numbers(&raw_text);
@@ -255,6 +277,67 @@ where
             is_silent: false,
         }),
     }
+}
+
+/// The text model's half of a rewrite: `request` is what the user said.
+async fn rewrite_selection<F>(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    llm_provider: ProviderId,
+    dictionary: &[String],
+    source: &str,
+    request: String,
+    mut on_stage_text: F,
+) -> Result<DictationSuccess, PipelineFailure>
+where
+    F: FnMut(&str, &str) + Send,
+{
+    let fail = |message: String, request: String| PipelineFailure {
+        message,
+        raw_text: Some(request),
+        is_silent: false,
+    };
+    let cred = config.credential_for(llm_provider);
+    if cred.api_key.trim().is_empty() {
+        return Err(fail(
+            format!("修改需要大模型，但尚未配置 {} 的 API Key", llm_provider.display_name()),
+            request,
+        ));
+    }
+    match rewrite_text_streaming(client, config, llm_provider, &cred, dictionary, source, &request, |acc| {
+        on_stage_text("llm", acc)
+    })
+    .await
+    {
+        Ok(answer) if answer.trim().is_empty() => Err(fail("模型没有返回修改结果".into(), request)),
+        Ok(answer) => Ok(DictationSuccess {
+            raw_text: request,
+            polished_text: crate::rewrite::finish(source, &answer),
+        }),
+        Err(msg) => Err(fail(msg, request)),
+    }
+}
+
+/// Rewrites `source` as `request` asks, without audio (retry from history).
+pub async fn rewrite_text(
+    config: &AppConfig,
+    dictionary: &[String],
+    source: &str,
+    request: &str,
+) -> Result<String, String> {
+    let client = http_client().map_err(|e| e.message)?;
+    rewrite_selection(
+        &client,
+        config,
+        config.effective_llm_provider(),
+        dictionary,
+        source,
+        request.to_string(),
+        |_, _| {},
+    )
+    .await
+    .map(|done| done.polished_text)
+    .map_err(|f| f.message)
 }
 
 pub async fn repolish_text(

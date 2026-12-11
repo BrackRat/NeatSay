@@ -351,8 +351,11 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
       open = false;
       caption.classList.remove("on");
     },
-    /** Ready for the next dictation. */
-    reset() {
+    /**
+     * Ready for the next dictation. `fromWave` false: the dots are not a waveform
+     * (they hold the text being rewritten), so words only appear in the caption.
+     */
+    reset(fromWave = true) {
       for (const m of model) m.span.remove();
       model = [];
       settledN = 0;
@@ -360,7 +363,7 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
       words = [];
       for (const d of dots) d.dead = true;
       line.off = 0; line.tail = 0; line.v = V0;
-      scrolling = true;
+      scrolling = fromWave;
       open = false;
       engine.setHold([]);
       caption.classList.remove("on");

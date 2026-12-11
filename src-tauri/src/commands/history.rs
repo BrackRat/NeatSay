@@ -3,6 +3,7 @@
 use crate::dictation::style::retry_context;
 use crate::dictation::{process_recorded_audio, record_stat_and_emit};
 use crate::models::{HistoryItem, PolishStyle, RecordStatus};
+use crate::rewrite::RewriteJob;
 use crate::state::SharedState;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
@@ -61,6 +62,9 @@ pub async fn repolish_history_item(
             .ok_or_else(|| "未找到该记录".to_string())?;
         (cfg, dict, item)
     };
+    if target_item.rewrite_source.is_some() {
+        return Err("修改记录不能换风格重新生成".to_string());
+    }
 
     let source = if !target_item.raw_text.trim().is_empty() {
         target_item.raw_text.clone()
@@ -110,6 +114,8 @@ pub async fn retry_history_item(
     };
 
     let (retry_style, retry_app) = retry_context(&item);
+    // Redone from history, a rewrite is copied, never pasted: the selection is long gone.
+    let rewrite = item.rewrite_source.clone().map(|source| RewriteJob { source, target: None });
     if let Some(ref audio_file) = item.audio_file {
         if let Ok(wav_bytes) = state.storage.load_recording(audio_file) {
             return process_recorded_audio(
@@ -122,6 +128,7 @@ pub async fn retry_history_item(
                 retry_style,
                 retry_app,
                 None,
+                rewrite,
             )
             .await;
         }
@@ -129,8 +136,14 @@ pub async fn retry_history_item(
 
     // Fallback when WAV file was pruned/missing but ASR raw_text exists
     if !item.raw_text.trim().is_empty() {
-        let new_text =
-            pipeline::repolish_text(&config, &dictionary, &item.raw_text, retry_style).await?;
+        let new_text = match &item.rewrite_source {
+            Some(source) => {
+                pipeline::rewrite_text(&config, &dictionary, source, &item.raw_text).await?
+            }
+            None => {
+                pipeline::repolish_text(&config, &dictionary, &item.raw_text, retry_style).await?
+            }
+        };
         let updated = {
             let mut history = state.history.lock().unwrap();
             let Some(entry) = history.iter_mut().find(|i| i.id == id) else {

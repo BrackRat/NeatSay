@@ -5,6 +5,7 @@ import {
   Copy,
   MagnifyingGlass,
   Microphone,
+  PencilSimpleLine,
   Sparkle,
   Trash,
   WarningCircle,
@@ -107,6 +108,8 @@ const HistoryRow = React.memo(function HistoryRow({
 }: HistoryRowProps) {
   const { item, timeText, durationText, charCount, hasDiff, rawSearchText } = entry;
   const isFailed = item.status === "failed";
+  const isRewrite = item.rewrite_source != null;
+  const before = item.rewrite_source ?? item.raw_text;
   const rawMatched =
     tokens.length > 0 && tokens.some((t) => rawSearchText.includes(t));
   const showDiff = expanded || rawMatched;
@@ -158,17 +161,25 @@ const HistoryRow = React.memo(function HistoryRow({
             <p className="cursor-text select-text whitespace-pre-wrap text-[13px] leading-5 text-ink">
               <HighlightText text={item.polished_text} tokens={tokens} />
             </p>
+            {isRewrite && item.raw_text.trim() ? (
+              <p className="mt-1 flex items-start gap-1 text-xs leading-relaxed text-ink-2">
+                <PencilSimpleLine size={12} className="mt-[3px] shrink-0 text-ink-3" />
+                <span className="min-w-0 cursor-text select-text">
+                  <HighlightText text={item.raw_text} tokens={tokens} />
+                </span>
+              </p>
+            ) : null}
             {hasDiff ? (
               <button
                 type="button"
-                aria-label={showDiff ? "收起原话" : "展开原话"}
+                aria-label={showDiff ? "收起原文" : "展开原文"}
                 onClick={() => onToggleDiff(item.id)}
                 className={cn(
                   "mt-1 block w-full cursor-default text-left text-xs leading-relaxed text-ink-3 line-through decoration-ink-4",
                   !showDiff && "line-clamp-1"
                 )}
               >
-                <HighlightText text={item.raw_text} tokens={tokens} />
+                <HighlightText text={before} tokens={tokens} />
               </button>
             ) : null}
           </>
@@ -179,7 +190,11 @@ const HistoryRow = React.memo(function HistoryRow({
             <ProviderIcon provider={item.provider} size={11} framed={false} />
             {ALL_PROVIDER_LABELS[item.provider]}
           </Badge>
-          {isFailed ? null : <Badge variant="neutral">{item.style_name ?? styleName(styles, item.style)}</Badge>}
+          {isRewrite ? (
+            <Badge variant="neutral">修改</Badge>
+          ) : isFailed ? null : (
+            <Badge variant="neutral">{item.style_name ?? styleName(styles, item.style)}</Badge>
+          )}
           {item.app_name ? (
             item.app_exe && appIcons[item.app_exe] ? (
               <SimpleTooltip content={item.app_name}>
@@ -224,25 +239,27 @@ const HistoryRow = React.memo(function HistoryRow({
                   <Copy size={14} />
                   复制
                 </Button>
-                <MenuRoot>
-                  <MenuTrigger
-                    disabled={isRepolishing}
-                    className="inline-flex h-7 cursor-default items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-mod-2 hover:text-ink disabled:opacity-45"
-                  >
-                    <Sparkle size={14} />
-                    {isRepolishing ? "整理中" : "换风格"}
-                  </MenuTrigger>
-                  <MenuContent>
-                    {styles.map(({ id: style }) => (
-                      <MenuItem
-                        key={style}
-                        onClick={() => onRepolish(item.id, style)}
-                      >
-                        {styleName(styles, style)}
-                      </MenuItem>
-                    ))}
-                  </MenuContent>
-                </MenuRoot>
+                {isRewrite ? null : (
+                  <MenuRoot>
+                    <MenuTrigger
+                      disabled={isRepolishing}
+                      className="inline-flex h-7 cursor-default items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium text-ink-2 transition-colors hover:bg-mod-2 hover:text-ink disabled:opacity-45"
+                    >
+                      <Sparkle size={14} />
+                      {isRepolishing ? "整理中" : "换风格"}
+                    </MenuTrigger>
+                    <MenuContent>
+                      {styles.map(({ id: style }) => (
+                        <MenuItem
+                          key={style}
+                          onClick={() => onRepolish(item.id, style)}
+                        >
+                          {styleName(styles, style)}
+                        </MenuItem>
+                      ))}
+                    </MenuContent>
+                  </MenuRoot>
+                )}
               </>
             )}
             <Button

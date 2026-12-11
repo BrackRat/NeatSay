@@ -14,6 +14,7 @@ use crate::overlay::{
     show_overlay,
 };
 use crate::platform::{paste_text_preserving_clipboard, HotkeyControl};
+use crate::rewrite::RewriteJob;
 use crate::state::{monotonic_ms, SharedState};
 use crate::storage::{prune_history_by_retention, record_daily_stat};
 use crate::style_select::{AppIdentity, DictationStyle};
@@ -48,6 +49,7 @@ pub(crate) fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>)
     if let Some(handle) = state.active_pipeline.lock().unwrap().take() {
         handle.abort();
     }
+    *state.rewrite.lock().unwrap() = None;
     state.is_processing.store(false, Ordering::SeqCst);
     state.hotkey_ctrl.set_active(false);
     hide_overlay(app, state);
@@ -88,6 +90,49 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     if let Some(prev) = state.init_abort.lock().unwrap().replace(abort_flag.clone()) {
         prev.store(true, Ordering::SeqCst);
     }
+
+    // Text selected in the app in front turns this dictation into a rewrite of it.
+    let selection = config
+        .rewrite_selection
+        .then(platform::read_selection)
+        .flatten();
+    let rewrite = match selection.map(crate::rewrite::job_for) {
+        Some(Err(refusal)) => {
+            // Said in passing, like "no speech": nothing was recorded, nothing to retry.
+            log_hotkey(state, &format!("selection not rewritten: {refusal:?}"));
+            state.is_recording.store(false, Ordering::SeqCst);
+            state.hotkey_ctrl.set_listening(false);
+            state.hotkey_ctrl.set_active(false);
+            *state.rewrite.lock().unwrap() = None;
+            let gen = show_overlay(
+                app,
+                state,
+                OverlayPayload {
+                    state: OverlayState::Silent,
+                    error: Some(refusal.message().to_string()),
+                    ..Default::default()
+                },
+                false,
+            );
+            let (app_hide, state_hide) = (app.clone(), state.clone());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(2200)).await;
+                if state_hide.overlay_gen.load(Ordering::SeqCst) == gen {
+                    hide_overlay(&app_hide, &state_hide);
+                }
+            });
+            return Err(refusal.message().to_string());
+        }
+        Some(Ok(job)) => {
+            log_hotkey(
+                state,
+                &format!("rewriting selection ({} chars)", job.source.chars().count()),
+            );
+            Some(job)
+        }
+        None => None,
+    };
+    *state.rewrite.lock().unwrap() = rewrite;
 
     let foreground = platform::foreground_app();
     if let Some((fg_app, fg_path)) = &foreground {
@@ -218,6 +263,8 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         (d.style.clone(), d.app.clone())
     };
     *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
+    let rewrite = state.rewrite.lock().unwrap().take();
+    *state.last_rewrite.lock().unwrap() = rewrite.clone();
     let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -318,6 +365,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         locked_style,
         locked_app,
         live_final,
+        rewrite,
     )
     .await;
 }
@@ -332,7 +380,10 @@ pub(crate) async fn process_recorded_audio(
     style: PolishStyle,
     app_id: Option<AppIdentity>,
     live_asr: Option<pipeline::LiveAsr>,
+    rewrite: Option<RewriteJob>,
 ) -> Result<HistoryItem, String> {
+    let rewrite_info = rewrite.as_ref().map(|j| crate::rewrite::overlay_info(&j.source));
+    let rewrite_source = rewrite.as_ref().map(|j| j.source.clone());
     let app_exe = app_id.as_ref().map(|a| a.exe.clone());
     let app_name = app_id.as_ref().map(|a| a.display_name.clone());
     // The live dictation's style state, when this run is that dictation.
@@ -366,6 +417,7 @@ pub(crate) async fn process_recorded_audio(
                 };
                 overlay_style_fields(&shown, &state.config.lock().unwrap(), &mut p);
                 attach_app_icon(&state, shown.app.as_ref(), &mut p);
+                p.rewrite = rewrite_info.clone();
                 p
             },
             true,
@@ -381,9 +433,17 @@ pub(crate) async fn process_recorded_audio(
     let wav_for_task = wav_bytes.clone();
     let cfg_for_task = config.clone();
     let dict_for_task = dictionary.clone();
+    let source_for_task = rewrite_source.clone();
     let task = tokio::spawn(async move {
-        pipeline::dictate_streaming_live(&cfg_for_task, &dict_for_task, &wav_for_task, live_asr, |_, _| {})
-            .await
+        pipeline::dictate_streaming_live(
+            &cfg_for_task,
+            &dict_for_task,
+            &wav_for_task,
+            live_asr,
+            source_for_task.as_deref(),
+            |_, _| {},
+        )
+        .await
     });
     *state.active_pipeline.lock().unwrap() = Some(task.abort_handle());
 
@@ -409,6 +469,7 @@ pub(crate) async fn process_recorded_audio(
                 app_id.as_ref(),
                 &wav_bytes,
                 duration_ms,
+                rewrite_source.clone(),
                 join_res,
             );
         }
@@ -447,6 +508,7 @@ pub(crate) async fn process_recorded_audio(
                         existing.app_name = app_name.clone();
                         existing.raw_text = result.raw_text;
                         existing.polished_text = result.polished_text.clone();
+                        existing.rewrite_source = rewrite_source.clone();
                         existing.status = RecordStatus::Success;
                         existing.error_message = None;
                         let cloned = existing.clone();
@@ -467,6 +529,7 @@ pub(crate) async fn process_recorded_audio(
                             app_exe: app_exe.clone(),
                             app_name: app_name.clone(),
                             style_name: Some(style_label(&config.polish_style, &config)),
+                            rewrite_source: rewrite_source.clone(),
                         };
                         history.insert(0, new_item.clone());
                         for audio in prune_history_by_retention(
@@ -494,6 +557,7 @@ pub(crate) async fn process_recorded_audio(
                         app_exe: app_exe.clone(),
                         app_name: app_name.clone(),
                         style_name: Some(style_label(&config.polish_style, &config)),
+                        rewrite_source: rewrite_source.clone(),
                     };
                     history.insert(0, new_item.clone());
                     for audio in prune_history_by_retention(
@@ -510,6 +574,34 @@ pub(crate) async fn process_recorded_audio(
 
             record_stat_and_emit(&app, &state, &updated_item);
             let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
+
+            // A rewrite replaces the selection only if it is still there, unchanged:
+            // pasting over whatever is selected now could destroy other text.
+            let target = rewrite.as_ref().and_then(|j| j.target.clone().map(|t| (t, j.source.clone())));
+            let still_there = match target {
+                Some((target, source)) if auto_paste => tokio::task::spawn_blocking(move || {
+                    platform::selection_still_there(&target, &source)
+                })
+                .await
+                .unwrap_or(false),
+                _ => true,
+            };
+            if auto_paste && !still_there {
+                log_hotkey(&state, "selection changed, rewrite not pasted");
+                show_overlay(
+                    &app,
+                    &state,
+                    OverlayPayload {
+                        state: OverlayState::Error,
+                        raw_text: Some(updated_item.polished_text.clone()),
+                        error: Some("选区已变化，没有替换".to_string()),
+                        rewrite: rewrite_info.clone(),
+                        ..Default::default()
+                    },
+                    true,
+                );
+                return Ok(updated_item);
+            }
 
             if auto_paste {
                 let text_to_paste = updated_item.polished_text.clone();
@@ -539,8 +631,9 @@ pub(crate) async fn process_recorded_audio(
                 }
 
                 let preview = updated_item.polished_text.clone();
-                let offered_rule =
-                    !config.skip_polish && live.as_ref().is_some_and(|d| d.offer_rule());
+                let offered_rule = rewrite.is_none()
+                    && !config.skip_polish
+                    && live.as_ref().is_some_and(|d| d.offer_rule());
                 let done_gen = show_overlay(
                     &app,
                     &state,
@@ -554,6 +647,7 @@ pub(crate) async fn process_recorded_audio(
                         overlay_style_fields(&shown, &config, &mut p);
                         attach_app_icon(&state, shown.app.as_ref(), &mut p);
                         p.offer_rule = offered_rule;
+                        p.rewrite = rewrite_info.clone();
                         p
                     },
                     false,
@@ -649,6 +743,7 @@ pub(crate) async fn process_recorded_audio(
                     if let Some(ref raw) = failure.raw_text {
                         existing.raw_text = raw.clone();
                     }
+                    existing.rewrite_source = rewrite_source.clone();
                     if existing.audio_file.is_none() {
                         existing.audio_file = saved_audio;
                     }
@@ -669,6 +764,7 @@ pub(crate) async fn process_recorded_audio(
                             app_exe: app_exe.clone(),
                             app_name: app_name.clone(),
                             style_name: Some(style_label(&config.polish_style, &config)),
+                            rewrite_source: rewrite_source.clone(),
                         },
                     );
                 }
@@ -692,8 +788,10 @@ pub(crate) async fn process_recorded_audio(
                     OverlayPayload {
                         state: OverlayState::Error,
                         duration_ms,
-                        raw_text: failure.raw_text,
+                        // In a rewrite this would be the spoken instruction: nothing worth copying.
+                        raw_text: if rewrite.is_some() { None } else { failure.raw_text },
                         error: Some(failure.message.clone()),
+                        rewrite: rewrite_info,
                         ..Default::default()
                     },
                     true,
@@ -716,6 +814,7 @@ pub(crate) fn save_interrupted_dictation(
     app_id: Option<&AppIdentity>,
     wav_bytes: &[u8],
     duration_ms: u64,
+    rewrite_source: Option<String>,
     join_res: Result<
         Result<pipeline::DictationSuccess, pipeline::PipelineFailure>,
         tokio::task::JoinError,
@@ -736,6 +835,7 @@ pub(crate) fn save_interrupted_dictation(
         app_exe: app_id.map(|a| a.exe.clone()),
         app_name: app_id.map(|a| a.display_name.clone()),
         style_name: Some(style_label(&config.polish_style, &config)),
+        rewrite_source,
     };
     match join_res {
         Ok(Ok(result)) => {
