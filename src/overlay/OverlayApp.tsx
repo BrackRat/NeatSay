@@ -23,8 +23,9 @@ import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent }
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
-import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, Slot } from "./capsuleParts";
+import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, REWRITE_LABEL, Slot } from "./capsuleParts";
 import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
+import { createRewriteText } from "./rewriteText";
 import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
 
 /**
@@ -36,6 +37,8 @@ import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
  * mark. Every other part of the capsule is a "slot" that animates its own width,
  * so the capsule grows and shrinks with its content instead of snapping.
  */
+
+const WAVE_MASK = "linear-gradient(to right, transparent 0%, black 12%, black 90%, transparent 100%)";
 
 export function OverlayApp() {
   const [payload, setPayload] = React.useState<OverlayPayload>(HIDDEN_PAYLOAD);
@@ -70,6 +73,8 @@ export function OverlayApp() {
   const pickerRowRef = React.useRef<HTMLSpanElement>(null);
   const engineRef = React.useRef<ReturnType<typeof createCapsuleMotion> | null>(null);
   const fxRef = React.useRef<HTMLCanvasElement>(null);
+  const rewriteCanvasRef = React.useRef<HTMLCanvasElement>(null);
+  const rewriteTextRef = React.useRef<ReturnType<typeof createRewriteText> | null>(null);
   const captionRef = React.useRef<HTMLDivElement>(null);
   const captionTextRef = React.useRef<HTMLDivElement>(null);
   const glyphsRef = React.useRef<LiveGlyphs | null>(null);
@@ -114,6 +119,7 @@ export function OverlayApp() {
   }, []);
 
   const { state } = payload;
+  const rewriteExcerpt = payload.rewrite?.excerpt || null;
   stateRef.current = state;
   const visible = state !== "hidden";
   const shown = visible ? payload : (exiting ?? payload);
@@ -133,7 +139,11 @@ export function OverlayApp() {
     const fx = fxRef.current, caption = captionRef.current, text = captionTextRef.current;
     const glyphs = fx && caption && text ? createLiveGlyphs({ fx, wave: canvas, caption, text, engine }) : null;
     glyphsRef.current = glyphs;
+    const rwCanvas = rewriteCanvasRef.current;
+    const rewriteText = rwCanvas ? createRewriteText({ canvas: rwCanvas, engine }) : null;
+    rewriteTextRef.current = rewriteText;
     return () => {
+      rewriteText?.destroy();
       glyphs?.destroy();
       engine.destroy();
     };
@@ -307,7 +317,8 @@ export function OverlayApp() {
     const glyphs = glyphsRef.current;
     if (!glyphs || prev === state) return;
     if (state === "listening") {
-      glyphs.reset();
+      // Rewriting: the dots hold the selected text, so the instruction stays in the caption.
+      glyphs.reset(rewriteExcerpt === null);
       listenStartRef.current = performance.now();
     } else if (state === "polishing") {
       glyphs.flush();
@@ -321,6 +332,8 @@ export function OverlayApp() {
   React.useEffect(() => {
     const engine = engineRef.current;
     const motion: MotionState = state === "hidden" ? "idle" : state;
+    // Before the state: entering listening with a selection lays the text out first.
+    rewriteTextRef.current?.setState(state, rewriteExcerpt);
     engine?.setState(motion);
     if (state !== "listening") engine?.setLevel(0);
 
@@ -337,7 +350,7 @@ export function OverlayApp() {
         { duration: 320, easing: "linear" }
       );
     }
-  }, [state, payload.preview]);
+  }, [state, payload.preview, rewriteExcerpt]);
 
   // Polishing: elapsed seconds, to the tenth.
   React.useEffect(() => {
@@ -378,7 +391,13 @@ export function OverlayApp() {
     setTimeout(() => dismissOverlay(), 700);
   };
 
-  const label = shownState === "hidden" ? "" : shownState === "error" ? shown.error ?? LABEL.error : LABEL[shownState];
+  const rw = shown.rewrite ?? null;
+  const label =
+    shownState === "hidden"
+      ? ""
+      : shownState === "error" || shownState === "silent"
+        ? shown.error ?? LABEL[shownState]
+        : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
   const library = config?.styles ?? [];
   const quick = quickStyles(library, config?.quick_count);
   React.useEffect(() => {
@@ -390,9 +409,9 @@ export function OverlayApp() {
     wheelHintLockedRef.current = true;
     setShowWheelHint(shouldShowWheelHint(config.wheel_style_hint_count ?? 0, quick.length));
   }, [state, config, quick.length]);
-  const styleShown = !!shown.style && (shownState === "listening" || shownState === "polishing");
+  const styleShown = !!shown.style && !rw && (shownState === "listening" || shownState === "polishing");
   const locked = !!shown.style_locked || shownState !== "listening";
-  const canPick = !locked && quick.length > 0;
+  const canPick = !locked && quick.length > 0 && !rw;
   const styleName = shown.style ? shown.style_label ?? nameOf(library, shown.style) : "";
   // Just the style name: an app or icon beside it makes the chip busier than it helps.
   const chip = styleName;
@@ -598,13 +617,13 @@ export function OverlayApp() {
               transition: "opacity .18s, transform .32s cubic-bezier(.16,1,.3,1)",
             }}
           >
-            {shownState === "silent" ? <MicrophoneSlash size={20} /> : <WarningCircle size={20} />}
+            {shownState === "silent" && !shown.error ? <MicrophoneSlash size={20} /> : <WarningCircle size={20} />}
           </span>
         </span>
 
         <Slot open={shownState !== "hidden"} snap={snapSlots} contentKey={label}>
           <span
-            title={shownState === "error" ? label : undefined}
+            title={shownState === "error" || shownState === "silent" ? label : undefined}
             className="block max-w-[260px] truncate font-medium leading-none"
           >
             {label ? <PrintLabel text={label} /> : null}
@@ -612,15 +631,23 @@ export function OverlayApp() {
         </Slot>
 
         <Slot open={canvasOpen} snap={snapSlots} contentKey={`cv-${canvasW}`}>
-          <canvas
-            ref={canvasRef}
-            className="block"
-            style={{
-              width: canvasW,
-              maskImage: "linear-gradient(to right, transparent 0%, black 12%, black 90%, transparent 100%)",
-              WebkitMaskImage: "linear-gradient(to right, transparent 0%, black 12%, black 90%, transparent 100%)",
-            }}
-          />
+          <span className="relative block" style={{ width: canvasW }}>
+            <canvas
+              ref={canvasRef}
+              className="block"
+              style={{
+                width: canvasW,
+                // A selection is drawn edge to edge (the text fades itself where it runs on).
+                maskImage: shown.rewrite ? "none" : WAVE_MASK,
+                WebkitMaskImage: shown.rewrite ? "none" : WAVE_MASK,
+              }}
+            />
+            <canvas
+              ref={rewriteCanvasRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            />
+          </span>
         </Slot>
 
         <Slot
@@ -776,15 +803,18 @@ export function OverlayApp() {
           </button>
         </Slot>
 
-        <Slot open={shownState === "error"} snap={snapSlots} contentKey={`act-${shown.raw_text ? 1 : 0}-${copied}`}>
-          <button
-            type="button"
-            onClick={() => retryLastDictation()}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#222226] pl-[7px] pr-2.5 text-[11.5px] font-medium text-[#F2F2F0] transition-colors hover:bg-[#2C2C31]"
-          >
-            <ArrowClockwise size={14} />
-            重试
-          </button>
+        <Slot open={shownState === "error"} snap={snapSlots} contentKey={`act-${shown.raw_text ? 1 : 0}-${rw ? 1 : 0}-${copied}`}>
+          {/* A finished rewrite that could not be put back: its text is the thing to keep. */}
+          {rw && shown.raw_text ? null : (
+            <button
+              type="button"
+              onClick={() => retryLastDictation()}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#222226] pl-[7px] pr-2.5 text-[11.5px] font-medium text-[#F2F2F0] transition-colors hover:bg-[#2C2C31]"
+            >
+              <ArrowClockwise size={14} />
+              重试
+            </button>
+          )}
           {shown.raw_text ? (
             <button
               type="button"
@@ -792,7 +822,7 @@ export function OverlayApp() {
               className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#222226] pl-[7px] pr-2.5 text-[11.5px] font-medium text-[#F2F2F0] transition-colors hover:bg-[#2C2C31]"
             >
               <Copy size={14} />
-              {copied ? "已复制" : "复制原文"}
+              {copied ? "已复制" : rw ? "复制结果" : "复制原文"}
             </button>
           ) : null}
           <button

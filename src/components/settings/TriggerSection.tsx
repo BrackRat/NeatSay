@@ -34,6 +34,19 @@ export function TriggerSection({ config, onSaveConfig }: TriggerSectionProps) {
           />
         </div>
 
+        <div className="flex items-center justify-between gap-4">
+          <div className="text-xs font-medium text-foreground">
+            选中文字时口述修改
+          </div>
+          <Switch
+            checked={config.rewrite_selection}
+            onCheckedChange={(checked) =>
+              onSaveConfig({ ...config, rewrite_selection: checked })
+            }
+            aria-label="选中文字时口述修改"
+          />
+        </div>
+
         {config.skip_polish ? null : (
           <div className="flex items-center justify-between gap-4">
             <div className="text-xs font-medium text-foreground">

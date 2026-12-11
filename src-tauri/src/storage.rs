@@ -443,6 +443,7 @@ mod tests {
             app_exe: None,
             app_name: None,
             style_name: None,
+            rewrite_source: None,
         }
     }
 
@@ -609,6 +610,7 @@ custom = \"整理成邮件\"
                 app_exe: None,
                 app_name: None,
                 style_name: None,
+                rewrite_source: None,
             })
             .collect();
         storage.save_history(&items).expect("save history");
@@ -645,6 +647,7 @@ custom = \"整理成邮件\"
             app_exe: None,
             app_name: None,
             style_name: None,
+            rewrite_source: None,
         };
 
         let original = vec![
@@ -706,6 +709,7 @@ custom = \"整理成邮件\"
                 app_exe: None,
                 app_name: None,
                 style_name: None,
+                rewrite_source: None,
             },
             HistoryItem {
                 id: "fail-1".to_string(),
@@ -721,6 +725,7 @@ custom = \"整理成邮件\"
                 app_exe: None,
                 app_name: None,
                 style_name: None,
+                rewrite_source: None,
             },
         ];
         fs::write(

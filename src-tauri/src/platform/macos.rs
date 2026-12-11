@@ -7,8 +7,8 @@
 //! that says it can't.
 
 use super::{
-    Autostart, Foreground, HotkeyControl, HotkeyEvent, Hotkeys, Secrets, SelfUpdate, System,
-    TextInput, Windowing, UNSUPPORTED,
+    Autostart, Foreground, HotkeyControl, HotkeyEvent, Hotkeys, Secrets, SelectedText, Selection,
+    SelectionTarget, SelfUpdate, System, TextInput, Windowing, UNSUPPORTED,
 };
 use crate::models::{HotkeyBinding, TriggerMode};
 use crate::style_select::AppIdentity;
@@ -47,6 +47,17 @@ impl Hotkeys for MacOs {
 impl TextInput for MacOs {
     fn paste_text_preserving_clipboard(_text: &str) -> Result<String, String> {
         Err(UNSUPPORTED.to_string())
+    }
+}
+
+// No selection is ever read: every dictation stays plain dictation.
+impl SelectedText for MacOs {
+    fn read_selection() -> Option<Selection> {
+        None
+    }
+
+    fn selection_still_there(_target: &SelectionTarget, _text: &str) -> bool {
+        false
     }
 }
 

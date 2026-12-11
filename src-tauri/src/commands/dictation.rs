@@ -38,6 +38,7 @@ pub async fn retry_last_dictation(
             .unwrap()
             .clone()
             .unwrap_or((default_style, None));
+        let rewrite = state.last_rewrite.lock().unwrap().clone();
         let _ = process_recorded_audio(
             app,
             state.inner().clone(),
@@ -48,6 +49,7 @@ pub async fn retry_last_dictation(
             style,
             app_id,
             None,
+            rewrite,
         )
         .await;
     } else {

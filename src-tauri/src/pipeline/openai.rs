@@ -2,7 +2,9 @@
 
 use super::gemini::{normalize_gemini_base, parse_gemini_interaction_text};
 use super::http::{consume_sse_or_json, format_http_error, map_reqwest_error, parse_ok_json};
-use super::prompts::{apply_thinking_param, build_polish_instruction};
+use super::prompts::{
+    apply_thinking_param, build_polish_instruction, build_rewrite_instruction, rewrite_user_text,
+};
 use super::text::{clean_asr_text, has_meaningful_speech_text};
 use super::{
     resolve_asr_model, resolve_llm_model, PipelineFailure, DASHSCOPE_API_BASE, DEEPSEEK_API_BASE,
@@ -227,12 +229,11 @@ pub(super) async fn polish_text_streaming<F>(
     dictionary: &[String],
     source_text: &str,
     style: PolishStyle,
-    mut on_delta: F,
+    on_delta: F,
 ) -> Result<String, String>
 where
     F: FnMut(&str) + Send,
 {
-    let api_key = cred.api_key.trim();
     let instruction = build_polish_instruction(
         &style,
         &config.styles,
@@ -241,7 +242,42 @@ where
         false,
     );
     let wrapped_user_text = format!("<transcript>\n{source_text}\n</transcript>");
+    llm_streaming(client, config, provider, cred, &instruction, &wrapped_user_text, on_delta).await
+}
 
+/// Rewrites `source` (the user's selection) as the spoken `request` asks.
+pub(super) async fn rewrite_text_streaming<F>(
+    client: &Client,
+    config: &AppConfig,
+    provider: ProviderId,
+    cred: &ProviderCredential,
+    dictionary: &[String],
+    source: &str,
+    request: &str,
+    on_delta: F,
+) -> Result<String, String>
+where
+    F: FnMut(&str) + Send,
+{
+    let instruction = build_rewrite_instruction(dictionary, false);
+    let user_text = rewrite_user_text(source, Some(request));
+    llm_streaming(client, config, provider, cred, &instruction, &user_text, on_delta).await
+}
+
+/// One streamed answer from the text model of `provider`.
+async fn llm_streaming<F>(
+    client: &Client,
+    config: &AppConfig,
+    provider: ProviderId,
+    cred: &ProviderCredential,
+    instruction: &str,
+    wrapped_user_text: &str,
+    mut on_delta: F,
+) -> Result<String, String>
+where
+    F: FnMut(&str) + Send,
+{
+    let api_key = cred.api_key.trim();
     match provider {
         ProviderId::Gemini => {
             let base = normalize_gemini_base(cred.custom_base_url.as_deref());
