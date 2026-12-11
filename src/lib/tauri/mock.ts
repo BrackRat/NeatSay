@@ -65,6 +65,10 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     last_seen_version: "0.1.0",
     wheel_style_hint_count: 0,
     rewrite_selection: true,
+    agent_mode: false,
+    default_agent: null,
+    custom_agents: [],
+    disabled_agents: [],
   },
   default_prompts: {
     light:

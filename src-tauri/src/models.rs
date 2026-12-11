@@ -281,6 +281,17 @@ pub struct AppConfig {
     /// With text selected in the app in front, the hotkey rewrites it by voice.
     #[serde(default = "default_true")]
     pub rewrite_selection: bool,
+    /// Outside a text field, the hotkey hands the spoken task to `default_agent`.
+    #[serde(default)]
+    pub agent_mode: bool,
+    #[serde(default)]
+    pub default_agent: Option<String>,
+    /// The user's own agents; one with a built-in's id replaces it.
+    #[serde(default)]
+    pub custom_agents: Vec<crate::agents::catalog::AgentEntry>,
+    /// Built-in agents turned off, by id.
+    #[serde(default)]
+    pub disabled_agents: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -333,6 +344,10 @@ impl Default for AppConfig {
             last_seen_version: String::new(),
             wheel_style_hint_count: 0,
             rewrite_selection: true,
+            agent_mode: false,
+            default_agent: None,
+            custom_agents: Vec::new(),
+            disabled_agents: Vec::new(),
         }
     }
 }
