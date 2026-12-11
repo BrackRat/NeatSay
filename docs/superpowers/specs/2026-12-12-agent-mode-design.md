@@ -90,6 +90,7 @@ Launch = Command { program, args }                         // 直接起，如 ag
 - 适配器版本在内置条目里固定（写代码时取 npm 当前版本：claude-agent-acp 0.117.1、codex-acp 2.14.0、pi-acp 0.0.36，以写代码那天的版本为准），升级随 NeatSay 发版。
 - 适配器不走每次 `npx`：需要 NeatSay 来装时（用户没有自己装），在用户点“准备”时用 `npm install --prefix <app_local_data>/agents/<id>/<version> --omit=optional --no-audit --no-fund <pkg>@<version>` 装一次，之后直接 `node <prefix>/node_modules/<pkg>/<bin>` 启动。安装过程在设置里显示进度与失败原因。
 - 体积：适配器会顺带依赖一份完整的 Agent 本体（`claude-agent-acp` → Claude Agent SDK 的 Windows 二进制约 300 MB；`codex-acp` → `@openai/codex` 的平台二进制）。这些都是 npm 的可选依赖，而我们本来就让适配器调用用户自己装的本体，所以 `--omit=optional` 不装它们，目标是每个适配器 20 MB 以内。实现第一步先验证：不装可选依赖时适配器能否正常启动并调用用户的本体（Claude 用 `CLAUDE_CODE_EXECUTABLE`；Codex 查 `codex-acp` 是否支持指定 codex 路径）。验证不通过的那一个，在设置页的“准备”按钮旁显示将要占用的大小，由用户决定。
+- 试验结果（2026-12-12）：`claude-agent-acp` 0.117.1 加 `--omit=optional` 安装 58 s、占 73 MB（大头是 Agent SDK 的 JS 与 zod 等，没有 300 MB 的本体），用用户的 `claude` 2.1.332 跑通；`initialize` 0.6 s，`session/new` 1.8 s。未登录（OAuth 过期）时 `session/prompt` 返回 `-32000 Authentication required`，并先发一段说明文字。`agy acp` 1.5.27：`initialize` 0.3 s，`session/new` 5.5 s，一句话往返 11.6 s，因此预热是必须的。
 - 升级或换版本时删除旧版本目录；设置页显示适配器总占用，并可“清除”。
 - Agent 干活产生的数据不经过 NeatSay 的目录：文件写在任务的工作目录里，会话记录、worktree 等由 Agent 自己按它的规则存放（`~/.claude`、`~/.codex`、仓库内等），与用户在终端里使用它完全一样。NeatSay 的数据目录只放适配器，不随任务增长。
 - 检测：
