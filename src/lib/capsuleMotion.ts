@@ -14,6 +14,15 @@
  *              into the check mark, as the text is handed to the cursor.
  *   error      everything settles on the baseline and turns signal red.
  *
+ * Rewriting a selection (setRewrite): the selected text itself is drawn over
+ * the dot field (overlay/rewriteText.ts); the dots carry what happens to it.
+ *
+ *   listening  the dots step aside (the text is the picture); the voice still
+ *              runs through the waveform history, and voiceAt lends it to the
+ *              text so the characters it passes brighten.
+ *   polishing  the print head as in dictation, unchanged; as it passes, the old text blurs
+ *              away (rewriteFront says how far it has got).
+ *
  * Positions and opacity are exponentially smoothed, so interrupting any state
  * with another is always continuous. Colour is blended (ink ↔ orange), never
  * switched.
@@ -69,6 +78,9 @@ export function createCapsuleMotion(
     let fallbackState: MotionState = "idle";
     return {
       setState(next: MotionState) { fallbackState = next; },
+      setRewrite(_width: number | null) {},
+      voiceAt(_x: number) { return 0; },
+      get rewriteFront() { return 0; },
       setLevel(_v: number) {},
       get envelope() { return 0; },
       get state() { return fallbackState; },
@@ -111,6 +123,19 @@ export function createCapsuleMotion(
   const pol = { base: 0, line: 0, head: 0, phase: "wait", until: 0, f: 0 };
   const lines: boolean[][] = [];
   const refreshLines = () => { for (let j = 0; j < 4; j++) lines[j] = lineContent(pol.base + j, cols); };
+  // Rewrite: how many columns the selected text spans (null: ordinary dictation),
+  // and whether the print head has finished its first pass over it.
+  let rwCols: number | null = null;
+  let rwFirstPass = false;
+
+  /** The voice at a CSS x in the field, sliding through at sub-column speed. */
+  function voiceAt(x: number) {
+    const phase = reduce ? 0 : clamp((performance.now() - lastPush) / STEP);
+    const c = x / pitch;
+    const i = clamp(Math.floor(c), 0, cols - 1), j = clamp(i + 1, 0, cols - 1);
+    const at = (k: number) => hist[clamp(k, 0, cols - 1)] + (hist[clamp(k + 1, 0, cols - 1)] - hist[clamp(k, 0, cols - 1)]) * phase;
+    return at(i) + (at(j) - at(i)) * (c - Math.floor(c));
+  }
 
   /** A state change travels as a wave: column order, then outward from the centre row. */
   function stagger(dir: number) {
@@ -134,7 +159,10 @@ export function createCapsuleMotion(
       pol.line = 0; pol.head = 0; pol.f = 0;
       pol.phase = "wait"; pol.until = stateAt + 320;
       refreshLines();
+      rwFirstPass = rwCols !== null;
     }
+    // The selection is already on screen: no wave to sweep in, it is the text that changes.
+    if (rwCols !== null && next === "polishing") return;
     stagger(next === "done" ? -1 : 1);
   }
 
@@ -163,6 +191,7 @@ export function createCapsuleMotion(
       a.y = b.y; a.a = b.a; a.hot = b.hot;
     }
     for (let c = 0; c < cols; c++) { const d = grid[c][LINE_K[3]]; d.y = cy + LINE_Y[3]; d.a = 0; d.hot = 0; }
+    rwFirstPass = false;
     pol.base++;
     refreshLines();
   }
@@ -186,6 +215,15 @@ export function createCapsuleMotion(
     const t = (now - stateAt) / 1000;
     if (state === "idle") {
       for (let c = 0; c < cols; c++) for (const d of grid[c]) { d.tx = c; d.ty = cy; d.ta = 0; d.thot = 0; }
+      return;
+    }
+
+    if (state === "listening" && rwCols !== null) {
+      // The selected text is drawn in the dots' place; they rest, unlit, where they are.
+      for (let c = 0; c < cols; c++) for (let k = 0; k < ROWS; k++) {
+        const d = grid[c][k];
+        d.tx = c; d.ty = cy + SLOT[k]; d.ta = 0; d.thot = 0;
+      }
       return;
     }
 
@@ -275,9 +313,10 @@ export function createCapsuleMotion(
         lastPush += STEP;
         hist.shift();
         hist.push(clamp(Math.pow(env, 0.78) * (0.95 + 0.05 * Math.sin(now * 0.018))));
-        shiftColumns();
+        // A selection stays put; only the voice moves along it.
+        if (rwCols === null) shiftColumns();
       }
-      xOff = reduce ? 0 : -(now - lastPush) / STEP;
+      xOff = reduce || rwCols !== null ? 0 : -(now - lastPush) / STEP;
     } else {
       lastPush = now;
       xOff += (0 - xOff) * (1 - Math.exp(-dt / 0.08));
@@ -335,6 +374,18 @@ export function createCapsuleMotion(
 
   return {
     setState,
+    /** Rewrite a selection whose text spans this many CSS px (null: ordinary dictation). Set before listening. */
+    setRewrite(width: number | null) {
+      rwCols = width === null ? null : clamp(Math.ceil(width / pitch), 1, cols);
+    },
+    /** The voice under a CSS x of the field, 0..1. */
+    voiceAt,
+    /** Rewriting: the CSS x the print head has overwritten up to (the whole field once its first pass is done). */
+    get rewriteFront() {
+      if (state !== "polishing") return 0;
+      if (!rwFirstPass || pol.line > 0) return cols * pitch;
+      return pol.phase === "type" ? Math.max(0, pol.head - 1) * pitch : 0;
+    },
     setLevel(v: number) { level = clamp(v); },
     /** The smoothed voice envelope, 0..1: drive the lamp with it. */
     get envelope() { return env; },

@@ -12,6 +12,7 @@ mod dictation;
 mod events;
 mod hotkey;
 mod overlay;
+mod rewrite;
 mod state;
 mod tray;
 
@@ -151,6 +152,8 @@ pub fn run() {
                 last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
                 dictation: std::sync::Mutex::new(DictationStyle::default()),
                 last_dictation: std::sync::Mutex::new(None),
+                rewrite: std::sync::Mutex::new(None),
+                last_rewrite: std::sync::Mutex::new(None),
                 overlay_hover: AtomicBool::new(false),
                 overlay_hover_left_at: AtomicU64::new(0),
                 icons: app_icons::IconCache::new(icons_dir),

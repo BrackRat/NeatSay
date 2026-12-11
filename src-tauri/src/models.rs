@@ -278,6 +278,9 @@ pub struct AppConfig {
     /// Click-picks in the capsule style picker (retires at 3, or immediately on wheel).
     #[serde(default)]
     pub wheel_style_hint_count: u8,
+    /// With text selected in the app in front, the hotkey rewrites it by voice.
+    #[serde(default = "default_true")]
+    pub rewrite_selection: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -329,6 +332,7 @@ impl Default for AppConfig {
             auto_update: true,
             last_seen_version: String::new(),
             wheel_style_hint_count: 0,
+            rewrite_selection: true,
         }
     }
 }
@@ -427,6 +431,19 @@ pub struct HistoryItem {
     /// after the style is renamed or deleted.
     #[serde(default)]
     pub style_name: Option<String>,
+    /// Set when this rewrote selected text: the text as it was. `raw_text` is
+    /// then the spoken instruction and `polished_text` the replacement.
+    #[serde(default)]
+    pub rewrite_source: Option<String>,
+}
+
+/// What the capsule shows of a selection being rewritten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewriteInfo {
+    /// Length of the whole selection.
+    pub chars: usize,
+    /// The selection, or its two ends joined by "…" when it is long.
+    pub excerpt: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,6 +490,9 @@ pub struct OverlayPayload {
     /// The app's icon as a PNG data URL, when known.
     #[serde(default)]
     pub app_icon: Option<String>,
+    /// Set when this dictation rewrites the text selected in the target app.
+    #[serde(default)]
+    pub rewrite: Option<RewriteInfo>,
 }
 
 impl Default for OverlayPayload {
@@ -495,6 +515,7 @@ impl Default for OverlayPayload {
             style_locked: false,
             offer_rule: false,
             app_icon: None,
+            rewrite: None,
         }
     }
 }
@@ -658,6 +679,7 @@ mod tests {
                 app_exe: None,
                 app_name: None,
                 style_name: None,
+                rewrite_source: None,
             }]),
             ..bundle_no_hist
         };
