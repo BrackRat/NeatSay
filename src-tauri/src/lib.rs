@@ -1,3 +1,4 @@
+mod agents;
 mod app_icons;
 mod audio;
 mod models;

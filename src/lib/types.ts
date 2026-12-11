@@ -66,6 +66,24 @@ export interface ProviderCredential {
   asr_extra?: string | null;
 }
 
+/** How an agent speaks ACP on stdio. */
+export type AgentLaunch =
+  | { kind: "command"; program: string; args: string[] }
+  | { kind: "npm_adapter"; package: string; version: string; bin: string; args: string[] };
+
+/** One agent NeatSay can hand a task to: built-in, or added by the user. */
+export interface AgentEntry {
+  id: string;
+  name: string;
+  requires?: string | null;
+  launch: AgentLaunch;
+  env?: Record<string, string>;
+  quirks?: { supports_mcp_servers: boolean };
+  experimental?: boolean;
+  /** Shipped with NeatSay; set by the backend, never saved. */
+  builtin?: boolean;
+}
+
 export interface AppConfig {
   active_provider: ProviderId;
   split_providers: boolean;
@@ -98,6 +116,11 @@ export interface AppConfig {
   wheel_style_hint_count?: number;
   /** With text selected in the app in front, the hotkey rewrites it by voice. */
   rewrite_selection: boolean;
+  /** Outside a text field, the hotkey hands the spoken task to `default_agent`. */
+  agent_mode: boolean;
+  default_agent: string | null;
+  custom_agents: AgentEntry[];
+  disabled_agents: string[];
 }
 
 export interface HistoryItem {
