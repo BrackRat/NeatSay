@@ -77,7 +77,7 @@ export function indexHistoryItems(
       charCount: Array.from(textForCount).length,
       searchText: `${item.polished_text ?? ""}\n${item.raw_text ?? ""}\n${item.rewrite_source ?? ""}`.toLowerCase(),
       rawSearchText: `${before}\n${item.rewrite_source ? item.raw_text ?? "" : ""}`.toLowerCase(),
-      hasDiff: !isFailed && rawTrimmed.length > 0 && rawTrimmed !== polishedTrimmed,
+      hasDiff: !isFailed && item.agent == null && rawTrimmed.length > 0 && rawTrimmed !== polishedTrimmed,
     };
   });
 }

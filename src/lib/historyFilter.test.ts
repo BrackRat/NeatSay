@@ -103,3 +103,22 @@ assertEq(rw.rawSearchText.includes("改正式一点"), true, "rewrite instructio
 assertEq(rw.searchText.includes("开个会"), true, "rewrite source in full search");
 
 console.log("historyFilter.test.ts: all checks passed");
+
+// An agent task: the spoken words are the instruction, not a struck-out original.
+const [ag] = indexHistoryItems(
+  [
+    {
+      id: "ag",
+      created_at: "2026-12-07T10:00:00+08:00",
+      duration_ms: 2000,
+      provider: "gemini",
+      style: "natural",
+      raw_text: "整理桌面",
+      polished_text: "已把 7 张截图移到“截图”文件夹。",
+      status: "success",
+      agent: { agent_id: "claude", agent_name: "Claude Code", cwd: "C:\\", outcome: "done" },
+    },
+  ],
+  now
+);
+assertEq(ag.hasDiff, false, "agent task has no diff");

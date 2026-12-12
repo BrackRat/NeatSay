@@ -93,10 +93,12 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     }
 
     // Text selected in the app in front turns this dictation into a rewrite of it.
-    let selection = config
-        .rewrite_selection
-        .then(platform::read_selection)
-        .flatten();
+    // Read alongside it: where the press happened, in case it goes to the agent.
+    let want_scene = agent::ready_agent(state).is_some();
+    let (selection, scene) = agent::read_together(
+        || config.rewrite_selection.then(platform::read_selection).flatten(),
+        move || want_scene.then(platform::read_scene),
+    );
     let rewrite = match selection.map(crate::rewrite::job_for) {
         Some(Err(refusal)) => {
             // Said in passing, like "no speech": nothing was recorded, nothing to retry.
@@ -135,7 +137,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     };
     // No selection: outside a text field the spoken task may go to the agent.
     if rewrite.is_none() {
-        if let Err(busy) = agent::route_agent_press(app, state) {
+        if let Err(busy) = agent::route_agent_press(app, state, scene) {
             state.is_recording.store(false, Ordering::SeqCst);
             state.hotkey_ctrl.set_listening(false);
             state.hotkey_ctrl.set_active(false);
@@ -280,6 +282,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     let rewrite = state.rewrite.lock().unwrap().take();
     *state.last_rewrite.lock().unwrap() = rewrite.clone();
     let agent_job = state.agent_job.lock().unwrap().take();
+    *state.last_agent_job.lock().unwrap() = agent_job.clone();
     let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -786,6 +789,9 @@ pub(crate) async fn process_recorded_audio(
                         existing.raw_text = raw.clone();
                     }
                     existing.rewrite_source = rewrite_source.clone();
+                    if let Some(job) = agent_job.as_ref() {
+                        existing.agent = Some(agent::record(job, "failed"));
+                    }
                     if existing.audio_file.is_none() {
                         existing.audio_file = saved_audio;
                     }
@@ -807,7 +813,8 @@ pub(crate) async fn process_recorded_audio(
                             app_name: app_name.clone(),
                             style_name: Some(style_label(&config.polish_style, &config)),
                             rewrite_source: rewrite_source.clone(),
-                            agent: None,
+                            // Still the agent's: retrying must not paste the instruction.
+                            agent: agent_job.as_ref().map(|job| agent::record(job, "failed")),
                         },
                     );
                 }

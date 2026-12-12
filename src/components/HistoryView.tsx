@@ -6,6 +6,7 @@ import {
   MagnifyingGlass,
   Microphone,
   PencilSimpleLine,
+  Robot,
   Sparkle,
   Trash,
   WarningCircle,
@@ -160,6 +161,27 @@ const HistoryRow = React.memo(function HistoryRow({
               </p>
             ) : null}
           </>
+        ) : isAgent ? (
+          <>
+            <p className="cursor-text select-text whitespace-pre-wrap text-[13px] leading-5 text-ink">
+              <HighlightText text={item.raw_text} tokens={tokens} />
+            </p>
+            {item.polished_text.trim() ? (
+              <button
+                type="button"
+                aria-label={expanded ? "收起回复" : "展开回复"}
+                onClick={() => onToggleDiff(item.id)}
+                className={cn(
+                  "mt-1 flex w-full cursor-default items-start gap-1.5 text-left text-xs leading-relaxed text-ink-2",
+                )}
+              >
+                <Robot size={12} className="mt-[3px] shrink-0 text-ink-3" />
+                <span className={cn("min-w-0 whitespace-pre-wrap select-text", !showDiff && "line-clamp-2")}>
+                  <HighlightText text={item.polished_text} tokens={tokens} />
+                </span>
+              </button>
+            ) : null}
+          </>
         ) : (
           <>
             <p className="cursor-text select-text whitespace-pre-wrap text-[13px] leading-5 text-ink">
@@ -194,7 +216,15 @@ const HistoryRow = React.memo(function HistoryRow({
             <ProviderIcon provider={item.provider} size={11} framed={false} />
             {ALL_PROVIDER_LABELS[item.provider]}
           </Badge>
-          {isRewrite ? (
+          {item.agent ? (
+            <>
+              <Badge variant="neutral">
+                <Robot size={11} />
+                {item.agent.agent_name}
+              </Badge>
+              {item.agent.outcome === "cancelled" ? <Badge variant="neutral">已取消</Badge> : null}
+            </>
+          ) : isRewrite ? (
             <Badge variant="neutral">修改</Badge>
           ) : isFailed ? null : (
             <Badge variant="neutral">{item.style_name ?? styleName(styles, item.style)}</Badge>
