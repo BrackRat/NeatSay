@@ -352,3 +352,13 @@ export interface AgentInfo {
   /** A built-in agent the user turned off. */
   disabled: boolean;
 }
+
+/** What the main window hears from a press in the onboarding playground. */
+export interface RehearsalHeard {
+  /** The playground beat, 1–3. */
+  beat: number;
+  text: string;
+  /** The press went to the (scripted) agent rather than dictation. */
+  agent: boolean;
+  agent_name: string;
+}
