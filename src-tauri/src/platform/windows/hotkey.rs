@@ -38,8 +38,13 @@ struct HookRuntime {
     style_keys_enabled: AtomicBool,
     /// A recording is in progress (not polishing), so style keys apply.
     listening: AtomicBool,
+    /// Right Shift went down while listening and no other key has since.
+    flip_armed: AtomicBool,
     tx: mpsc::Sender<HotkeyEvent>,
 }
+
+/// Right Shift: tapped while listening, it flips dictation and agent.
+const VK_RSHIFT: u32 = 0xA1;
 
 static HOOK_RUNTIME: OnceLock<Arc<HookRuntime>> = OnceLock::new();
 
@@ -119,6 +124,7 @@ pub fn start_hotkey_listener(
         swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
         style_keys_enabled: AtomicBool::new(false),
         listening: AtomicBool::new(false),
+        flip_armed: AtomicBool::new(false),
         tx,
     });
     let _ = HOOK_RUNTIME.set(runtime.clone());
@@ -241,6 +247,23 @@ where
             return true;
         }
 
+        // A right-Shift tap while listening flips dictation and agent. Both its down and
+        // up are swallowed, so the app in front (and its IME's 中/英 toggle) never sees
+        // it. Any other key in between, except the held hotkey's auto-repeat, cancels it.
+        if vk == VK_RSHIFT && rt.listening.load(Ordering::Relaxed) && !key_belongs_to_chord(&keys, vk) {
+            let repeat = rt.swallowed_keys.is_down(vk)
+                && is_within_repeat_window(rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed), time_ms);
+            if !repeat {
+                rt.flip_armed.store(true, Ordering::Relaxed);
+            }
+            rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+            rt.swallowed_keys.set(vk);
+            return true;
+        }
+        if vk != VK_RSHIFT && !key_belongs_to_chord(&keys, vk) {
+            rt.flip_armed.store(false, Ordering::Relaxed);
+        }
+
         // Keys 1-4 pick the polish style while listening. Swallowed (press and
         // release) so the app in front never sees them, e.g. no Alt+1 / Ctrl+1.
         if rt.style_keys_enabled.load(Ordering::Relaxed)
@@ -318,6 +341,9 @@ where
     }
 
     if is_up {
+        if vk == VK_RSHIFT && rt.flip_armed.swap(false, Ordering::Relaxed) {
+            let _ = rt.tx.send(HotkeyEvent::FlipMode);
+        }
         rt.pressed_keys.clear(vk);
         if rt.chord_active.load(Ordering::SeqCst)
             && key_belongs_to_chord(&keys, vk)
@@ -416,6 +442,7 @@ mod tests {
             swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
             style_keys_enabled: AtomicBool::new(false),
             listening: AtomicBool::new(false),
+            flip_armed: AtomicBool::new(false),
             tx,
         });
         (HotkeyController { runtime }, rx)
@@ -557,5 +584,83 @@ mod tests {
         assert!(handle_key_event(&ctrl.runtime, 0xA3, true, false, 1100, |_| false));
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle]);
+    }
+
+    fn flips(rx: &mpsc::Receiver<HotkeyEvent>) -> usize {
+        rx.try_iter().filter(|e| matches!(e, HotkeyEvent::FlipMode)).count()
+    }
+
+    #[test]
+    fn right_shift_tap_flips_while_listening() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert_eq!(flips(&rx), 1);
+    }
+
+    #[test]
+    fn right_shift_passes_through_when_not_listening() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
+    fn right_shift_with_another_key_between_is_not_a_flip() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0x41, true, false, 1040, |_| false));
+        assert!(!handle_key_event(rt, 0x41, false, true, 1070, |_| false));
+        assert!(handle_key_event(rt, 0xA1, false, true, 1100, |_| false));
+        assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
+    fn right_shift_held_before_listening_is_left_alone() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        ctrl.set_listening(true);
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1500, |_| true));
+        assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
+    fn right_shift_autorepeat_flips_once() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        for t in [1000, 1500, 1530] {
+            assert!(handle_key_event(rt, 0xA1, true, false, t, |_| false));
+        }
+        assert!(handle_key_event(rt, 0xA1, false, true, 1600, |_| false));
+        assert_eq!(flips(&rx), 1);
+    }
+
+    #[test]
+    fn held_hotkey_autorepeat_does_not_cancel_the_tap() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        handle_key_event(rt, 0xA5, true, false, 1030, |_| false);
+        assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert_eq!(flips(&rx), 1);
+    }
+
+    #[test]
+    fn right_shift_in_chord_is_not_a_flip_key() {
+        let (ctrl, rx) = test_runtime(vec![0xA1, 0x41], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        handle_key_event(rt, 0xA1, true, false, 1000, |_| false);
+        handle_key_event(rt, 0xA1, false, true, 1080, |_| false);
+        assert_eq!(flips(&rx), 0);
     }
 }
