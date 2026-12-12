@@ -9,8 +9,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, GWL_STYLE,
+    WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 use crate::platform::overlay_geometry::compute_overlay_rect;
 
@@ -53,6 +54,13 @@ unsafe fn active_monitor_work_area() -> Option<RECT> {
     }
 }
 
+/// tao keeps title-bar styles on frameless windows and puts them back on every show.
+/// Once the overlay has a window region, DWM stops drawing its frame and Windows
+/// paints that title bar itself, a classic caption flashing over the capsule.
+pub(crate) fn frameless_style(style: u32) -> u32 {
+    (style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP
+}
+
 pub fn apply_overlay_style_and_position(
     window: &WebviewWindow,
     width_logical: f64,
@@ -78,9 +86,15 @@ pub fn apply_overlay_style_and_position(
         let desired = (ex_style
             | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize)
             & !((WS_EX_TRANSPARENT | WS_EX_LAYERED) as isize);
-        let style_changed = desired != ex_style;
+        let mut style_changed = desired != ex_style;
         if style_changed {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let frameless = frameless_style(style as u32) as i32 as isize;
+        if frameless != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
+            style_changed = true;
         }
 
         let scale = window.scale_factor().unwrap_or(1.0);
@@ -179,6 +193,26 @@ pub fn hide_overlay_window(window: &WebviewWindow) {
         let hwnd = raw_hwnd.0 as HWND;
         unsafe {
             ShowWindow(hwnd, SW_HIDE);
+            // The next show starts without the last page's region (see `frameless_style`).
+            SetWindowRgn(hwnd, std::ptr::null_mut(), 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    };
+
+    #[test]
+    fn overlay_style_has_no_title_bar() {
+        // What tao gives the frameless overlay (read from the running window).
+        let tao = 0x04CB_0000u32;
+        let s = frameless_style(tao);
+        assert_eq!(s & (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX), 0);
+        assert_eq!(s, 0x8400_0000);
+        assert_eq!(frameless_style(s), s);
     }
 }
