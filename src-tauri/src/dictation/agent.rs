@@ -234,6 +234,20 @@ pub(crate) fn stop_capture() {
 /// Right Shift tapped while listening: the press switches between dictation and the agent.
 /// The recording, its audio and the live caption carry on.
 pub(crate) fn flip_mode(app: &AppHandle, state: &Arc<SharedState>) {
+    if let Some(r) = *state.rehearsal_press.lock().unwrap() {
+        let next = crate::dictation::rehearsal::flipped(r).filter(|_| state.is_recording.load(Ordering::SeqCst));
+        if let Some(next) = next {
+            crate::hotkey::log_hotkey(state, &format!("rehearsal flip → {}", if next.to_agent { "agent" } else { "dictation" }));
+            *state.rehearsal_press.lock().unwrap() = Some(next);
+            if next.to_agent {
+                let _ = start_capture(state);
+            } else {
+                stop_capture();
+            }
+            show_overlay(app, state, crate::overlay::listening_payload(state), true);
+        }
+        return;
+    }
     let ready = ready_agent(state);
     let scene = state.press_scene.lock().unwrap().clone();
     let rewriting = state.rewrite.lock().unwrap().is_some();

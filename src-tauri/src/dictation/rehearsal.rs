@@ -2,9 +2,18 @@
 //! teaches, heard as usual, and handed back to the main window. Nothing is pasted,
 //! saved, counted or sent to an agent.
 
+use crate::dictation::style::config_for_style;
+use crate::hotkey::log_hotkey;
+use crate::models::{OverlayPayload, OverlayState};
+use crate::overlay::{hide_overlay, show_overlay};
+use crate::pipeline;
+use crate::platform::HotkeyControl;
 use crate::state::SharedState;
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
 
 /// The beat showing, and whether the press being recorded goes to the (scripted) agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +70,116 @@ pub(crate) fn agent_name(state: &SharedState) -> String {
     .unwrap_or_else(|| "Agent".to_string())
 }
 
+/// Right Shift in a beat that teaches it switches the press; elsewhere it does nothing.
+pub fn flipped(r: Rehearsal) -> Option<Rehearsal> {
+    route(r.beat)?.flip.then_some(Rehearsal { to_agent: !r.to_agent, ..r })
+}
+
+/// What a heard rehearsal press leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Sent to the main window; nothing else happens to the words.
+    Heard(Heard),
+    Silent,
+    Error(String),
+}
+
+/// `result` is the recognised text, or `(is_silent, message)` when recognition failed.
+pub fn effect(beat: u8, to_agent: bool, agent_name: &str, result: Result<String, (bool, String)>) -> Effect {
+    match result {
+        Ok(text) if text.trim().is_empty() => Effect::Silent,
+        Ok(text) => Effect::Heard(Heard { beat, text, agent: to_agent, agent_name: agent_name.to_string() }),
+        Err((true, _)) => Effect::Silent,
+        Err((false, message)) => Effect::Error(message),
+    }
+}
+
+/// Recognises a rehearsal press and hands the words to the main window. Mirrors the
+/// overlay of a real press, but never pastes, saves, counts, or starts an agent.
+pub(crate) async fn process(
+    app: AppHandle,
+    state: Arc<SharedState>,
+    wav: Vec<u8>,
+    duration_ms: u64,
+    live: Option<pipeline::LiveAsr>,
+    r: Rehearsal,
+) {
+    let name = agent_name(&state);
+    let my_gen = state.pipeline_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(prev) = state.active_pipeline.lock().unwrap().take() {
+        prev.abort();
+    }
+    state.is_processing.store(true, Ordering::SeqCst);
+    state.hotkey_ctrl.set_active(true);
+    show_overlay(
+        &app,
+        &state,
+        OverlayPayload {
+            state: OverlayState::Polishing,
+            duration_ms,
+            caption: live.is_some(),
+            agent_target: r.to_agent.then(|| name.clone()),
+            ..Default::default()
+        },
+        true,
+    );
+
+    let (config, dictionary) = {
+        let c = state.config.lock().unwrap().clone();
+        let style = c.polish_style.clone();
+        (config_for_style(&c, style), state.dictionary.lock().unwrap().clone())
+    };
+    let task = tokio::spawn(async move {
+        pipeline::dictate_streaming_live(&config, &dictionary, &wav, live, None, |_, _| {}).await
+    });
+    *state.active_pipeline.lock().unwrap() = Some(task.abort_handle());
+    let joined = task.await;
+    if state.pipeline_gen.load(Ordering::SeqCst) != my_gen {
+        // Superseded by a cancel or a new press: a rehearsal keeps nothing.
+        return;
+    }
+    let _ = state.active_pipeline.lock().unwrap().take();
+    state.is_processing.store(false, Ordering::SeqCst);
+    state.hotkey_ctrl.set_active(false);
+    let Ok(result) = joined else { return };
+
+    let result = result.map(|r| r.polished_text).map_err(|f| (f.is_silent, f.message));
+    let hide_after = |gen: u64, ms: u64| {
+        let (app, state) = (app.clone(), state.clone());
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            if state.overlay_gen.load(Ordering::SeqCst) == gen {
+                hide_overlay(&app, &state);
+            }
+        });
+    };
+    match effect(r.beat, r.to_agent, &name, result) {
+        Effect::Heard(heard) => {
+            log_hotkey(&state, &format!("rehearsal beat {} heard ({} chars)", heard.beat, heard.text.chars().count()));
+            if heard.agent {
+                // The capsule closes; the main window's first scripted frame opens the panel.
+                hide_overlay(&app, &state);
+            } else {
+                let gen = show_overlay(
+                    &app,
+                    &state,
+                    OverlayPayload { state: OverlayState::Done, preview: Some(heard.text.clone()), ..Default::default() },
+                    false,
+                );
+                hide_after(gen, 1100);
+            }
+            let _ = app.emit_to("main", crate::events::REHEARSAL_HEARD, heard);
+        }
+        Effect::Silent => {
+            let gen = show_overlay(&app, &state, OverlayPayload { state: OverlayState::Silent, duration_ms, ..Default::default() }, false);
+            hide_after(gen, 1100);
+        }
+        Effect::Error(message) => {
+            show_overlay(&app, &state, OverlayPayload { state: OverlayState::Error, error: Some(message), ..Default::default() }, true);
+        }
+    }
+}
+
 /// What the main window hears from a rehearsal press.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Heard {
@@ -81,5 +200,26 @@ mod tests {
         assert_eq!(route(3), Some(Route { to_agent: false, flip: true }));
         assert_eq!(route(0), None);
         assert_eq!(route(4), None);
+    }
+
+    #[test]
+    fn effect_sends_heard_only_on_text() {
+        let heard = effect(1, true, "Agent", Ok("把截图收进文件夹".into()));
+        assert_eq!(
+            heard,
+            Effect::Heard(Heard { beat: 1, text: "把截图收进文件夹".into(), agent: true, agent_name: "Agent".into() })
+        );
+        assert_eq!(effect(3, false, "Agent", Ok("  ".into())), Effect::Silent);
+        assert_eq!(effect(2, true, "Agent", Err((true, "没有听到".into()))), Effect::Silent);
+        assert_eq!(effect(2, true, "Agent", Err((false, "网络超时".into()))), Effect::Error("网络超时".into()));
+    }
+
+    #[test]
+    fn flip_toggles_only_in_a_flip_beat() {
+        let dictating = Rehearsal { beat: 3, to_agent: false };
+        assert_eq!(flipped(dictating), Some(Rehearsal { beat: 3, to_agent: true }));
+        assert_eq!(flipped(Rehearsal { beat: 3, to_agent: true }), Some(dictating));
+        assert_eq!(flipped(Rehearsal { beat: 1, to_agent: true }), None);
+        assert_eq!(flipped(Rehearsal { beat: 2, to_agent: true }), None);
     }
 }

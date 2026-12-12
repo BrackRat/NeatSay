@@ -65,6 +65,8 @@ pub(crate) struct SharedState {
     pub(crate) flip_refused: std::sync::atomic::AtomicU32,
     /// The onboarding playground beat showing; its presses are scripted, never real.
     pub(crate) rehearsal: std::sync::Mutex<Option<crate::dictation::rehearsal::Rehearsal>>,
+    /// The press being recorded is a rehearsal one (set at its start, taken at release).
+    pub(crate) rehearsal_press: std::sync::Mutex<Option<crate::dictation::rehearsal::Rehearsal>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

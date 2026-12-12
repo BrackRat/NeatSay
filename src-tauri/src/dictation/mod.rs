@@ -93,60 +93,75 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         prev.store(true, Ordering::SeqCst);
     }
 
-    // Text selected in the app in front turns this dictation into a rewrite of it.
-    // Read alongside it: where the press happened, in case it goes to the agent.
-    let want_scene = agent::ready_agent(state).is_some();
-    // Right Shift flips the press to the agent only when there is one to go to.
-    state.hotkey_ctrl.set_flip_enabled(want_scene);
-    let (selection, scene) = agent::read_together(
-        || config.rewrite_selection.then(platform::read_selection).flatten(),
-        move || want_scene.then(platform::read_scene),
-    );
-    let rewrite = match selection.map(crate::rewrite::job_for) {
-        Some(Err(refusal)) => {
-            // Said in passing, like "no speech": nothing was recorded, nothing to retry.
-            log_hotkey(state, &format!("selection not rewritten: {refusal:?}"));
-            state.is_recording.store(false, Ordering::SeqCst);
-            state.hotkey_ctrl.set_listening(false);
-            state.hotkey_ctrl.set_active(false);
-            *state.rewrite.lock().unwrap() = None;
-            let gen = show_overlay(
-                app,
-                state,
-                OverlayPayload {
-                    state: OverlayState::Silent,
-                    error: Some(refusal.message().to_string()),
-                    ..Default::default()
-                },
-                false,
-            );
-            let (app_hide, state_hide) = (app.clone(), state.clone());
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(2200)).await;
-                if state_hide.overlay_gen.load(Ordering::SeqCst) == gen {
-                    hide_overlay(&app_hide, &state_hide);
-                }
-            });
-            return Err(refusal.message().to_string());
-        }
-        Some(Ok(job)) => {
-            log_hotkey(
-                state,
-                &format!("rewriting selection ({} chars)", job.source.chars().count()),
-            );
-            Some(job)
-        }
-        None => None,
-    };
-    // Kept for a right-Shift flip, which may hand this press to the agent later.
-    *state.press_scene.lock().unwrap() = scene.clone();
-    // No selection: outside a text field the spoken task may go to the agent.
-    if rewrite.is_none() {
-        agent::route_agent_press(app, state, scene);
-    } else {
+    // In the onboarding playground the beat decides where the press goes; nothing real is read.
+    let rehearsing = rehearsal::active(app, state).and_then(|r| rehearsal::start(r.beat));
+    *state.rehearsal_press.lock().unwrap() = rehearsing;
+    if let Some(r) = rehearsing {
+        let flip = rehearsal::route(r.beat).is_some_and(|route| route.flip);
+        state.hotkey_ctrl.set_flip_enabled(flip);
+        *state.press_scene.lock().unwrap() = None;
         *state.agent_job.lock().unwrap() = None;
+        *state.rewrite.lock().unwrap() = None;
+        if r.to_agent {
+            // The real pointer trail: harmless, and what the user will see later.
+            let _ = agent::start_capture(state);
+        }
+    } else {
+        // Text selected in the app in front turns this dictation into a rewrite of it.
+        // Read alongside it: where the press happened, in case it goes to the agent.
+        let want_scene = agent::ready_agent(state).is_some();
+        // Right Shift flips the press to the agent only when there is one to go to.
+        state.hotkey_ctrl.set_flip_enabled(want_scene);
+        let (selection, scene) = agent::read_together(
+            || config.rewrite_selection.then(platform::read_selection).flatten(),
+            move || want_scene.then(platform::read_scene),
+        );
+        let rewrite = match selection.map(crate::rewrite::job_for) {
+            Some(Err(refusal)) => {
+                // Said in passing, like "no speech": nothing was recorded, nothing to retry.
+                log_hotkey(state, &format!("selection not rewritten: {refusal:?}"));
+                state.is_recording.store(false, Ordering::SeqCst);
+                state.hotkey_ctrl.set_listening(false);
+                state.hotkey_ctrl.set_active(false);
+                *state.rewrite.lock().unwrap() = None;
+                let gen = show_overlay(
+                    app,
+                    state,
+                    OverlayPayload {
+                        state: OverlayState::Silent,
+                        error: Some(refusal.message().to_string()),
+                        ..Default::default()
+                    },
+                    false,
+                );
+                let (app_hide, state_hide) = (app.clone(), state.clone());
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(2200)).await;
+                    if state_hide.overlay_gen.load(Ordering::SeqCst) == gen {
+                        hide_overlay(&app_hide, &state_hide);
+                    }
+                });
+                return Err(refusal.message().to_string());
+            }
+            Some(Ok(job)) => {
+                log_hotkey(
+                    state,
+                    &format!("rewriting selection ({} chars)", job.source.chars().count()),
+                );
+                Some(job)
+            }
+            None => None,
+        };
+        // Kept for a right-Shift flip, which may hand this press to the agent later.
+        *state.press_scene.lock().unwrap() = scene.clone();
+        // No selection: outside a text field the spoken task may go to the agent.
+        if rewrite.is_none() {
+            agent::route_agent_press(app, state, scene);
+        } else {
+            *state.agent_job.lock().unwrap() = None;
+        }
+        *state.rewrite.lock().unwrap() = rewrite;
     }
-    *state.rewrite.lock().unwrap() = rewrite;
 
     let foreground = platform::foreground_app();
     if let Some((fg_app, fg_path)) = &foreground {
@@ -276,11 +291,18 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         d.lock();
         (d.style.clone(), d.app.clone())
     };
-    *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
+    let rehearsing = state.rehearsal_press.lock().unwrap().take();
+    if rehearsing.is_none() {
+        *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
+    }
     let rewrite = state.rewrite.lock().unwrap().take();
-    *state.last_rewrite.lock().unwrap() = rewrite.clone();
+    if rehearsing.is_none() {
+        *state.last_rewrite.lock().unwrap() = rewrite.clone();
+    }
     let agent_job = state.agent_job.lock().unwrap().take();
-    *state.last_agent_job.lock().unwrap() = agent_job.clone();
+    if rehearsing.is_none() {
+        *state.last_agent_job.lock().unwrap() = agent_job.clone();
+    }
     let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -364,6 +386,12 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
                 hide_overlay(&app_hide, &state_hide);
             }
         });
+        return;
+    }
+
+    if let Some(r) = rehearsing {
+        let live_final = live.0.take().map(live::LiveDictation::into_final);
+        rehearsal::process(app, state, recorded.wav_bytes, recorded.duration_ms, live_final, r).await;
         return;
     }
 

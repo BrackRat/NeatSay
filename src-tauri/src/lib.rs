@@ -167,6 +167,7 @@ pub fn run() {
                 press_scene: std::sync::Mutex::new(None),
                 flip_refused: std::sync::atomic::AtomicU32::new(0),
                 rehearsal: std::sync::Mutex::new(None),
+                rehearsal_press: std::sync::Mutex::new(None),
             });
 
             app.manage(shared.clone());
