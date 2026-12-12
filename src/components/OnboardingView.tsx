@@ -14,6 +14,7 @@ import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { AgentBindStep } from "@/components/onboarding/AgentBindStep";
+import { PlaygroundStep } from "@/components/onboarding/PlaygroundStep";
 import { ThemeHeroStep } from "@/components/onboarding/ThemeHeroStep";
 import { TitleBar } from "@/components/TitleBar";
 import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
@@ -97,6 +98,17 @@ export function OnboardingView({
               onContinue={() => setStep("asr")}
               stepCount={STEPS.length}
             />
+          </motion.div>
+        ) : step === "playground" ? (
+          <motion.div
+            key="playground"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+            className="h-full w-full"
+          >
+            <PlaygroundStep config={config} onFinish={onFinish} />
           </motion.div>
         ) : (
           <motion.div
@@ -198,12 +210,7 @@ export function OnboardingView({
                       onBack={() => setStep("try")}
                       onContinue={() => setStep("playground")}
                     />
-                  ) : (
-                    // Replaced by the playground in the next task.
-                    <Button variant="brand" onClick={onFinish} className="h-10 w-full">
-                      开始使用
-                    </Button>
-                  )}
+                  ) : null}
                 </motion.div>
               </AnimatePresence>
             </div>
