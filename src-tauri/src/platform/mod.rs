@@ -152,6 +152,16 @@ pub trait SelfUpdate {
 
 pub use scene_logic::{FocusKind, SceneInfo};
 
+/// One monitor's pixels: its place on the virtual screen (physical px) and BGRA rows.
+#[derive(Debug, Clone)]
+pub struct ScreenShot {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
 /// Where the hotkey was pressed: a text field or not, and in File Explorer
 /// which folder and files. `Unknown` (the default) when it cannot be told in time.
 pub trait Scene {
@@ -166,6 +176,22 @@ pub fn read_scene() -> SceneInfo {
 
 pub fn warm_up_scene() {
     <Current as Scene>::warm_up()
+}
+
+/// The pointer and the screen under it: what the user points at while speaking.
+pub trait Pointer {
+    /// Physical pixels on the virtual screen.
+    fn cursor_pos() -> Option<(i32, i32)>;
+    /// The whole monitor that holds this point.
+    fn capture_monitor_at(x: i32, y: i32) -> Option<ScreenShot>;
+}
+
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    <Current as Pointer>::cursor_pos()
+}
+
+pub fn capture_monitor_at(x: i32, y: i32) -> Option<ScreenShot> {
+    <Current as Pointer>::capture_monitor_at(x, y)
 }
 
 /// Finding and starting the user's agent programs (ACP agents and adapters).

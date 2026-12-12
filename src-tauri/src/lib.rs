@@ -188,6 +188,10 @@ pub fn run() {
                 WebviewWindowBuilder::from_config(app.handle(), &window_config)?.build()?;
             }
             updater::runtime::spawn_update_loop(app.handle().clone());
+            // Screenshots handed to agents last only for their session; none survive a restart.
+            std::thread::spawn(|| {
+                let _ = std::fs::remove_dir_all(crate::agents::attention::root());
+            });
 
             // Tray setup
             let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;

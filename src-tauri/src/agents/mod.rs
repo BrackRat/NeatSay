@@ -6,3 +6,4 @@ pub(crate) mod acp;
 pub(crate) mod detect;
 pub(crate) mod view;
 pub(crate) mod runtime;
+pub(crate) mod attention;

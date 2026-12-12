@@ -43,6 +43,36 @@ pub struct AgentJob {
     pub cwd: PathBuf,
     /// Said while the agent still worked: it stops that turn and goes to the same session.
     pub interject: bool,
+    /// The screen and the pointer's path while it was said.
+    pub attention: Option<crate::agents::attention::SharedCapture>,
+}
+
+/// How often the pointer is sampled while the user speaks, and for how long at most.
+const SAMPLE_EVERY: Duration = Duration::from_millis(16);
+const SAMPLE_FOR: Duration = Duration::from_secs(90);
+
+/// Captures the monitor under the pointer now, then follows the pointer until recording stops.
+fn start_capture(state: &Arc<SharedState>) -> crate::agents::attention::SharedCapture {
+    use crate::agents::attention::{Capture, Sample};
+    let cap: crate::agents::attention::SharedCapture = Arc::new(std::sync::Mutex::new(Capture::default()));
+    let (cap_t, state) = (cap.clone(), state.clone());
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let Some((x, y)) = crate::platform::cursor_pos() else { return };
+        cap_t.lock().unwrap().samples.push(Sample { t_ms: 0, x, y });
+        let shot = crate::platform::capture_monitor_at(x, y);
+        cap_t.lock().unwrap().shot = shot;
+        let mut last = (x, y);
+        while state.is_recording.load(Ordering::SeqCst) && started.elapsed() < SAMPLE_FOR {
+            std::thread::sleep(SAMPLE_EVERY);
+            if let Some(p) = crate::platform::cursor_pos().filter(|p| *p != last) {
+                last = p;
+                let t_ms = started.elapsed().as_millis() as u32;
+                cap_t.lock().unwrap().samples.push(Sample { t_ms, x: p.0, y: p.1 });
+            }
+        }
+    });
+    cap
 }
 
 /// Agent tasks are not dictation: they don't count toward the typing stats.
@@ -118,7 +148,8 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene
     }
     // A new task replaces the last one's panel; the capsule takes over while listening.
     state.agent_panel.store(false, Ordering::SeqCst);
-    *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd, interject });
+    let attention = Some(start_capture(state));
+    *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd, interject, attention });
 }
 
 /// The panel is open and nothing else uses the capsule right now.
@@ -219,10 +250,34 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
         if job.interject && state.agent.is_busy() {
             view::mark_interjection(&mut prompt);
         }
+        // What the pointer did: files behind a short note; the agent decides whether to look.
+        let written = match job.attention.clone() {
+            Some(cap) => tokio::task::spawn_blocking(move || {
+                let cap = cap.lock().unwrap();
+                let shot = cap.shot.as_ref()?;
+                Some(crate::agents::attention::write_files(shot, &cap.samples, crate::agents::runtime::now_ms()))
+            })
+            .await
+            .ok()
+            .flatten(),
+            None => None,
+        };
+        let thumb = match written {
+            Some(Ok(w)) => {
+                prompt.push(crate::agents::acp::ContentBlock::Text(w.note));
+                w.thumb
+            }
+            Some(Err(e)) => {
+                crate::hotkey::log_hotkey(&state, &format!("attention not saved: {e}"));
+                None
+            }
+            None => None,
+        };
+        let head = crate::agents::runtime::TurnHead { instruction: instruction.clone(), thumb };
         let (app_v, state_v) = (app.clone(), state.clone());
         let v = state
             .agent
-            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, instruction.as_str(), move |v| push_view(&app_v, &state_v, v))
+            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, head, move |v| push_view(&app_v, &state_v, v))
             .await;
         crate::hotkey::log_hotkey(&state, &format!("agent task ended: {:?}", v.phase));
         item.polished_text = v.text.trim().to_string();
@@ -318,6 +373,7 @@ mod tests {
             scene: Default::default(),
             cwd: PathBuf::from("C:\\w"),
             interject: false,
+            attention: None,
         };
         let r = record(&job, "failed");
         assert_eq!(r.agent_id, job.entry.id);
