@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AgentInfo,
+  AgentView,
   AppConfig,
   AppIdentity,
   BootstrapState,
@@ -237,4 +238,18 @@ export async function setOverlayRegion(region: OverlayRegion | null): Promise<vo
 
 export async function revealFile(url: string): Promise<void> {
   await invoke("reveal_file", { url });
+}
+
+/** The onboarding playground beat showing (1–3), or null once it is left. */
+export async function setRehearsal(beat: number | null): Promise<void> {
+  await invoke("set_rehearsal", { beat });
+}
+
+/** Draws a frame of the playground's scripted agent in the real panel. */
+export async function rehearsalShow(view: AgentView): Promise<void> {
+  await invoke("rehearsal_show", { view });
+}
+
+export async function rehearsalClose(): Promise<void> {
+  await invoke("rehearsal_close");
 }

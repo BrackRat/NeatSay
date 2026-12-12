@@ -4,6 +4,8 @@
  */
 import type {
   AgentInfo,
+  AgentView,
+  RehearsalHeard,
   AppConfig,
   AppIdentity,
   BackupBundle,
@@ -58,7 +60,9 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     sound_cue: true,
     autostart: false,
     // Browser mock: add ?onboarding to the URL to review the first-run flow.
-    onboarding_completed: typeof location === "undefined" || !new URLSearchParams(location.search).has("onboarding"),
+    onboarding_completed:
+      typeof location === "undefined" ||
+      !["onboarding", "playground"].some((k) => new URLSearchParams(location.search).has(k)),
     typing_cpm: null,
     history_retention_days: 30,
     app_style_rules: [],
@@ -476,6 +480,7 @@ export async function listenEvent<T>(
   handler: (payload: T) => void
 ): Promise<UnlistenFn> {
   if (event === "update-status") return mockUpdateListen(handler as (s: UpdateStatus) => void);
+  if (event === "recording-state" || event === "rehearsal-heard") return mockRehearsalListen(event, handler as (p: unknown) => void);
   return () => {};
 }
 
@@ -648,3 +653,62 @@ export async function agentClose(): Promise<void> {}
 export async function setOverlayRegion(_region: OverlayRegion | null): Promise<void> {}
 
 export async function revealFile(_url: string): Promise<void> {}
+
+// ---- onboarding playground ------------------------------------------------
+// Browser mock of a rehearsal press: hold Space for the hotkey, tap right Shift
+// to flip in beat 3; on release the beat's sample phrase is "heard".
+
+const rehearsalListeners = { "recording-state": new Set<(p: unknown) => void>(), "rehearsal-heard": new Set<(p: unknown) => void>() };
+let rehearsalBeat: number | null = null;
+let mockHeld = false;
+let mockToAgent = false;
+let mockExample = 0;
+const MOCK_EXAMPLES = ["把桌面上的截图都收进一个文件夹", "周报里都写了些什么", "帮我写一封明天请一天假的邮件"];
+
+function mockRehearsalListen(event: "recording-state" | "rehearsal-heard", handler: (p: unknown) => void): UnlistenFn {
+  rehearsalListeners[event].add(handler);
+  return () => rehearsalListeners[event].delete(handler);
+}
+
+function mockEmit(event: "recording-state" | "rehearsal-heard", payload: unknown) {
+  rehearsalListeners[event].forEach((h) => h(payload));
+}
+
+function mockPhrase(beat: number, toAgent: boolean): string {
+  if (beat === 1) return MOCK_EXAMPLES[mockExample++ % MOCK_EXAMPLES.length];
+  if (beat === 2) return "这是什么植物，好养吗";
+  return toAgent ? "查一下周六天气，帮我回他要不要带外套" : "去啊，那个我开车吧，嗯早上八点我去小区门口接你们";
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", (e) => {
+    if (rehearsalBeat === null) return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (e.repeat || mockHeld) return;
+      mockHeld = true;
+      mockToAgent = rehearsalBeat !== 3;
+      mockEmit("recording-state", true);
+    } else if (e.code === "ShiftRight" && mockHeld && rehearsalBeat === 3 && !e.repeat) {
+      mockToAgent = !mockToAgent;
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code !== "Space" || !mockHeld || rehearsalBeat === null) return;
+    e.preventDefault();
+    mockHeld = false;
+    mockEmit("recording-state", false);
+    const beat = rehearsalBeat;
+    const heard: RehearsalHeard = { beat, text: mockPhrase(beat, mockToAgent), agent: mockToAgent, agent_name: "Claude Code" };
+    window.setTimeout(() => mockEmit("rehearsal-heard", heard), 400);
+  });
+}
+
+export async function setRehearsal(beat: number | null): Promise<void> {
+  rehearsalBeat = beat;
+  if (beat === null) mockHeld = false;
+}
+
+export async function rehearsalShow(_view: AgentView): Promise<void> {}
+
+export async function rehearsalClose(): Promise<void> {}

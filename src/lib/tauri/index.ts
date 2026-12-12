@@ -60,6 +60,9 @@ export const {
   agentClose,
   setOverlayRegion,
   revealFile,
+  setRehearsal,
+  rehearsalShow,
+  rehearsalClose,
 } = api;
 
 /** Mock icon for the overlay's browser dev loop. */
