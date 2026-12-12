@@ -3,7 +3,7 @@
 
 use crate::agents::acp::{AgentEvent, ContentBlock, StopReason};
 pub use crate::models::{AgentOptionView, AgentPermissionView, AgentPhase, AgentToolView, AgentView, PlanEntryView};
-pub use crate::platform::{FocusKind, SceneInfo};
+pub use crate::platform::SceneInfo;
 use std::path::{Path, PathBuf};
 
 /// Tools the panel keeps; older ones scroll away.
@@ -179,6 +179,7 @@ pub fn task_cwd(scene: &SceneInfo, home: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::agents::acp::{PermOption, PermissionAsk, PlanEntry, ToolStatus};
+    use crate::platform::FocusKind;
     use serde_json::json;
 
     fn view() -> AgentView {
