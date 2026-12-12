@@ -197,8 +197,26 @@ export type AgentPhase = "starting" | "thinking" | "working" | "waiting" | "done
 export interface AgentToolView {
   id: string;
   title: string;
-  status: "pending" | "in_progress" | "completed" | "failed";
+  /** ACP kind: read | edit | delete | move | search | execute | think | fetch | other */
+  kind: string;
+  status: string;
+  /** `path` or `path:line`. */
+  locations: string[];
+  command: string | null;
+  content: AgentToolContent[];
+  output: string | null;
 }
+
+export type AgentToolContent =
+  | { type: "text"; text: string }
+  | { type: "diff"; path: string; old_text: string | null; new_text: string };
+
+/** One step of the agent panel's timeline, in arrival order. */
+export type AgentStep =
+  | { type: "text"; text: string }
+  | { type: "thought"; text: string }
+  | { type: "image"; mime: string; data: string }
+  | { type: "tool"; tool: AgentToolView };
 
 export interface AgentOptionView {
   id: string;
@@ -217,8 +235,11 @@ export interface AgentView {
   agent_name: string;
   instruction: string;
   phase: AgentPhase;
+  /** The whole reply as text (copy, history). */
   text: string;
-  tools: AgentToolView[];
+  entries: AgentStep[];
+  /** Oldest entries dropped to keep the panel light. */
+  dropped: number;
   plan: { content: string; status: string }[];
   permission: AgentPermissionView | null;
   error: string | null;

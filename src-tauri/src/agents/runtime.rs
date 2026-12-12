@@ -633,8 +633,8 @@ mod tests {
             .run_with(&entry(), connect, PathBuf::from("C:\\w"), vec![ContentBlock::Text("hi".into())], "hi", answering(&rt, Some("ok"), seen.clone()))
             .await;
         assert_eq!(v.phase, AgentPhase::Done);
-        assert_eq!(v.text, "好的，完成");
-        assert_eq!(v.tools[0].status, "completed");
+        assert_eq!(v.text, "好的\n\n，完成");
+        assert!(matches!(&v.entries[1], crate::models::AgentStep::Tool { tool } if tool.status == "completed"));
         assert!(v.permission.is_none());
         assert_eq!(*fake.answers.lock().unwrap(), vec![json!({"outcome":{"outcome":"selected","optionId":"ok"}})]);
         let seen = seen.lock().unwrap();
@@ -748,12 +748,22 @@ mod tests {
         println!("{id}: {:?} via {:?}", d.status, d.launch.as_ref().map(|l| &l.program));
         let Some(launch) = d.launch else { panic!("{id} is not ready: {:?}", d.status) };
         let rt = AgentRuntime::new();
+        rt.set_auto_approve(true);
+        // A task that needs a tool call, so the timeline gets more than text.
+        let dir = std::env::temp_dir().join("neatsay-live-task");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        let ask = "用一条命令列出当前文件夹里的文件，然后只回复文件个数";
         let started = std::time::Instant::now();
         let v = rt
-            .run(&entry, launch, std::env::temp_dir(), vec![ContentBlock::Text("只回复两个字：好的".into())], "只回复两个字：好的", |v| {
-                println!("{:>6} ms {:?} {:?}", started.elapsed().as_millis(), v.phase, v.text);
+            .run(&entry, launch, dir, vec![ContentBlock::Text(ask.into())], ask, |v| {
+                println!("{:>6} ms {:?} {} entries", started.elapsed().as_millis(), v.phase, v.entries.len());
             })
             .await;
+        for e in &v.entries {
+            println!("  {}", serde_json::to_string(e).unwrap().chars().take(300).collect::<String>());
+        }
         println!("ended in {:?}: {:?} {:?} {:?}", started.elapsed(), v.phase, v.text, v.error);
         assert_eq!(v.phase, AgentPhase::Done, "{:?}", v.error);
         assert!(!v.text.trim().is_empty());

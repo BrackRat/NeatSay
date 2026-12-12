@@ -87,9 +87,9 @@ pub(crate) const OVERLAY_HEIGHT: f64 = 100.0;
 /// Room for the live caption above the capsule.
 pub(crate) const OVERLAY_HEIGHT_CAPTION: f64 = 174.0;
 
-pub(crate) const AGENT_PANEL_WIDTH: f64 = 480.0;
+pub(crate) const AGENT_PANEL_WIDTH: f64 = 520.0;
 pub(crate) const AGENT_PANEL_MIN: f64 = 140.0;
-pub(crate) const AGENT_PANEL_MAX: f64 = 560.0;
+pub(crate) const AGENT_PANEL_MAX: f64 = 640.0;
 /// Window height around the panel: the gap below it and room for its shadow.
 pub(crate) const AGENT_PANEL_MARGIN: f64 = 56.0;
 
@@ -112,7 +112,7 @@ pub(crate) fn agent_panel_height(view: &crate::models::AgentView) -> f64 {
         .sum();
     let mut h = 96.0; // header, instruction, footer, padding
     h += view.plan.len().min(5) as f64 * 18.0;
-    h += view.tools.len() as f64 * 20.0;
+    h += view.entries.iter().filter(|e| matches!(e, crate::models::AgentStep::Tool { .. })).count().min(3) as f64 * 24.0;
     h += text_lines * 19.0;
     if view.permission.is_some() {
         h += 64.0;
@@ -354,7 +354,7 @@ mod tests {
     }
 
     fn agent_payload(text: &str, tools: usize, permission: bool) -> OverlayPayload {
-        use crate::models::{AgentPermissionView, AgentPhase, AgentToolView, AgentView};
+        use crate::models::{AgentStep, AgentPermissionView, AgentPhase, AgentToolView, AgentView};
         OverlayPayload {
             state: OverlayState::Agent,
             agent: Some(AgentView {
@@ -363,9 +363,12 @@ mod tests {
                 instruction: "整理桌面".into(),
                 phase: AgentPhase::Working,
                 text: text.into(),
-                tools: (0..tools)
-                    .map(|i| AgentToolView { id: i.to_string(), title: "读取文件".into(), status: "completed".into() })
+                entries: (0..tools)
+                    .map(|i| AgentStep::Tool {
+                        tool: AgentToolView { id: i.to_string(), title: "读取文件".into(), status: "completed".into(), ..Default::default() },
+                    })
                     .collect(),
+                dropped: 0,
                 plan: vec![],
                 permission: permission.then(|| AgentPermissionView { request_id: 1, title: "删除".into(), options: vec![] }),
                 queued: vec![],

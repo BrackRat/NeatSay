@@ -96,6 +96,97 @@ impl ToolStatus {
     }
 }
 
+/// Longest tool output or file text kept for the panel; past it, the end is kept.
+pub const MAX_TOOL_TEXT: usize = 4000;
+
+/// A tool call as the panel shows it. In an update, `None` means unchanged.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ToolInfo {
+    pub id: String,
+    pub title: Option<String>,
+    /// ACP's kind: read, edit, delete, move, search, execute, think, fetch, other.
+    pub kind: Option<String>,
+    pub status: Option<ToolStatus>,
+    /// `path` or `path:line`.
+    pub locations: Option<Vec<String>>,
+    pub command: Option<String>,
+    pub content: Option<Vec<ToolContent>>,
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolContent {
+    Text(String),
+    Diff { path: String, old_text: Option<String>, new_text: String },
+}
+
+/// Keeps the last `MAX_TOOL_TEXT` characters, marked with a leading ellipsis.
+pub fn keep_tail(s: &str) -> String {
+    let n = s.chars().count();
+    if n <= MAX_TOOL_TEXT {
+        return s.to_string();
+    }
+    let tail: String = s.chars().skip(n - MAX_TOOL_TEXT).collect();
+    format!("…{tail}")
+}
+
+fn parse_tool(u: &Value) -> ToolInfo {
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    let title = u["title"].as_str().map(|s| {
+        let s = s.trim();
+        s.strip_prefix('`').and_then(|r| r.strip_suffix('`')).unwrap_or(s).to_string()
+    });
+    let locations = u["locations"].as_array().map(|ls| {
+        ls.iter()
+            .filter_map(|l| {
+                let p = l["path"].as_str()?;
+                Some(match l["line"].as_u64() {
+                    Some(line) => format!("{p}:{line}"),
+                    None => p.to_string(),
+                })
+            })
+            .collect()
+    });
+    let command = match &u["rawInput"]["command"] {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => Some(a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
+        _ => None,
+    };
+    let content = u["content"].as_array().map(|cs| {
+        cs.iter()
+            .filter_map(|c| match c["type"].as_str()? {
+                "content" => c["content"]["text"].as_str().map(|s| ToolContent::Text(keep_tail(s))),
+                "diff" => Some(ToolContent::Diff {
+                    path: c["path"].as_str()?.to_string(),
+                    old_text: c["oldText"].as_str().map(keep_tail),
+                    new_text: keep_tail(c["newText"].as_str().unwrap_or("")),
+                }),
+                _ => None,
+            })
+            .collect()
+    });
+    let raw = &u["rawOutput"];
+    let output = match raw {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(_) => text(&raw["output"]).or_else(|| {
+            let parts: Vec<&str> = ["stdout", "stderr"].iter().filter_map(|k| raw[*k].as_str()).filter(|s| !s.is_empty()).collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }),
+        _ => None,
+    }
+    .map(|s| keep_tail(&s));
+    ToolInfo {
+        id: str_of(&u["toolCallId"]),
+        title,
+        kind: text(&u["kind"]),
+        status: u["status"].as_str().and_then(ToolStatus::parse),
+        locations,
+        command,
+        content,
+        output,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanEntry {
     pub content: String,
@@ -121,9 +212,11 @@ pub struct PermissionAsk {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {
     MessageChunk(String),
-    ThoughtChunk,
-    ToolCall { id: String, title: String, status: ToolStatus },
-    ToolCallUpdate { id: String, title: Option<String>, status: Option<ToolStatus> },
+    MessageImage { mime: String, data: String },
+    ThoughtChunk(String),
+    ToolCall(ToolInfo),
+    /// Only the fields the agent sent are `Some`.
+    ToolCallUpdate(ToolInfo),
     Plan(Vec<PlanEntry>),
     Permission(PermissionAsk),
     /// The agent's output closed; the reason when known.
@@ -269,21 +362,16 @@ pub fn route_incoming(msg: Incoming, peer: &RpcPeer) -> Option<AgentEvent> {
 
 fn parse_update(u: &Value) -> Option<AgentEvent> {
     match u["sessionUpdate"].as_str()? {
-        "agent_message_chunk" => {
-            let text = u["content"]["text"].as_str()?;
-            Some(AgentEvent::MessageChunk(text.to_string()))
-        }
-        "agent_thought_chunk" => Some(AgentEvent::ThoughtChunk),
-        "tool_call" => Some(AgentEvent::ToolCall {
-            id: str_of(&u["toolCallId"]),
-            title: str_of(&u["title"]),
-            status: u["status"].as_str().and_then(ToolStatus::parse).unwrap_or(ToolStatus::Pending),
-        }),
-        "tool_call_update" => Some(AgentEvent::ToolCallUpdate {
-            id: str_of(&u["toolCallId"]),
-            title: u["title"].as_str().map(str::to_string),
-            status: u["status"].as_str().and_then(ToolStatus::parse),
-        }),
+        "agent_message_chunk" => match u["content"]["type"].as_str() {
+            Some("image") => Some(AgentEvent::MessageImage {
+                mime: str_of(&u["content"]["mimeType"]),
+                data: str_of(&u["content"]["data"]),
+            }),
+            _ => Some(AgentEvent::MessageChunk(u["content"]["text"].as_str()?.to_string())),
+        },
+        "agent_thought_chunk" => Some(AgentEvent::ThoughtChunk(str_of(&u["content"]["text"]))),
+        "tool_call" => Some(AgentEvent::ToolCall(parse_tool(u))),
+        "tool_call_update" => Some(AgentEvent::ToolCallUpdate(parse_tool(u))),
         "plan" => Some(AgentEvent::Plan(
             u["entries"]
                 .as_array()?
@@ -386,20 +474,76 @@ mod tests {
         );
         assert_eq!(
             ev(json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"x"}})),
-            Some(AgentEvent::ThoughtChunk)
+            Some(AgentEvent::ThoughtChunk("x".into()))
+        );
+        assert_eq!(
+            ev(json!({"sessionUpdate":"agent_message_chunk","content":{"type":"image","mimeType":"image/png","data":"iVBO"}})),
+            Some(AgentEvent::MessageImage { mime: "image/png".into(), data: "iVBO".into() })
         );
         assert_eq!(
             ev(json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a.txt","status":"pending"})),
-            Some(AgentEvent::ToolCall { id: "t1".into(), title: "Read a.txt".into(), status: ToolStatus::Pending })
+            Some(AgentEvent::ToolCall(ToolInfo {
+                id: "t1".into(),
+                title: Some("Read a.txt".into()),
+                status: Some(ToolStatus::Pending),
+                ..Default::default()
+            }))
         );
         assert_eq!(
             ev(json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"})),
-            Some(AgentEvent::ToolCallUpdate { id: "t1".into(), title: None, status: Some(ToolStatus::Completed) })
+            Some(AgentEvent::ToolCallUpdate(ToolInfo { id: "t1".into(), status: Some(ToolStatus::Completed), ..Default::default() }))
         );
         assert_eq!(
             ev(json!({"sessionUpdate":"plan","entries":[{"content":"压缩图片","priority":"high","status":"in_progress"}]})),
             Some(AgentEvent::Plan(vec![PlanEntry { content: "压缩图片".into(), status: "in_progress".into() }]))
         );
+    }
+
+    #[test]
+    fn tool_calls_carry_kind_command_diff_and_output() {
+        let call = parse_update(&json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t2", "title": "`ls -la`", "kind": "execute", "status": "in_progress",
+            "locations": [{"path": "C:\\w\\a.txt", "line": 3}],
+            "rawInput": {"command": "ls -la", "description": "List"},
+            "content": [
+                {"type": "content", "content": {"type": "text", "text": "listing"}},
+                {"type": "diff", "path": "C:\\w\\a.txt", "oldText": "a\n", "newText": "b\n"},
+                {"type": "diff", "path": "C:\\w\\new.txt", "newText": "n"},
+                {"type": "terminal", "terminalId": "x"}
+            ]
+        }));
+        assert_eq!(
+            call,
+            Some(AgentEvent::ToolCall(ToolInfo {
+                id: "t2".into(),
+                title: Some("ls -la".into()),
+                kind: Some("execute".into()),
+                status: Some(ToolStatus::InProgress),
+                locations: Some(vec!["C:\\w\\a.txt:3".into()]),
+                command: Some("ls -la".into()),
+                content: Some(vec![
+                    ToolContent::Text("listing".into()),
+                    ToolContent::Diff { path: "C:\\w\\a.txt".into(), old_text: Some("a\n".into()), new_text: "b\n".into() },
+                    ToolContent::Diff { path: "C:\\w\\new.txt".into(), old_text: None, new_text: "n".into() },
+                ]),
+                output: None,
+            }))
+        );
+        // Output comes as a string or as an object with the text inside; a command as an argv list.
+        let out = |raw: Value| match parse_update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"t2","rawOutput": raw})) {
+            Some(AgentEvent::ToolCallUpdate(t)) => t.output,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(out(json!("done\n")), Some("done\n".into()));
+        assert_eq!(out(json!({"output": "o", "exitCode": 0})), Some("o".into()));
+        assert_eq!(out(json!({"stdout": "s", "stderr": "e"})), Some("s\ne".into()));
+        assert_eq!(out(json!({"exitCode": 0})), None);
+        let argv = parse_update(&json!({"sessionUpdate":"tool_call","toolCallId":"t3","rawInput":{"command":["git","status"]}}));
+        assert!(matches!(argv, Some(AgentEvent::ToolCall(t)) if t.command.as_deref() == Some("git status")));
+        // Long output keeps its end, where the result usually is.
+        let long = "x".repeat(10_000) + "END";
+        let kept = out(json!(long)).unwrap();
+        assert!(kept.chars().count() <= MAX_TOOL_TEXT + 1 && kept.ends_with("END") && kept.starts_with('…'));
     }
 
     #[tokio::test]

@@ -1,13 +1,17 @@
 //! Turning what an agent reports into what the panel shows, and the prompt we
 //! send it. Pure functions; the runtime feeds them.
 
-use crate::agents::acp::{AgentEvent, ContentBlock, StopReason};
-pub use crate::models::{AgentOptionView, AgentPermissionView, AgentPhase, AgentToolView, AgentView, PlanEntryView};
+use crate::agents::acp::{AgentEvent, ContentBlock, StopReason, ToolContent, ToolInfo};
+pub use crate::models::{
+    AgentStep, AgentOptionView, AgentPermissionView, AgentPhase, AgentToolContent, AgentToolView, AgentView, PlanEntryView,
+};
 pub use crate::platform::SceneInfo;
 use std::path::{Path, PathBuf};
 
-/// Tools the panel keeps; older ones scroll away.
-const MAX_TOOLS: usize = 5;
+/// Timeline entries the panel keeps; older ones are dropped.
+pub const MAX_ENTRIES: usize = 120;
+/// Largest picture kept (base64 bytes).
+const MAX_IMAGE: usize = 3 << 20;
 /// A finished session is reused for the next task within this long.
 pub const REUSE_MS: u64 = 600_000;
 
@@ -18,7 +22,8 @@ pub fn new_view(agent_id: &str, agent_name: &str, instruction: &str) -> AgentVie
         instruction: instruction.into(),
         phase: AgentPhase::Starting,
         text: String::new(),
-        tools: Vec::new(),
+        entries: Vec::new(),
+        dropped: 0,
         plan: Vec::new(),
         permission: None,
         queued: Vec::new(),
@@ -38,31 +43,48 @@ pub fn apply(view: &mut AgentView, ev: &AgentEvent, mut permission_id: impl FnMu
     };
     match ev {
         AgentEvent::MessageChunk(t) => {
+            match view.entries.last_mut() {
+                Some(AgentStep::Text { text }) => text.push_str(t),
+                _ => {
+                    if !view.text.is_empty() {
+                        view.text.push_str("\n\n");
+                    }
+                    push_entry(view, AgentStep::Text { text: t.clone() });
+                }
+            }
             view.text.push_str(t);
             working(view);
         }
-        AgentEvent::ThoughtChunk => {
+        AgentEvent::MessageImage { mime, data } => {
+            if data.len() <= MAX_IMAGE {
+                push_entry(view, AgentStep::Image { mime: mime.clone(), data: data.clone() });
+            }
+            working(view);
+        }
+        AgentEvent::ThoughtChunk(t) => {
+            match view.entries.last_mut() {
+                Some(AgentStep::Thought { text }) => text.push_str(t),
+                _ => push_entry(view, AgentStep::Thought { text: t.clone() }),
+            }
             if view.permission.is_none() && view.text.is_empty() {
                 view.phase = AgentPhase::Thinking;
             }
         }
-        AgentEvent::ToolCall { id, title, status } => {
-            view.tools.retain(|t| &t.id != id);
-            view.tools.push(AgentToolView { id: id.clone(), title: title.clone(), status: status.as_str().into() });
-            if view.tools.len() > MAX_TOOLS {
-                let extra = view.tools.len() - MAX_TOOLS;
-                view.tools.drain(..extra);
+        AgentEvent::ToolCall(info) | AgentEvent::ToolCallUpdate(info) => {
+            let found = view.entries.iter_mut().find_map(|e| match e {
+                AgentStep::Tool { tool } if tool.id == info.id => Some(tool),
+                _ => None,
+            });
+            match found {
+                Some(tool) => merge_tool(tool, info),
+                None => {
+                    let mut tool = AgentToolView { id: info.id.clone(), status: "pending".into(), kind: "other".into(), ..Default::default() };
+                    merge_tool(&mut tool, info);
+                    push_entry(view, AgentStep::Tool { tool });
+                }
             }
-            working(view);
-        }
-        AgentEvent::ToolCallUpdate { id, title, status } => {
-            if let Some(t) = view.tools.iter_mut().find(|t| &t.id == id) {
-                if let Some(title) = title {
-                    t.title = title.clone();
-                }
-                if let Some(s) = status {
-                    t.status = s.as_str().into();
-                }
+            if matches!(ev, AgentEvent::ToolCall(_)) {
+                working(view);
             }
         }
         AgentEvent::Plan(entries) => {
@@ -91,6 +113,48 @@ pub fn apply(view: &mut AgentView, ev: &AgentEvent, mut permission_id: impl FnMu
             view.queued.clear();
             view.error = Some(reason.clone().unwrap_or_else(|| "Agent 意外退出".into()));
         }
+    }
+}
+
+fn push_entry(view: &mut AgentView, entry: AgentStep) {
+    view.entries.push(entry);
+    if view.entries.len() > MAX_ENTRIES {
+        let extra = view.entries.len() - MAX_ENTRIES;
+        view.entries.drain(..extra);
+        view.dropped += extra as u32;
+    }
+}
+
+/// Fills in what `info` carries; what it leaves out stays as it was.
+fn merge_tool(tool: &mut AgentToolView, info: &ToolInfo) {
+    if let Some(v) = &info.title {
+        tool.title = v.clone();
+    }
+    if let Some(v) = &info.kind {
+        tool.kind = v.clone();
+    }
+    if let Some(v) = info.status {
+        tool.status = v.as_str().into();
+    }
+    if let Some(v) = &info.locations {
+        tool.locations = v.clone();
+    }
+    if let Some(v) = &info.command {
+        tool.command = Some(v.clone());
+    }
+    if let Some(v) = &info.output {
+        tool.output = Some(v.clone());
+    }
+    if let Some(v) = &info.content {
+        tool.content = v
+            .iter()
+            .map(|c| match c {
+                ToolContent::Text(text) => AgentToolContent::Text { text: text.clone() },
+                ToolContent::Diff { path, old_text, new_text } => {
+                    AgentToolContent::Diff { path: path.clone(), old_text: old_text.clone(), new_text: new_text.clone() }
+                }
+            })
+            .collect();
     }
 }
 
@@ -188,7 +252,7 @@ pub fn task_cwd(scene: &SceneInfo, home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::acp::{PermOption, PermissionAsk, PlanEntry, ToolStatus};
+    use crate::agents::acp::{PermOption, PermissionAsk, PlanEntry, ToolContent, ToolInfo, ToolStatus};
     use crate::platform::FocusKind;
     use serde_json::json;
 
@@ -197,38 +261,90 @@ mod tests {
     }
 
     fn tool(id: &str) -> AgentEvent {
-        AgentEvent::ToolCall { id: id.into(), title: format!("tool {id}"), status: ToolStatus::Pending }
+        AgentEvent::ToolCall(ToolInfo {
+            id: id.into(),
+            title: Some(format!("tool {id}")),
+            kind: Some("execute".into()),
+            status: Some(ToolStatus::Pending),
+            ..Default::default()
+        })
+    }
+
+    fn tool_of(v: &AgentView, i: usize) -> &AgentToolView {
+        match &v.entries[i] {
+            AgentStep::Tool { tool } => tool,
+            other => panic!("entry {i} is {other:?}"),
+        }
     }
 
     #[test]
-    fn chunks_accumulate_and_thoughts_set_thinking() {
+    fn the_timeline_keeps_arrival_order() {
         let mut v = view();
         assert_eq!(v.phase, AgentPhase::Starting);
-        apply(&mut v, &AgentEvent::ThoughtChunk, || 0);
+        apply(&mut v, &AgentEvent::ThoughtChunk("先看".into()), || 0);
+        apply(&mut v, &AgentEvent::ThoughtChunk("看文件".into()), || 0);
         assert_eq!(v.phase, AgentPhase::Thinking);
         apply(&mut v, &AgentEvent::MessageChunk("你好".into()), || 0);
-        apply(&mut v, &AgentEvent::MessageChunk("，世界".into()), || 0);
-        assert_eq!(v.text, "你好，世界");
+        apply(&mut v, &AgentEvent::MessageChunk("，我来看看。".into()), || 0);
+        apply(&mut v, &tool("t1"), || 0);
+        apply(&mut v, &AgentEvent::MessageChunk("好了".into()), || 0);
+        apply(&mut v, &AgentEvent::MessageImage { mime: "image/png".into(), data: "AA".into() }, || 0);
+        assert_eq!(
+            v.entries,
+            vec![
+                AgentStep::Thought { text: "先看看文件".into() },
+                AgentStep::Text { text: "你好，我来看看。".into() },
+                AgentStep::Tool { tool: tool_of(&v, 2).clone() },
+                AgentStep::Text { text: "好了".into() },
+                AgentStep::Image { mime: "image/png".into(), data: "AA".into() },
+            ]
+        );
+        // The reply as one text (copy, history) joins the paragraphs said around the tools.
+        assert_eq!(v.text, "你好，我来看看。\n\n好了");
         assert_eq!(v.phase, AgentPhase::Working);
         apply(&mut v, &AgentEvent::Plan(vec![PlanEntry { content: "a".into(), status: "pending".into() }]), || 0);
         assert_eq!(v.plan.len(), 1);
     }
 
     #[test]
-    fn tool_updates_change_status_and_keep_last_five() {
+    fn tool_updates_fill_in_the_call_in_place() {
         let mut v = view();
-        for i in 0..7 {
+        apply(&mut v, &tool("t1"), || 0);
+        apply(&mut v, &tool("t2"), || 0);
+        apply(
+            &mut v,
+            &AgentEvent::ToolCallUpdate(ToolInfo {
+                id: "t1".into(),
+                status: Some(ToolStatus::Completed),
+                command: Some("ls".into()),
+                output: Some("a.txt".into()),
+                content: Some(vec![ToolContent::Diff { path: "a".into(), old_text: None, new_text: "x".into() }]),
+                locations: Some(vec!["C:\\a".into()]),
+                ..Default::default()
+            }),
+            || 0,
+        );
+        let t = tool_of(&v, 0);
+        assert_eq!((t.title.as_str(), t.kind.as_str(), t.status.as_str()), ("tool t1", "execute", "completed"));
+        assert_eq!(t.command.as_deref(), Some("ls"));
+        assert_eq!(t.output.as_deref(), Some("a.txt"));
+        assert_eq!(t.locations, vec!["C:\\a".to_string()]);
+        assert_eq!(t.content, vec![AgentToolContent::Diff { path: "a".into(), old_text: None, new_text: "x".into() }]);
+        assert_eq!(tool_of(&v, 1).status, "pending");
+        // An update for a call never seen adds it, rather than losing it.
+        apply(&mut v, &AgentEvent::ToolCallUpdate(ToolInfo { id: "t9".into(), title: Some("late".into()), ..Default::default() }), || 0);
+        assert_eq!(tool_of(&v, 2).title, "late");
+    }
+
+    #[test]
+    fn a_long_timeline_drops_its_oldest_entries() {
+        let mut v = view();
+        for i in 0..(MAX_ENTRIES + 5) {
             apply(&mut v, &tool(&i.to_string()), || 0);
         }
-        assert_eq!(v.tools.len(), 5);
-        assert_eq!(v.tools[0].id, "2");
-        assert_eq!(v.phase, AgentPhase::Working);
-        apply(&mut v, &AgentEvent::ToolCallUpdate { id: "6".into(), title: Some("写文件".into()), status: Some(ToolStatus::Completed) }, || 0);
-        let last = v.tools.last().unwrap();
-        assert_eq!((last.title.as_str(), last.status.as_str()), ("写文件", "completed"));
-        // An update for a tool already dropped is ignored.
-        apply(&mut v, &AgentEvent::ToolCallUpdate { id: "0".into(), title: None, status: Some(ToolStatus::Failed) }, || 0);
-        assert_eq!(v.tools.len(), 5);
+        assert_eq!(v.entries.len(), MAX_ENTRIES);
+        assert_eq!(v.dropped, 5);
+        assert_eq!(tool_of(&v, 0).id, "5");
     }
 
     #[test]

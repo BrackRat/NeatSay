@@ -10,7 +10,7 @@ pub use crate::platform::{FocusKind, SceneInfo};
 use crate::platform::HotkeyControl;
 use crate::state::SharedState;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -204,13 +204,45 @@ pub(crate) fn refresh_esc(state: &SharedState) {
     state.hotkey_ctrl.set_active(esc_armed(panel_visible(state), pending, state.overlay_hover.load(Ordering::SeqCst)));
 }
 
+/// The panel is redrawn at most this often while an agent streams.
+pub const PUSH_EVERY_MS: u64 = 40;
+static LAST_PUSH_MS: AtomicU64 = AtomicU64::new(0);
+static PUSH_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// How long to hold an update that arrives at `now` after one drawn at `last`.
+pub fn push_wait(now: u64, last: u64) -> u64 {
+    if now < last {
+        0
+    } else {
+        PUSH_EVERY_MS.saturating_sub(now - last)
+    }
+}
+
 fn push_view(app: &AppHandle, state: &Arc<SharedState>, v: &AgentView) {
     *state.agent_view.lock().unwrap() = Some(v.clone());
     if reopens_panel(v) {
         state.agent_panel.store(true, Ordering::SeqCst);
     }
-    if panel_visible(state) {
-        show_overlay(app, state, panel_payload(state, v), true);
+    let wait = push_wait(crate::agents::runtime::now_ms(), LAST_PUSH_MS.load(Ordering::SeqCst));
+    // A finished task and a new ask are drawn at once; streaming waits its turn.
+    if wait == 0 || v.phase.is_finished() || v.permission.is_some() {
+        draw_panel(app, state);
+    } else if !PUSH_PENDING.swap(true, Ordering::SeqCst) {
+        let (app, state) = (app.clone(), state.clone());
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            draw_panel(&app, &state);
+        });
+    }
+}
+
+/// Draws the latest view (the one stored, which may be newer than the caller's).
+fn draw_panel(app: &AppHandle, state: &Arc<SharedState>) {
+    PUSH_PENDING.store(false, Ordering::SeqCst);
+    LAST_PUSH_MS.store(crate::agents::runtime::now_ms(), Ordering::SeqCst);
+    let view = state.agent_view.lock().unwrap().clone();
+    if let (true, Some(v)) = (panel_visible(state), view) {
+        show_overlay(app, state, panel_payload(state, &v), true);
     }
     refresh_esc(state);
 }
@@ -304,6 +336,16 @@ mod tests {
         // Agent mode off or not ready: dictate everywhere.
         assert_eq!(route_press(false, NotEditable, false, false), PressRoute::Dictate);
         assert_eq!(route_press(false, NotEditable, false, true), PressRoute::Dictate);
+    }
+
+    #[test]
+    fn panel_updates_are_spaced_out() {
+        // Streaming sends many small updates; the panel is redrawn at most every PUSH_EVERY_MS.
+        assert_eq!(push_wait(1000, 0), 0);
+        assert_eq!(push_wait(1000, 990), PUSH_EVERY_MS - 10);
+        assert_eq!(push_wait(1000, 1000 - PUSH_EVERY_MS), 0);
+        // A clock that went backwards never blocks updates.
+        assert_eq!(push_wait(1000, 5000), 0);
     }
 
     #[test]
