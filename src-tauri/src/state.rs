@@ -58,6 +58,11 @@ pub(crate) struct SharedState {
     pub(crate) agent_view: std::sync::Mutex<Option<crate::models::AgentView>>,
     /// The agent the last press went to, so retrying it goes there again.
     pub(crate) last_agent_job: std::sync::Mutex<Option<crate::dictation::agent::AgentJob>>,
+    /// Where the current press happened (read only when an agent is ready), so a
+    /// right-Shift flip can hand the press to the agent.
+    pub(crate) press_scene: std::sync::Mutex<Option<crate::dictation::agent::SceneInfo>>,
+    /// Counts flips to the agent that couldn't happen; the capsule shakes on each.
+    pub(crate) flip_refused: std::sync::atomic::AtomicU32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

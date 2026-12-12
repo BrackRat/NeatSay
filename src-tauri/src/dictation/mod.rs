@@ -135,6 +135,8 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         }
         None => None,
     };
+    // Kept for a right-Shift flip, which may hand this press to the agent later.
+    *state.press_scene.lock().unwrap() = scene.clone();
     // No selection: outside a text field the spoken task may go to the agent.
     if rewrite.is_none() {
         agent::route_agent_press(app, state, scene);
