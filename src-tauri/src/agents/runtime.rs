@@ -344,12 +344,6 @@ impl AgentRuntime {
         }
     }
 
-    /// Stops the agent process now (app exit, agent settings changed).
-    pub fn shutdown(&self) {
-        self.cancel();
-        *self.0.live.lock().unwrap() = None;
-    }
-
     fn cell_for(&self, agent_id: &str) -> Cell {
         let mut slot = self.0.live.lock().unwrap();
         if let Some((id, cell)) = slot.as_ref() {
@@ -688,4 +682,28 @@ mod tests {
         rt.reap_idle(now_ms());
         assert!(rt.0.live.lock().unwrap().is_none());
     }
+
+    /// A real task through the user's own agent. Needs it installed and logged in.
+    /// Run: cargo test live_agent_round_trip -- --ignored --nocapture  (NEATSAY_LIVE_AGENT=antigravity|claude)
+    #[tokio::test]
+    #[ignore]
+    async fn live_agent_round_trip() {
+        let id = std::env::var("NEATSAY_LIVE_AGENT").unwrap_or_else(|_| "antigravity".into());
+        let entry = builtin_entries().into_iter().find(|e| e.id == id).unwrap();
+        let root = std::env::temp_dir().join("neatsay-live-adapters");
+        let d = crate::agents::detect::detect(&entry, &root, crate::platform::find_command);
+        println!("{id}: {:?} via {:?}", d.status, d.launch.as_ref().map(|l| &l.program));
+        let Some(launch) = d.launch else { panic!("{id} is not ready: {:?}", d.status) };
+        let rt = AgentRuntime::new();
+        let started = std::time::Instant::now();
+        let v = rt
+            .run(&entry, launch, std::env::temp_dir(), vec![ContentBlock::Text("只回复两个字：好的".into())], "只回复两个字：好的", |v| {
+                println!("{:>6} ms {:?} {:?}", started.elapsed().as_millis(), v.phase, v.text);
+            })
+            .await;
+        println!("ended in {:?}: {:?} {:?} {:?}", started.elapsed(), v.phase, v.text, v.error);
+        assert_eq!(v.phase, AgentPhase::Done, "{:?}", v.error);
+        assert!(!v.text.trim().is_empty());
+    }
+
 }

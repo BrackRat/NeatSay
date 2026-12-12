@@ -10,6 +10,9 @@ use std::path::Path;
 const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
 
+/// What the agent declared at `initialize`. Only the tests read it today;
+/// `load_session` and the prompt capabilities are for the next version.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct InitInfo {
     pub protocol_version: u64,
@@ -19,6 +22,7 @@ pub struct InitInfo {
     pub embedded_context: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct AuthMethod {
     pub id: String,
@@ -143,6 +147,7 @@ impl From<RpcError> for AcpError {
 
 pub struct AcpClient {
     peer: RpcPeer,
+    #[allow(dead_code)]
     pub info: InitInfo,
 }
 

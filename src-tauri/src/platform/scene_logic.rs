@@ -18,8 +18,10 @@ pub const LIST: i32 = 50008;
 pub const MENU_ITEM: i32 = 50011;
 pub const TREE: i32 = 50023;
 pub const TREE_ITEM: i32 = 50024;
+#[cfg(test)]
 pub const CUSTOM: i32 = 50025;
 pub const DOCUMENT: i32 = 50030;
+#[cfg(test)]
 pub const PANE: i32 = 50033;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -32,6 +34,9 @@ pub enum FocusKind {
 }
 
 /// What UI Automation reports about the focused element and its window.
+/// `class_name` and `keyboard_focusable` are not used by `classify` yet; they
+/// show in `Debug` output when a misclassified app is reported.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct FocusFacts {
     /// Class of the foreground top-level window.
