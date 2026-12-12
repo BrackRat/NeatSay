@@ -55,6 +55,9 @@ export const {
   removeAgentAdapter,
   clearAgentAdapters,
   agentAdaptersSize,
+  agentAnswerPermission,
+  agentCancel,
+  agentClose,
 } = api;
 
 /** Mock icon for the overlay's browser dev loop. */

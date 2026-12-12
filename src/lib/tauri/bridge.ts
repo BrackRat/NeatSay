@@ -216,3 +216,15 @@ export async function clearAgentAdapters(): Promise<AgentInfo[]> {
 export async function agentAdaptersSize(): Promise<number> {
   return invoke<number>("agent_adapters_size");
 }
+
+export async function agentAnswerPermission(requestId: number, optionId: string | null): Promise<void> {
+  await invoke("agent_answer_permission", { requestId, optionId });
+}
+
+export async function agentCancel(): Promise<void> {
+  await invoke("agent_cancel");
+}
+
+export async function agentClose(): Promise<void> {
+  await invoke("agent_close");
+}

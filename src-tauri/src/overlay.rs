@@ -53,6 +53,7 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
         .unwrap()
         .as_ref()
         .map(|j| crate::rewrite::overlay_info(&j.source));
+    payload.agent_target = state.agent_job.lock().unwrap().as_ref().map(|j| j.entry.name.clone());
     payload
 }
 

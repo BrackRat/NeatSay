@@ -70,12 +70,13 @@ pub fn save_config(
     mut config: AppConfig,
 ) -> Result<BootstrapState, String> {
     styles::normalize(&mut config);
-    let (prev_autostart, prev_retention, prev_wheel_hint) = {
+    let (prev_autostart, prev_retention, prev_wheel_hint, agents_changed) = {
         let guard = state.config.lock().unwrap();
         (
             guard.autostart,
             guard.history_retention_days,
             guard.wheel_style_hint_count,
+            guard.custom_agents != config.custom_agents || guard.disabled_agents != config.disabled_agents,
         )
     };
     config.wheel_style_hint_count = config.wheel_style_hint_count.max(prev_wheel_hint);
@@ -83,6 +84,14 @@ pub fn save_config(
         set_autostart(config.autostart)?;
     }
     state.storage.save_config(&config)?;
+    if agents_changed {
+        // Stored before detection runs, which reads the new list.
+        *state.config.lock().unwrap() = config.clone();
+        let (app_r, state_r) = (app.clone(), state.inner().clone());
+        tauri::async_runtime::spawn(async move {
+            crate::commands::agents::refresh_agents(&app_r, &state_r).await;
+        });
+    }
     log_hotkey(
         state.inner(),
         &format!(

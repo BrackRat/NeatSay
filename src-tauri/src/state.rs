@@ -50,6 +50,10 @@ pub(crate) struct SharedState {
     pub(crate) agents: std::sync::Mutex<Vec<crate::commands::agents::AgentSlot>>,
     /// The agent process and the task it runs.
     pub(crate) agent: crate::agents::runtime::AgentRuntime,
+    /// Set at a press that goes to the agent; taken when recording stops.
+    pub(crate) agent_job: std::sync::Mutex<Option<crate::dictation::agent::AgentJob>>,
+    /// The capsule is the agent panel (a dictation taking it over clears this).
+    pub(crate) agent_panel: AtomicBool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

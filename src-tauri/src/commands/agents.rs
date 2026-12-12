@@ -123,3 +123,18 @@ pub async fn clear_agent_adapters(app: AppHandle, state: State<'_, Arc<SharedSta
 pub fn agent_adapters_size(app: AppHandle) -> u64 {
     detect::adapters_size_bytes(&adapters_root(&app))
 }
+
+#[tauri::command]
+pub fn agent_answer_permission(state: State<'_, Arc<SharedState>>, request_id: u64, option_id: Option<String>) {
+    state.agent.answer(request_id, option_id);
+}
+
+#[tauri::command]
+pub fn agent_cancel(state: State<'_, Arc<SharedState>>) {
+    state.agent.cancel();
+}
+
+#[tauri::command]
+pub fn agent_close(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    crate::dictation::agent::close_panel(&app, &state);
+}
