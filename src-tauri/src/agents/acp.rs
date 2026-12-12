@@ -33,13 +33,24 @@ pub struct AuthMethod {
 pub enum ContentBlock {
     Text(String),
     ResourceLink { uri: String, name: String },
+    /// What NeatSay adds about the moment (scene, screen, interjection), one fact a line:
+    /// never part of the user's words.
+    Context(Vec<String>),
 }
 
 impl ContentBlock {
-    pub fn to_json(&self) -> Value {
+    /// `embedded`: the agent takes embedded context (`promptCapabilities.embeddedContext`).
+    pub fn to_json_for(&self, embedded: bool) -> Value {
         match self {
             ContentBlock::Text(text) => json!({"type":"text","text":text}),
             ContentBlock::ResourceLink { uri, name } => json!({"type":"resource_link","uri":uri,"name":name}),
+            ContentBlock::Context(lines) if embedded => json!({"type":"resource","resource":{
+                "uri":"neatsay://context","mimeType":"text/plain","text":lines.join("\n")}}),
+            // Agents may join text blocks with nothing between them: a paragraph of its own,
+            // fenced and labelled, so it never reads as more of what the user said.
+            ContentBlock::Context(lines) => json!({"type":"text","text":format!(
+                "\n\n<neatsay-context>\n以下由 NeatSay 附上，不是用户说的话。\n{}\n</neatsay-context>",
+                lines.join("\n"))}),
         }
     }
 }
@@ -294,7 +305,7 @@ impl AcpClient {
     }
 
     pub async fn prompt(&self, session: &str, blocks: Vec<ContentBlock>) -> Result<StopReason, AcpError> {
-        let prompt: Vec<Value> = blocks.iter().map(ContentBlock::to_json).collect();
+        let prompt: Vec<Value> = blocks.iter().map(|b| b.to_json_for(self.info.embedded_context)).collect();
         let result = self
             .peer
             .request("session/prompt", json!({"sessionId": session, "prompt": prompt}))
@@ -642,13 +653,33 @@ mod tests {
     #[test]
     fn content_blocks_serialize_as_acp() {
         assert_eq!(
-            ContentBlock::Text("x".into()).to_json(),
+            ContentBlock::Text("x".into()).to_json_for(false),
             json!({"type":"text","text":"x"})
         );
         assert_eq!(
-            ContentBlock::ResourceLink { uri: "file:///D:/a.jpg".into(), name: "a.jpg".into() }.to_json(),
+            ContentBlock::ResourceLink { uri: "file:///D:/a.jpg".into(), name: "a.jpg".into() }.to_json_for(false),
             json!({"type":"resource_link","uri":"file:///D:/a.jpg","name":"a.jpg"})
         );
+    }
+
+    #[test]
+    fn neatsay_context_is_embedded_or_set_apart_and_marked() {
+        let ctx = ContentBlock::Context(vec!["场景：用户在「Zen」".into(), "屏幕：截图 C:\\T\\screen.png".into()]);
+        // An agent that takes embedded context gets it as an attachment, not as words.
+        assert_eq!(
+            ctx.to_json_for(true),
+            json!({"type":"resource","resource":{"uri":"neatsay://context","mimeType":"text/plain",
+                "text":"场景：用户在「Zen」\n屏幕：截图 C:\\T\\screen.png"}})
+        );
+        // Otherwise text, in its own paragraph even when the agent joins blocks with nothing
+        // between them, and saying it is not the user's words.
+        let Value::String(t) = ctx.to_json_for(false)["text"].clone() else { panic!() };
+        assert!(t.starts_with("\n\n<neatsay-context>\n"), "{t}");
+        assert!(t.ends_with("\n</neatsay-context>"), "{t}");
+        assert!(t.contains("不是用户说的话"));
+        assert!(t.contains("场景：用户在「Zen」\n屏幕：截图"));
+        // The other blocks do not depend on it.
+        assert_eq!(ContentBlock::Text("x".into()).to_json_for(true), json!({"type":"text","text":"x"}));
     }
 
     #[test]

@@ -233,7 +233,12 @@ pub fn finish(view: &mut AgentView, stop: Result<StopReason, String>) {
 }
 
 /// The task as spoken, then what we know of where it was said, then the files.
-pub fn build_prompt(instruction: &str, scene: &SceneInfo, app_name: Option<&str>) -> Vec<ContentBlock> {
+/// Said while the agent worked: its turn was stopped for these words.
+pub const INTERJECTION_NOTE: &str = "插话：用户在你上一轮工作时打断了你，那一轮已停止；请按用户这句话调整后继续。";
+
+/// The user's words alone, then one context block with the scene and `extra` lines
+/// (each a short "标签：…" fact), then links to the selected files.
+pub fn build_prompt(instruction: &str, scene: &SceneInfo, app_name: Option<&str>, extra: &[String]) -> Vec<ContentBlock> {
     let mut blocks = vec![ContentBlock::Text(instruction.into())];
     let mut parts = Vec::new();
     if let Some(app) = app_name.filter(|a| !a.is_empty()) {
@@ -251,19 +256,19 @@ pub fn build_prompt(instruction: &str, scene: &SceneInfo, app_name: Option<&str>
     if !scene.window_title.is_empty() {
         parts.push(format!("窗口标题：{}", scene.window_title));
     }
+    let mut lines = Vec::new();
     if !parts.is_empty() {
-        blocks.push(ContentBlock::Text(format!("（场景：{}）", parts.join("；"))));
+        lines.push(format!("场景：{}", parts.join("；")));
+    }
+    lines.extend(extra.iter().cloned());
+    if !lines.is_empty() {
+        blocks.push(ContentBlock::Context(lines));
     }
     for f in &scene.selected_files {
         let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         blocks.push(ContentBlock::ResourceLink { uri: file_uri(f), name });
     }
     blocks
-}
-
-/// The user spoke up while the agent worked; its turn was stopped for this.
-pub fn mark_interjection(blocks: &mut Vec<ContentBlock>) {
-    blocks.insert(0, ContentBlock::Text("（用户插话：你上一轮的工作已被中断，请按下面这句话调整后继续。）".into()));
 }
 
 /// `file:///C:/a%20b.txt`: backslashes become slashes, everything outside the
@@ -479,11 +484,13 @@ mod tests {
             folder: Some(PathBuf::from("C:\\Users\\me\\Downloads")),
             selected_files: vec![PathBuf::from("C:\\Users\\me\\Downloads\\a b.pdf"), PathBuf::from("C:\\Users\\me\\Downloads\\c.png")],
         };
-        let blocks = build_prompt("把这两个文件重命名", &scene, Some("文件资源管理器"));
+        let blocks = build_prompt("把这两个文件重命名", &scene, Some("文件资源管理器"), &[]);
         assert_eq!(blocks[0], ContentBlock::Text("把这两个文件重命名".into()));
         assert_eq!(
             blocks[1],
-            ContentBlock::Text("（场景：用户在「文件资源管理器」中 C:\\Users\\me\\Downloads，选中了 2 个文件；窗口标题：下载 - 文件资源管理器）".into())
+            ContentBlock::Context(vec![
+                "场景：用户在「文件资源管理器」中 C:\\Users\\me\\Downloads，选中了 2 个文件；窗口标题：下载 - 文件资源管理器".into()
+            ])
         );
         assert_eq!(
             blocks[2],
@@ -495,21 +502,25 @@ mod tests {
     #[test]
     fn prompt_without_folder_omits_location() {
         let scene = SceneInfo { kind: FocusKind::NotEditable, window_title: "".into(), ..Default::default() };
-        assert_eq!(build_prompt("查天气", &scene, None), vec![ContentBlock::Text("查天气".into())]);
+        assert_eq!(build_prompt("查天气", &scene, None, &[]), vec![ContentBlock::Text("查天气".into())]);
         let scene = SceneInfo { window_title: "新标签页".into(), ..Default::default() };
         assert_eq!(
-            build_prompt("查天气", &scene, Some("Chrome"))[1],
-            ContentBlock::Text("（场景：用户在「Chrome」；窗口标题：新标签页）".into())
+            build_prompt("查天气", &scene, Some("Chrome"), &[])[1],
+            ContentBlock::Context(vec!["场景：用户在「Chrome」；窗口标题：新标签页".into()])
         );
     }
 
     #[test]
-    fn an_interjection_is_marked_before_the_words() {
-        let mut blocks = vec![ContentBlock::Text("不是 Data，是 Date".into())];
-        mark_interjection(&mut blocks);
-        assert_eq!(blocks.len(), 2);
-        assert!(matches!(&blocks[0], ContentBlock::Text(t) if t.contains("插话") && t.contains("中断")));
-        assert_eq!(blocks[1], ContentBlock::Text("不是 Data，是 Date".into()));
+    fn what_neatsay_adds_is_one_context_block_apart_from_the_words() {
+        let scene = SceneInfo { window_title: "新标签页".into(), ..Default::default() };
+        let extra = vec![INTERJECTION_NOTE.to_string(), "屏幕：截图 C:\\T\\screen.png".to_string()];
+        let blocks = build_prompt("不是 Data，是 Date", &scene, Some("Chrome"), &extra);
+        assert_eq!(blocks[0], ContentBlock::Text("不是 Data，是 Date".into()));
+        let ContentBlock::Context(lines) = &blocks[1] else { panic!("{blocks:?}") };
+        assert!(lines[0].starts_with("场景：") && lines[1].starts_with("插话：") && lines[2].starts_with("屏幕："));
+        assert!(lines.iter().all(|l| !l.starts_with('（')));
+        // Nothing about the scene, but something to add: the block still comes.
+        assert_eq!(build_prompt("查天气", &SceneInfo::default(), None, &extra).len(), 2);
     }
 
     #[test]
