@@ -43,6 +43,8 @@ pub enum HotkeyEvent {
     Cancel,
     /// Key 1-4 while listening: pick quick-switch slot 0-3.
     SelectSlot(usize),
+    /// Right Shift tapped while listening: switch the press between dictation and the agent.
+    FlipMode,
     /// Diagnostic line emitted by the hook thread for hotkey.log.
     Diag(String),
 }

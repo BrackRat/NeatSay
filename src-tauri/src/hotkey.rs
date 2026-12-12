@@ -51,6 +51,8 @@ pub(crate) fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, e
                 apply_dictation_style(app, state, style);
             }
         }
+        // Re-routing the press comes with the flip handling in dictation::agent.
+        HotkeyEvent::FlipMode => {}
         HotkeyEvent::Diag(_) => {}
     }
 }
