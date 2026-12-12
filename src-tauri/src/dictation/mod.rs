@@ -95,6 +95,8 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     // Text selected in the app in front turns this dictation into a rewrite of it.
     // Read alongside it: where the press happened, in case it goes to the agent.
     let want_scene = agent::ready_agent(state).is_some();
+    // Right Shift flips the press to the agent only when there is one to go to.
+    state.hotkey_ctrl.set_flip_enabled(want_scene);
     let (selection, scene) = agent::read_together(
         || config.rewrite_selection.then(platform::read_selection).flatten(),
         move || want_scene.then(platform::read_scene),

@@ -40,6 +40,8 @@ struct HookRuntime {
     listening: AtomicBool,
     /// Right Shift went down while listening and no other key has since.
     flip_armed: AtomicBool,
+    /// An agent is ready: without one, right Shift is left alone.
+    flip_enabled: AtomicBool,
     tx: mpsc::Sender<HotkeyEvent>,
 }
 
@@ -97,6 +99,10 @@ impl HotkeyControl for HotkeyController {
         self.runtime.listening.store(listening, Ordering::SeqCst);
     }
 
+    fn set_flip_enabled(&self, enabled: bool) {
+        self.runtime.flip_enabled.store(enabled, Ordering::SeqCst);
+    }
+
 }
 
 impl HotkeyController {
@@ -125,6 +131,7 @@ pub fn start_hotkey_listener(
         style_keys_enabled: AtomicBool::new(false),
         listening: AtomicBool::new(false),
         flip_armed: AtomicBool::new(false),
+        flip_enabled: AtomicBool::new(false),
         tx,
     });
     let _ = HOOK_RUNTIME.set(runtime.clone());
@@ -250,7 +257,14 @@ where
         // A right-Shift tap while listening flips dictation and agent. Both its down and
         // up are swallowed, so the app in front (and its IME's 中/英 toggle) never sees
         // it. Any other key in between, except the held hotkey's auto-repeat, cancels it.
-        if vk == VK_RSHIFT && rt.listening.load(Ordering::Relaxed) && !key_belongs_to_chord(&keys, vk) {
+        // A key the system saw go down (held from before listening) reads as down during
+        // its repeats; it's left alone. Our own swallowed press never reads as down.
+        if vk == VK_RSHIFT
+            && rt.listening.load(Ordering::Relaxed)
+            && rt.flip_enabled.load(Ordering::Relaxed)
+            && !key_belongs_to_chord(&keys, vk)
+            && !async_is_down(vk)
+        {
             let repeat = rt.swallowed_keys.is_down(vk)
                 && is_within_repeat_window(rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed), time_ms);
             if !repeat {
@@ -443,6 +457,7 @@ mod tests {
             style_keys_enabled: AtomicBool::new(false),
             listening: AtomicBool::new(false),
             flip_armed: AtomicBool::new(false),
+            flip_enabled: AtomicBool::new(false),
             tx,
         });
         (HotkeyController { runtime }, rx)
@@ -591,9 +606,35 @@ mod tests {
     }
 
     #[test]
+    fn right_shift_held_before_listening_ignores_its_autorepeat() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_flip_enabled(true);
+        let rt = &ctrl.runtime;
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        ctrl.set_listening(true);
+        // The system saw the press, so the key reads as down during its repeats.
+        for t in [1500, 1530, 1560] {
+            assert!(!handle_key_event(rt, 0xA1, true, false, t, |_| true));
+        }
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1600, |_| true));
+        assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
+    fn right_shift_passes_through_when_no_agent_is_ready() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        let rt = &ctrl.runtime;
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
     fn right_shift_tap_flips_while_listening() {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_listening(true);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
         assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
@@ -603,6 +644,7 @@ mod tests {
     #[test]
     fn right_shift_passes_through_when_not_listening() {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
         assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
@@ -613,6 +655,7 @@ mod tests {
     fn right_shift_with_another_key_between_is_not_a_flip() {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_listening(true);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
         assert!(!handle_key_event(rt, 0x41, true, false, 1040, |_| false));
@@ -624,6 +667,7 @@ mod tests {
     #[test]
     fn right_shift_held_before_listening_is_left_alone() {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
         ctrl.set_listening(true);
@@ -635,6 +679,7 @@ mod tests {
     fn right_shift_autorepeat_flips_once() {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_listening(true);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         for t in [1000, 1500, 1530] {
             assert!(handle_key_event(rt, 0xA1, true, false, t, |_| false));
@@ -647,6 +692,7 @@ mod tests {
     fn held_hotkey_autorepeat_does_not_cancel_the_tap() {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_listening(true);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
         handle_key_event(rt, 0xA5, true, false, 1030, |_| false);
@@ -658,6 +704,7 @@ mod tests {
     fn right_shift_in_chord_is_not_a_flip_key() {
         let (ctrl, rx) = test_runtime(vec![0xA1, 0x41], TriggerMode::Hold);
         ctrl.set_listening(true);
+        ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         handle_key_event(rt, 0xA1, true, false, 1000, |_| false);
         handle_key_event(rt, 0xA1, false, true, 1080, |_| false);

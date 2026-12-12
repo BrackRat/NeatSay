@@ -29,7 +29,7 @@ import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
 import { AgentPanel, type Handoff, type Reserve } from "./AgentPanel";
 import { createRewriteText } from "./rewriteText";
 import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
-import { ALU_CARD, cardTitle } from "@/lib/agentCard";
+import { ALU_CARD, cardTitle, refusalStep } from "@/lib/agentCard";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -435,17 +435,14 @@ export function OverlayApp() {
   // A flip to the agent that couldn't happen (none ready): the capsule shakes once.
   const refusedRef = React.useRef<number | undefined>(undefined);
   React.useEffect(() => {
-    const n = payload.flip_refused;
-    if (n === undefined) return;
-    const before = refusedRef.current;
-    refusedRef.current = n;
-    // The counter only grows; a lower value is a fresh run (or the dev loop starting over).
-    if (before === undefined || n <= before) return;
+    const r = refusalStep(refusedRef.current, payload.state, payload.flip_refused);
+    refusedRef.current = r.seen;
+    if (!r.shake) return;
     capsuleRef.current?.animate(
       [{ translate: "0" }, { translate: "-4px" }, { translate: "4px" }, { translate: "-2px" }, { translate: "0" }],
       { duration: 260, easing: "ease-in-out" },
     );
-  }, [payload.flip_refused]);
+  }, [payload.state, payload.flip_refused]);
   const stackRef = React.useRef<HTMLDivElement>(null);
   // Whether the caption is showing words (live glyphs toggle its "on" class).
   const [captionOn, setCaptionOn] = React.useState(false);
@@ -629,7 +626,8 @@ export function OverlayApp() {
       b = Math.max(b, x.bottom);
     };
     const panel = document.querySelector("[data-ns-panel]");
-    for (const el of [captionRef.current, capsuleRef.current, panel]) {
+    // The stack holds the agent card's title, earlier line and caret above the caption.
+    for (const el of [stackRef.current, captionRef.current, capsuleRef.current, panel]) {
       if (!el || !el.getClientRects().length) continue;
       const rc = el.getBoundingClientRect();
       if (rc.width > 0 && rc.height > 0) add(rc);
@@ -659,7 +657,7 @@ export function OverlayApp() {
   }, [payload, scheduleRegion]);
   React.useEffect(() => {
     const ro = new ResizeObserver(scheduleRegion);
-    for (const el of [captionRef.current, capsuleRef.current]) if (el) ro.observe(el);
+    for (const el of [stackRef.current, captionRef.current, capsuleRef.current]) if (el) ro.observe(el);
     // The window was resized: the backend dropped the region, so send it again.
     const onResize = () => {
       regionKeyRef.current = "";

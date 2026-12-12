@@ -29,6 +29,7 @@ impl HotkeyControl for MacHotkeyController {
     fn set_active(&self, _active: bool) {}
     fn set_style_keys_enabled(&self, _enabled: bool) {}
     fn set_listening(&self, _listening: bool) {}
+    fn set_flip_enabled(&self, _enabled: bool) {}
 }
 
 impl Hotkeys for MacOs {
