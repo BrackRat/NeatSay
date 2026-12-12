@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createCapsuleMotion, fakeSpeech } from "@/lib/capsuleMotion";
 import { isTauriRuntime, DEV_WECHAT_ICON } from "@/lib/tauri";
-import type { OverlayPayload } from "@/lib/types";
+import type { AgentToolView, AgentView, OverlayPayload } from "@/lib/types";
 
 /**
  * Dev only, outside Tauri: loops through a dictation so the capsule can be
@@ -56,7 +56,36 @@ export function useDevCapsuleLoop(
       [3800, S.slice(0, 18), 14], [4300, S.slice(0, 26), 14], [4800, S.slice(0, 29), 14], [5350, S.slice(0, 33), 14],
       [6200, S.slice(0, 34), 99], [7150, S.slice(0, 37), 34], [7650, S.slice(0, 42), 34], [8250, S.slice(0, 47), 34], [9250, S, 99],
     ];
-    const steps = rewrite ? rewriteSteps : dictationSteps;
+    // ?agent: a task handed to an agent, from the press to its reply.
+    const agentMode = new URLSearchParams(window.location.search).has("agent");
+    const view = (v: Partial<AgentView>): AgentView => ({
+      agent_id: "claude", agent_name: "Claude Code", instruction: "把桌面上的截图都移到“截图”文件夹里",
+      phase: "working", text: "", tools: [], plan: [], permission: null, error: null, ...v,
+    });
+    const agentAt = (v: Partial<AgentView>, ms: number): [OverlayPayload, number] => [{ ...base, state: "agent", agent: view(v) }, ms];
+    const tools = (n: number, last: AgentToolView["status"]): AgentToolView[] =>
+      ["列出桌面文件", "创建文件夹 截图", "移动 7 个文件"].slice(0, n).map((title, i) => ({ id: String(i), title, status: i === n - 1 ? last : "completed" }));
+    const reply = "好的。桌面上有 7 张截图（Screenshot 开头的 PNG），我会新建“截图”文件夹并把它们移进去。";
+    const agentSteps: [OverlayPayload, number][] = [
+      [{ ...base, state: "hidden" }, 900],
+      [{ ...base, state: "listening", agent_target: "Claude Code" }, 3200],
+      [{ ...base, state: "polishing" }, 1200],
+      agentAt({ phase: "starting" }, 900),
+      agentAt({ phase: "thinking" }, 1100),
+      agentAt({ text: reply.slice(0, 14) }, 400),
+      agentAt({ text: reply, tools: tools(1, "in_progress") }, 900),
+      agentAt({ text: reply, tools: tools(2, "completed") }, 700),
+      agentAt({
+        phase: "waiting", text: reply, tools: tools(3, "pending"),
+        permission: { request_id: 1, title: "移动 7 个文件到 C:\\Users\\me\\Desktop\\截图", options: [
+          { id: "once", label: "允许", kind: "allow_once" }, { id: "always", label: "总是允许", kind: "allow_always" }, { id: "no", label: "拒绝", kind: "reject_once" }] },
+      }, 3000),
+      agentAt({ text: reply, tools: tools(3, "in_progress") }, 900),
+      agentAt({ phase: "done", text: `${reply}\n\n已完成：7 个文件都在“截图”文件夹里了。`, tools: tools(3, "completed") }, 3600),
+      [{ ...base, state: "hidden" }, 900],
+      agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
+    ];
+    const steps = agentMode ? agentSteps : rewrite ? rewriteSteps : dictationSteps;
     // A rewrite instruction is short: recognised words, then a settle.
     const instruction: [number, string, number][] = [
       [600, "改得", 0], [1000, "改得正式", 0], [1400, "改得正式一点", 0], [1900, "改得正式一点，", 99],

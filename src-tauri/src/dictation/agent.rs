@@ -81,10 +81,7 @@ pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable
 /// `Err` means nothing should be recorded (the agent is busy; the user was told).
 pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), String> {
     *state.agent_job.lock().unwrap() = None;
-    let Some((entry, launch)) = ready_agent(state) else {
-        state.agent_panel.store(false, Ordering::SeqCst);
-        return Ok(());
-    };
+    let Some((entry, launch)) = ready_agent(state) else { return Ok(()) };
     let scene = crate::platform::read_scene();
     match route_press(false, scene.kind, true, state.agent.is_busy()) {
         PressRoute::Busy => {
@@ -99,14 +96,13 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>) -> Re
             let cwd = view::task_cwd(&scene, &home);
             crate::hotkey::log_hotkey(state, &format!("press goes to agent {} in {}", entry.id, cwd.display()));
             state.agent.prewarm(&entry, launch.clone(), cwd.clone());
+            // A new task replaces the last one's panel.
             state.agent_panel.store(false, Ordering::SeqCst);
+            *state.agent_view.lock().unwrap() = None;
             *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd });
             Ok(())
         }
-        _ => {
-            state.agent_panel.store(false, Ordering::SeqCst);
-            Ok(())
-        }
+        _ => Ok(()),
     }
 }
 
@@ -126,15 +122,30 @@ fn show_busy(app: &AppHandle, state: &Arc<SharedState>) {
     });
 }
 
+/// The panel is open and nothing else uses the capsule right now.
+fn panel_visible(state: &SharedState) -> bool {
+    state.agent_panel.load(Ordering::SeqCst)
+        && !state.is_recording.load(Ordering::SeqCst)
+        && !state.is_processing.load(Ordering::SeqCst)
+}
+
+fn panel_payload(v: &AgentView) -> OverlayPayload {
+    OverlayPayload { state: OverlayState::Agent, agent: Some(v.clone()), ..Default::default() }
+}
+
 fn push_view(app: &AppHandle, state: &Arc<SharedState>, v: &AgentView) {
-    if state.agent_panel.load(Ordering::SeqCst) {
-        show_overlay(
-            app,
-            state,
-            OverlayPayload { state: OverlayState::Agent, agent: Some(v.clone()), ..Default::default() },
-            true,
-        );
+    *state.agent_view.lock().unwrap() = Some(v.clone());
+    if panel_visible(state) {
+        show_overlay(app, state, panel_payload(v), true);
     }
+}
+
+/// When the capsule would hide and the panel is open behind it: the panel.
+pub(crate) fn panel_to_restore(state: &SharedState) -> Option<OverlayPayload> {
+    if !panel_visible(state) {
+        return None;
+    }
+    state.agent_view.lock().unwrap().as_ref().map(panel_payload)
 }
 
 /// Sends the polished instruction to the agent; the capsule becomes its panel.
@@ -178,6 +189,7 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
 /// Hides the panel. A task still running goes on and lands in history.
 pub(crate) fn close_panel(app: &AppHandle, state: &Arc<SharedState>) {
     if state.agent_panel.swap(false, Ordering::SeqCst) {
+        *state.agent_view.lock().unwrap() = None;
         if !state.is_recording.load(Ordering::SeqCst) && !state.is_processing.load(Ordering::SeqCst) {
             state.hotkey_ctrl.set_active(false);
         }
@@ -188,7 +200,7 @@ pub(crate) fn close_panel(app: &AppHandle, state: &Arc<SharedState>) {
 /// Esc while the panel is up: stop the task, or close the panel once it ended.
 /// `false` when the panel is not up (Esc means what it always meant).
 pub(crate) fn on_escape(app: &AppHandle, state: &Arc<SharedState>) -> bool {
-    if !state.agent_panel.load(Ordering::SeqCst) || state.is_recording.load(Ordering::SeqCst) {
+    if !panel_visible(state) {
         return false;
     }
     if state.agent.is_busy() {

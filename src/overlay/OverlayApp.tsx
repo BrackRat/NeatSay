@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
 import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, REWRITE_LABEL, Slot } from "./capsuleParts";
 import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
+import { AgentPanel } from "./AgentPanel";
 import { createRewriteText } from "./rewriteText";
 import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
 
@@ -397,7 +398,9 @@ export function OverlayApp() {
       ? ""
       : shownState === "error" || shownState === "silent"
         ? shown.error ?? LABEL[shownState]
-        : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
+        : shownState === "listening" && shown.agent_target
+          ? `交给 ${shown.agent_target}`
+          : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
   const library = config?.styles ?? [];
   const quick = quickStyles(library, config?.quick_count);
   React.useEffect(() => {
@@ -518,13 +521,16 @@ export function OverlayApp() {
   }, [offerShown, visible]);
   const lampOn = shownState === "listening" || shownState === "polishing";
 
+  const agentView = shownState === "agent" ? shown.agent ?? null : null;
+
   return (
     <div className="flex h-screen w-screen flex-col items-center justify-end gap-2.5 bg-transparent pb-10 select-none">
       <canvas ref={fxRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
+      {agentView ? <AgentPanel view={agentView} visible={visible} /> : null}
       <div
         ref={captionRef}
         aria-hidden
-        className="ns-caption pointer-events-none relative shrink-0 overflow-hidden rounded-xl"
+        className={cn("ns-caption pointer-events-none relative shrink-0 overflow-hidden rounded-xl", agentView && "hidden")}
         style={{
           background: "#111113",
           color: INK,
@@ -554,7 +560,8 @@ export function OverlayApp() {
         onWheel={handleWheel}
         className={cn(
           "flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]",
-          !visible && "pointer-events-none"
+          !visible && "pointer-events-none",
+          agentView && "hidden"
         )}
         style={{
           background: "#111113",
