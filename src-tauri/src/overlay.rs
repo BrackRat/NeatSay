@@ -58,6 +58,11 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
         payload.agent_earlier = state.agent.continuation(&job.entry.id, &job.cwd);
         payload.agent_continuing = job.interject || payload.agent_earlier.is_some();
     }
+    if state.rehearsal_press.lock().unwrap().is_some_and(|r| r.to_agent) {
+        payload.agent_target = Some(crate::dictation::rehearsal::agent_name(state));
+        payload.agent_earlier = None;
+        payload.agent_continuing = false;
+    }
     payload.flip_refused = state.flip_refused.load(std::sync::atomic::Ordering::SeqCst);
     payload
 }
