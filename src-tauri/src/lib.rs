@@ -160,9 +160,24 @@ pub fn run() {
                 icons: app_icons::IconCache::new(icons_dir),
                 agents: std::sync::Mutex::new(Vec::new()),
                 agent: crate::agents::runtime::AgentRuntime::new(),
+                agent_job: std::sync::Mutex::new(None),
+                agent_panel: AtomicBool::new(false),
             });
 
             app.manage(shared.clone());
+            {
+                // Agents are detected in the background, never at the press.
+                let (app_a, state_a) = (app.handle().clone(), shared.clone());
+                tauri::async_runtime::spawn(async move {
+                    crate::commands::agents::refresh_agents(&app_a, &state_a).await;
+                    let _ = tauri::async_runtime::spawn_blocking(platform::warm_up_scene).await;
+                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+                    loop {
+                        tick.tick().await;
+                        state_a.agent.reap_idle(crate::agents::runtime::now_ms());
+                    }
+                });
+            }
             // Windows are `create: false` in tauri.conf.json and built only now: Tauri
             // builds config windows before this closure runs, and a page that invokes a
             // command before `SharedState` is managed gets "state not managed" and never
@@ -325,6 +340,9 @@ pub fn run() {
             commands::agents::remove_agent_adapter,
             commands::agents::clear_agent_adapters,
             commands::agents::agent_adapters_size,
+            commands::agents::agent_answer_permission,
+            commands::agents::agent_cancel,
+            commands::agents::agent_close,
             commands::config::get_bootstrap_state,
             commands::config::list_microphones,
             commands::config::save_config,

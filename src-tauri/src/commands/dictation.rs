@@ -50,6 +50,7 @@ pub async fn retry_last_dictation(
             app_id,
             None,
             rewrite,
+            None,
         )
         .await;
     } else {

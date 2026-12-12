@@ -1,5 +1,6 @@
 //! One dictation: record → transcribe → polish → paste, plus cancel and interrupted saves.
 
+pub(crate) mod agent;
 pub(crate) mod live;
 pub(crate) mod style;
 
@@ -132,6 +133,21 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         }
         None => None,
     };
+    // No selection: outside a text field the spoken task may go to the agent.
+    if rewrite.is_none() {
+        if let Err(busy) = agent::route_agent_press(app, state) {
+            state.is_recording.store(false, Ordering::SeqCst);
+            state.hotkey_ctrl.set_listening(false);
+            if !state.agent_panel.load(Ordering::SeqCst) {
+                state.hotkey_ctrl.set_active(false);
+            }
+            *state.rewrite.lock().unwrap() = None;
+            return Err(busy);
+        }
+    } else {
+        *state.agent_job.lock().unwrap() = None;
+        state.agent_panel.store(false, Ordering::SeqCst);
+    }
     *state.rewrite.lock().unwrap() = rewrite;
 
     let foreground = platform::foreground_app();
@@ -265,6 +281,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
     let rewrite = state.rewrite.lock().unwrap().take();
     *state.last_rewrite.lock().unwrap() = rewrite.clone();
+    let agent_job = state.agent_job.lock().unwrap().take();
     let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -366,6 +383,7 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         locked_app,
         live_final,
         rewrite,
+        agent_job,
     )
     .await;
 }
@@ -381,6 +399,7 @@ pub(crate) async fn process_recorded_audio(
     app_id: Option<AppIdentity>,
     live_asr: Option<pipeline::LiveAsr>,
     rewrite: Option<RewriteJob>,
+    agent_job: Option<agent::AgentJob>,
 ) -> Result<HistoryItem, String> {
     let rewrite_info = rewrite.as_ref().map(|j| crate::rewrite::overlay_info(&j.source));
     let rewrite_source = rewrite.as_ref().map(|j| j.source.clone());
@@ -493,6 +512,29 @@ pub(crate) async fn process_recorded_audio(
             );
             *state.last_raw_text.lock().unwrap() = Some(result.raw_text.clone());
             *state.last_failed_item_id.lock().unwrap() = None;
+
+            // A task for the agent: it is sent, not pasted, and saved when it ends.
+            if let Some(job) = agent_job {
+                let item = HistoryItem {
+                    id: Uuid::new_v4().to_string(),
+                    created_at: Utc::now().to_rfc3339(),
+                    duration_ms,
+                    provider: config.effective_asr_provider(),
+                    style: config.polish_style.clone(),
+                    raw_text: result.raw_text,
+                    polished_text: String::new(),
+                    status: RecordStatus::Success,
+                    audio_file: None,
+                    error_message: None,
+                    app_exe: app_exe.clone(),
+                    app_name: app_name.clone(),
+                    style_name: Some(style_label(&config.polish_style, &config)),
+                    rewrite_source: None,
+                    agent: None,
+                };
+                agent::start_task(&app, &state, job, result.polished_text, item.clone());
+                return Ok(item);
+            }
 
             let updated_item = {
                 let mut history = state.history.lock().unwrap();
@@ -877,6 +919,9 @@ pub(crate) fn save_interrupted_dictation(
 }
 
 pub(crate) fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, item: &HistoryItem) {
+    if !agent::counts_in_stats(item) {
+        return;
+    }
     let now = Local::now();
     let today_key = now.format("%Y-%m-%d").to_string();
     let chars = item.polished_text.chars().count() as u64;

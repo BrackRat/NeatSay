@@ -618,3 +618,9 @@ export async function clearAgentAdapters(): Promise<AgentInfo[]> {
 export async function agentAdaptersSize(): Promise<number> {
   return mockAdapterBytes;
 }
+
+export async function agentAnswerPermission(_requestId: number, _optionId: string | null): Promise<void> {}
+
+export async function agentCancel(): Promise<void> {}
+
+export async function agentClose(): Promise<void> {}

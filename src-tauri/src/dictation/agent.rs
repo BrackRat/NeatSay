@@ -1,0 +1,262 @@
+//! A press outside any text field hands the spoken task to the user's agent:
+//! routing the press, then running the task and showing it in the capsule.
+
+use crate::agents::catalog::AgentEntry;
+use crate::agents::detect::{AgentStatus, Launchable};
+use crate::agents::view;
+use crate::models::{AgentPhase, AgentRecord, AgentView, HistoryItem, OverlayPayload, OverlayState, RecordStatus};
+use crate::overlay::{hide_overlay, show_overlay};
+pub use crate::platform::{FocusKind, SceneInfo};
+use crate::platform::HotkeyControl;
+use crate::state::SharedState;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const BUSY_MESSAGE: &str = "上一个任务还在进行";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressRoute {
+    Rewrite,
+    Agent,
+    Dictate,
+    /// The agent still works on the last task and this press is outside a text field.
+    Busy,
+}
+
+pub fn route_press(has_selection: bool, scene: FocusKind, agent_ready: bool, agent_busy: bool) -> PressRoute {
+    if has_selection {
+        PressRoute::Rewrite
+    } else if scene == FocusKind::NotEditable && agent_ready {
+        if agent_busy {
+            PressRoute::Busy
+        } else {
+            PressRoute::Agent
+        }
+    } else {
+        PressRoute::Dictate
+    }
+}
+
+/// What a press routed to the agent carries until the instruction is ready.
+#[derive(Debug, Clone)]
+pub struct AgentJob {
+    pub entry: AgentEntry,
+    pub launch: Launchable,
+    pub scene: SceneInfo,
+    pub cwd: PathBuf,
+}
+
+/// Agent tasks are not dictation: they don't count toward the typing stats.
+pub fn counts_in_stats(item: &HistoryItem) -> bool {
+    item.agent.is_none()
+}
+
+pub fn outcome_of(phase: AgentPhase) -> &'static str {
+    match phase {
+        AgentPhase::Done => "done",
+        AgentPhase::Cancelled => "cancelled",
+        _ => "failed",
+    }
+}
+
+/// The default agent, when agent mode is on and it was last seen ready.
+/// Uses what the last detection found; never probes at the press.
+pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable)> {
+    let id = {
+        let cfg = state.config.lock().unwrap();
+        if !cfg.agent_mode {
+            return None;
+        }
+        cfg.default_agent.clone()?
+    };
+    let slots = state.agents.lock().unwrap();
+    let slot = slots.iter().find(|s| s.entry.id == id && s.detected.status == AgentStatus::Ready)?;
+    Some((slot.entry.clone(), slot.detected.launch.clone()?))
+}
+
+/// For a press with no selection: decides whether it goes to the agent.
+/// `Err` means nothing should be recorded (the agent is busy; the user was told).
+pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), String> {
+    *state.agent_job.lock().unwrap() = None;
+    let Some((entry, launch)) = ready_agent(state) else {
+        state.agent_panel.store(false, Ordering::SeqCst);
+        return Ok(());
+    };
+    let scene = crate::platform::read_scene();
+    match route_press(false, scene.kind, true, state.agent.is_busy()) {
+        PressRoute::Busy => {
+            // The panel already shows the running task; otherwise say so briefly.
+            if !state.agent_panel.load(Ordering::SeqCst) {
+                show_busy(app, state);
+            }
+            Err(BUSY_MESSAGE.to_string())
+        }
+        PressRoute::Agent => {
+            let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("C:\\"));
+            let cwd = view::task_cwd(&scene, &home);
+            crate::hotkey::log_hotkey(state, &format!("press goes to agent {} in {}", entry.id, cwd.display()));
+            state.agent.prewarm(&entry, launch.clone(), cwd.clone());
+            state.agent_panel.store(false, Ordering::SeqCst);
+            *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd });
+            Ok(())
+        }
+        _ => {
+            state.agent_panel.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+}
+
+fn show_busy(app: &AppHandle, state: &Arc<SharedState>) {
+    let gen = show_overlay(
+        app,
+        state,
+        OverlayPayload { state: OverlayState::Silent, error: Some(BUSY_MESSAGE.to_string()), ..Default::default() },
+        false,
+    );
+    let (app, state) = (app.clone(), state.clone());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(2200)).await;
+        if state.overlay_gen.load(Ordering::SeqCst) == gen {
+            hide_overlay(&app, &state);
+        }
+    });
+}
+
+fn push_view(app: &AppHandle, state: &Arc<SharedState>, v: &AgentView) {
+    if state.agent_panel.load(Ordering::SeqCst) {
+        show_overlay(
+            app,
+            state,
+            OverlayPayload { state: OverlayState::Agent, agent: Some(v.clone()), ..Default::default() },
+            true,
+        );
+    }
+}
+
+/// Sends the polished instruction to the agent; the capsule becomes its panel.
+/// `item` is saved to history when the task ends, with the agent's reply.
+pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJob, instruction: String, mut item: HistoryItem) {
+    state.agent_panel.store(true, Ordering::SeqCst);
+    state.hotkey_ctrl.set_active(true);
+    let (app, state) = (app.clone(), state.clone());
+    tauri::async_runtime::spawn(async move {
+        let prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref());
+        let (app_v, state_v) = (app.clone(), state.clone());
+        let v = state
+            .agent
+            .run(&job.entry, job.launch, job.cwd.clone(), prompt, &instruction, move |v| push_view(&app_v, &state_v, v))
+            .await;
+        crate::hotkey::log_hotkey(&state, &format!("agent task ended: {:?}", v.phase));
+        item.polished_text = v.text.trim().to_string();
+        item.agent = Some(AgentRecord {
+            agent_id: job.entry.id.clone(),
+            agent_name: job.entry.name.clone(),
+            cwd: job.cwd.display().to_string(),
+            outcome: outcome_of(v.phase).to_string(),
+        });
+        if v.phase == AgentPhase::Failed {
+            item.status = RecordStatus::Failed;
+            item.error_message = v.error.clone();
+        }
+        let retention = state.config.lock().unwrap().history_retention_days;
+        {
+            let mut history = state.history.lock().unwrap();
+            history.insert(0, item);
+            for audio in crate::storage::prune_history_by_retention(&mut history, retention, chrono::Utc::now()) {
+                state.storage.delete_recording(&audio);
+            }
+            let _ = state.storage.save_history(&history);
+        }
+        let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
+    });
+}
+
+/// Hides the panel. A task still running goes on and lands in history.
+pub(crate) fn close_panel(app: &AppHandle, state: &Arc<SharedState>) {
+    if state.agent_panel.swap(false, Ordering::SeqCst) {
+        if !state.is_recording.load(Ordering::SeqCst) && !state.is_processing.load(Ordering::SeqCst) {
+            state.hotkey_ctrl.set_active(false);
+        }
+        hide_overlay(app, state);
+    }
+}
+
+/// Esc while the panel is up: stop the task, or close the panel once it ended.
+/// `false` when the panel is not up (Esc means what it always meant).
+pub(crate) fn on_escape(app: &AppHandle, state: &Arc<SharedState>) -> bool {
+    if !state.agent_panel.load(Ordering::SeqCst) || state.is_recording.load(Ordering::SeqCst) {
+        return false;
+    }
+    if state.agent.is_busy() {
+        state.agent.cancel();
+    } else {
+        close_panel(app, state);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_press_table() {
+        use FocusKind::*;
+        // A selection is always a rewrite.
+        assert_eq!(route_press(true, NotEditable, true, false), PressRoute::Rewrite);
+        assert_eq!(route_press(true, NotEditable, true, true), PressRoute::Rewrite);
+        // Outside a text field with a ready agent.
+        assert_eq!(route_press(false, NotEditable, true, false), PressRoute::Agent);
+        // ...while it still works on the last task: no recording.
+        assert_eq!(route_press(false, NotEditable, true, true), PressRoute::Busy);
+        // In a text field dictation works even while the agent is busy.
+        assert_eq!(route_press(false, Editable, true, true), PressRoute::Dictate);
+        // Not sure where we are: dictate.
+        assert_eq!(route_press(false, Unknown, true, false), PressRoute::Dictate);
+        // Agent mode off or not ready: dictate everywhere.
+        assert_eq!(route_press(false, NotEditable, false, false), PressRoute::Dictate);
+        assert_eq!(route_press(false, NotEditable, false, true), PressRoute::Dictate);
+    }
+
+    #[test]
+    fn agent_items_are_not_counted_in_stats() {
+        use crate::models::{HistoryItem, PolishStyle, ProviderId, RecordStatus};
+        let mut item = HistoryItem {
+            id: "1".into(),
+            created_at: String::new(),
+            duration_ms: 1000,
+            provider: ProviderId::Siliconflow,
+            style: PolishStyle::Natural,
+            raw_text: "整理桌面".into(),
+            polished_text: String::new(),
+            status: RecordStatus::Success,
+            audio_file: None,
+            error_message: None,
+            app_exe: None,
+            app_name: None,
+            style_name: None,
+            rewrite_source: None,
+            agent: None,
+        };
+        assert!(counts_in_stats(&item));
+        item.agent = Some(AgentRecord {
+            agent_id: "claude".into(),
+            agent_name: "Claude Code".into(),
+            cwd: "C:\\".into(),
+            outcome: "done".into(),
+        });
+        assert!(!counts_in_stats(&item));
+    }
+
+    #[test]
+    fn outcome_maps_phase() {
+        assert_eq!(outcome_of(AgentPhase::Done), "done");
+        assert_eq!(outcome_of(AgentPhase::Cancelled), "cancelled");
+        assert_eq!(outcome_of(AgentPhase::Failed), "failed");
+        assert_eq!(outcome_of(AgentPhase::Working), "failed");
+    }
+}
