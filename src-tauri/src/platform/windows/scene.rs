@@ -2,7 +2,7 @@
 //! File Explorer or on the desktop, the folder shown and the selected files
 //! (Shell COM). Read on its own COM thread with a time limit, like the selection.
 
-use super::super::scene_logic::{classify, FocusFacts, FocusKind, SceneInfo};
+use super::super::scene_logic::{classify, pick_front_tab, FocusFacts, FocusKind, SceneInfo};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -114,22 +114,35 @@ fn focus_facts(window_class: String) -> Option<FocusFacts> {
 fn explorer_view(hwnd: HWND, desktop: bool) -> Option<(PathBuf, Vec<PathBuf>)> {
     unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
-        let browser_app: IWebBrowserApp = if desktop {
+        let top_browser = |app: &IWebBrowserApp| -> Option<IShellBrowser> {
+            let sp: IServiceProvider = app.cast().ok()?;
+            sp.QueryService(&SID_STopLevelBrowser).ok()
+        };
+        let browser: IShellBrowser = if desktop {
             let empty = VARIANT::default();
             let mut found = 0i32;
             let disp = windows
                 .FindWindowSW(&VARIANT::from(0i32), &empty, SWC_DESKTOP, &mut found, SWFO_NEEDDISPATCH)
                 .ok()?;
-            disp.cast().ok()?
+            top_browser(&disp.cast().ok()?)?
         } else {
+            // Tabs of one Explorer window share its HWND (and the tab views cannot be
+            // asked for their own windows from here); the title names the tab in front.
             let count = windows.Count().ok()?;
-            (0..count).find_map(|i| {
-                let app: IWebBrowserApp = windows.Item(&VARIANT::from(i)).ok()?.cast().ok()?;
-                (app.HWND().ok()?.0 as isize == hwnd.0 as isize).then_some(app)
-            })?
+            let tabs: Vec<(IShellBrowser, String)> = (0..count)
+                .filter_map(|i| {
+                    let app: IWebBrowserApp = windows.Item(&VARIANT::from(i)).ok()?.cast().ok()?;
+                    if app.HWND().ok()?.0 as isize != hwnd.0 as isize {
+                        return None;
+                    }
+                    let name = app.LocationName().map(|s| s.to_string()).unwrap_or_default();
+                    Some((top_browser(&app)?, name))
+                })
+                .collect();
+            let mut title = [0u16; 512];
+            let n = GetWindowTextW(hwnd, &mut title);
+            pick_front_tab(tabs, &String::from_utf16_lossy(&title[..n.max(0) as usize]))?
         };
-        let sp: IServiceProvider = browser_app.cast().ok()?;
-        let browser: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser).ok()?;
         let view: IFolderView = browser.QueryActiveShellView().ok()?.cast().ok()?;
         let folder: IShellItem = view.GetFolder().ok()?;
         let folder = path_of(&folder)?;
@@ -158,6 +171,36 @@ fn path_of(item: &IShellItem) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lists every open Explorer window's tabs and the folder the press would use.
+    /// Run: cargo test live_explorer_tabs -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_explorer_tabs() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).unwrap();
+            let mut hwnds = Vec::new();
+            for i in 0..windows.Count().unwrap() {
+                let Ok(d) = windows.Item(&VARIANT::from(i)) else { continue };
+                let app: IWebBrowserApp = d.cast().unwrap();
+                let h = app.HWND().unwrap().0 as isize;
+                println!("tab in {h:#x}: {}", app.LocationName().map(|s| s.to_string()).unwrap_or_default());
+                if !hwnds.contains(&h) {
+                    hwnds.push(h);
+                }
+            }
+            for h in hwnds {
+                let mut title = [0u16; 512];
+                let n = GetWindowTextW(HWND(h as _), &mut title);
+                println!(
+                    "window {h:#x} \"{}\" -> {:?}",
+                    String::from_utf16_lossy(&title[..n as usize]),
+                    explorer_view(HWND(h as _), false).map(|v| v.0)
+                );
+            }
+        }
+    }
 
     /// Opens Explorer on a temp folder and reads the scene the way the hotkey does.
     /// Run: cargo test live_scene_explorer -- --ignored --nocapture
