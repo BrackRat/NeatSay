@@ -9,6 +9,7 @@ pub(crate) mod install;
 mod overlay;
 mod secrets;
 mod scene;
+mod screen;
 mod selection;
 mod system;
 mod update;
@@ -157,6 +158,15 @@ impl super::AgentHost for super::Windows {
     }
     fn adopt_child(child: &tokio::process::Child) -> Result<(), String> {
         agent_host::adopt_child(child)
+    }
+}
+
+impl super::Pointer for super::Windows {
+    fn cursor_pos() -> Option<(i32, i32)> {
+        screen::cursor_pos()
+    }
+    fn capture_monitor_at(x: i32, y: i32) -> Option<super::ScreenShot> {
+        screen::capture_monitor_at(x, y)
     }
 }
 

@@ -166,6 +166,15 @@ impl super::AgentHost for MacOs {
 }
 
 // The scene is never known: every press is treated as being in a text field.
+impl super::Pointer for MacOs {
+    fn cursor_pos() -> Option<(i32, i32)> {
+        None
+    }
+    fn capture_monitor_at(_x: i32, _y: i32) -> Option<super::ScreenShot> {
+        None
+    }
+}
+
 impl super::Scene for MacOs {
     fn read_scene() -> super::SceneInfo {
         super::SceneInfo::default()
