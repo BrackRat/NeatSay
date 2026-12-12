@@ -50,6 +50,11 @@ export const {
   getReleaseNotes,
   ackWhatsNew,
   openUrl,
+  listAgents,
+  prepareAgentAdapter,
+  removeAgentAdapter,
+  clearAgentAdapters,
+  agentAdaptersSize,
 } = api;
 
 /** Mock icon for the overlay's browser dev loop. */

@@ -9,3 +9,4 @@ pub const RECORDING_STATE: &str = "recording-state";
 pub const TOAST_WARNING: &str = "toast-warning";
 pub const NAVIGATE: &str = "navigate";
 pub const UPDATE_STATUS: &str = "update-status";
+pub const AGENT_PREPARE_LOG: &str = "agent-prepare-log";
