@@ -186,10 +186,20 @@ export interface OverlayPayload {
   app_icon?: string | null;
   /** Set when this dictation rewrites the text selected in the target app. */
   rewrite?: RewriteInfo | null;
-  /** While listening: the agent this press hands the task to. */
+  /** While listening or polishing: the agent this press hands the task to. */
   agent_target?: string | null;
   /** In the agent state: what the panel shows. */
   agent?: AgentView | null;
+}
+
+/** Mirrors `commands::overlay::OverlayRegion`: a rect in CSS px of a `vw` x `vh` page. */
+export interface OverlayRegion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vw: number;
+  vh: number;
 }
 
 export type AgentPhase = "starting" | "thinking" | "working" | "waiting" | "done" | "failed" | "cancelled";

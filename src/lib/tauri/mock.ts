@@ -16,6 +16,7 @@ import type {
   ProviderId,
   Release,
   UpdateStatus,
+  OverlayRegion,
 } from "../types.ts";
 
 /** A listener's unsubscribe function (same shape as Tauri's UnlistenFn). */
@@ -644,6 +645,6 @@ export async function agentCancel(): Promise<void> {}
 
 export async function agentClose(): Promise<void> {}
 
-export async function setAgentPanelHeight(_height: number): Promise<void> {}
+export async function setOverlayRegion(_region: OverlayRegion | null): Promise<void> {}
 
 export async function revealFile(_url: string): Promise<void> {}

@@ -106,8 +106,8 @@ export function useDevCapsuleLoop(
       { id: "once", label: "允许", kind: "allow_once" }, { id: "always", label: "总是允许", kind: "allow_always" }, { id: "no", label: "拒绝", kind: "reject_once" }] };
     const agentSteps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
-      [{ ...base, state: "listening", agent_target: "Claude Code" }, 3200],
-      [{ ...base, state: "polishing" }, 1200],
+      [{ ...base, state: "listening", caption: true, agent_target: "Claude Code" }, 3200],
+      [{ ...base, state: "polishing", caption: true, agent_target: "Claude Code" }, 1200],
       agentAt({ phase: "starting" }, 900),
       agentAt({ phase: "thinking", entries: [thought] }, 1400),
       agentAt({ entries: [thought, intro, ls("in_progress")], text: intro.text }, 1100),
@@ -115,6 +115,7 @@ export function useDevCapsuleLoop(
       agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("in_progress")], plan: plan(1) }, 1600),
       agentAt({ phase: "waiting", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("pending")], plan: plan(3), permission }, 3000),
       agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("in_progress")], plan: plan(3) }, 900),
+      agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), { type: "text", text: summary.slice(0, Math.floor(summary.length / 3)) }], plan: plan(4) }, 450),
       agentAt({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }, 4200),
       [{ ...base, state: "hidden" }, 900],
       agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
@@ -125,7 +126,12 @@ export function useDevCapsuleLoop(
       [600, "改得", 0], [1000, "改得正式", 0], [1400, "改得正式一点", 0], [1900, "改得正式一点，", 99],
       [2500, "改得正式一点，适合", 7], [2900, "改得正式一点，适合发到群里", 7], [3600, "改得正式一点，适合发到群里。", 99],
     ];
-    const live = rewrite ? instruction : stream;
+    // The spoken task, as recognised while the agent capsule listens.
+    const task: [number, string, number][] = [
+      [500, "把这里的", 0], [900, "把这里的 PNG 图片", 0], [1400, "把这里的 PNG 图片都转成", 0],
+      [1900, "把这里的 PNG 图片都转成 JPG 格式", 0], [2400, "把这里的 PNG 图片都转成 JPG 格式。", 99],
+    ];
+    const live = agentMode ? task : rewrite ? instruction : stream;
     let i = 0;
     let timer = 0;
     let listenStart = 0;

@@ -534,9 +534,6 @@ pub struct OverlayPayload {
     /// In the Agent state: what the panel shows.
     #[serde(default)]
     pub agent: Option<AgentView>,
-    /// The panel's own height as it measured itself (CSS px); sizes the window.
-    #[serde(skip)]
-    pub panel_height: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -658,7 +655,6 @@ impl Default for OverlayPayload {
             rewrite: None,
             agent_target: None,
             agent: None,
-            panel_height: None,
         }
     }
 }

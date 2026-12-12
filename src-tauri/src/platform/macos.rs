@@ -81,6 +81,8 @@ impl Windowing for MacOs {
     fn hide_overlay_window(window: &WebviewWindow) {
         let _ = window.hide();
     }
+
+    fn set_overlay_region(_window: &WebviewWindow, _region: Option<(i32, i32, i32, i32)>) {}
 }
 
 impl Autostart for MacOs {

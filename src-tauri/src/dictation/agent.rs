@@ -112,7 +112,6 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene
             // A new task replaces the last one's panel.
             state.agent_panel.store(false, Ordering::SeqCst);
             *state.agent_view.lock().unwrap() = None;
-            *state.agent_panel_px.lock().unwrap() = None;
             *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd });
             Ok(())
         }
@@ -127,7 +126,7 @@ pub(crate) fn after_busy_press(app: &AppHandle, state: &Arc<SharedState>) {
     let view = state.agent_view.lock().unwrap().clone();
     match view {
         Some(v) => {
-            show_overlay(app, state, panel_payload(state, &v), true);
+            show_overlay(app, state, panel_payload(&v), true);
         }
         None => show_busy(app, state),
     }
@@ -157,30 +156,11 @@ fn panel_visible(state: &SharedState) -> bool {
         && !state.is_processing.load(Ordering::SeqCst)
 }
 
-fn panel_payload(state: &SharedState, v: &AgentView) -> OverlayPayload {
+fn panel_payload(v: &AgentView) -> OverlayPayload {
     OverlayPayload {
         state: OverlayState::Agent,
         agent: Some(v.clone()),
-        panel_height: *state.agent_panel_px.lock().unwrap(),
         ..Default::default()
-    }
-}
-
-/// The panel measured itself: resize the window to fit when it changed.
-pub(crate) fn panel_measured(app: &AppHandle, state: &Arc<SharedState>, px: f64) {
-    {
-        let mut cur = state.agent_panel_px.lock().unwrap();
-        if cur.is_some_and(|c| (c - px).abs() < 1.0) {
-            return;
-        }
-        *cur = Some(px);
-    }
-    if !panel_visible(state) {
-        return;
-    }
-    let view = state.agent_view.lock().unwrap().clone();
-    if let Some(v) = view {
-        show_overlay(app, state, panel_payload(state, &v), true);
     }
 }
 
@@ -242,7 +222,7 @@ fn draw_panel(app: &AppHandle, state: &Arc<SharedState>) {
     LAST_PUSH_MS.store(crate::agents::runtime::now_ms(), Ordering::SeqCst);
     let view = state.agent_view.lock().unwrap().clone();
     if let (true, Some(v)) = (panel_visible(state), view) {
-        show_overlay(app, state, panel_payload(state, &v), true);
+        show_overlay(app, state, panel_payload(&v), true);
     }
     refresh_esc(state);
 }
@@ -252,7 +232,7 @@ pub(crate) fn panel_to_restore(state: &SharedState) -> Option<OverlayPayload> {
     if !panel_visible(state) {
         return None;
     }
-    state.agent_view.lock().unwrap().as_ref().map(|v| panel_payload(state, v))
+    state.agent_view.lock().unwrap().as_ref().map(|v| panel_payload(v))
 }
 
 /// Sends the polished instruction to the agent; the capsule becomes its panel.

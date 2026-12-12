@@ -3,7 +3,7 @@
 use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    CreateRectRgn, SetWindowRgn, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow,
@@ -106,6 +106,9 @@ pub fn apply_overlay_style_and_position(
         let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
         if !need_resize {
             flags |= SWP_NOSIZE;
+        } else {
+            // The page measured its region for the old size; it reports a new one.
+            SetWindowRgn(hwnd, std::ptr::null_mut(), 0);
         }
         if !have_work_area {
             flags |= SWP_NOMOVE;
@@ -125,6 +128,27 @@ pub fn apply_overlay_style_and_position(
             flags,
         );
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+pub fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = raw_hwnd.0 as HWND;
+    unsafe {
+        match region {
+            // The system owns the region once it is set.
+            Some((x, y, w, h)) => {
+                let rgn = CreateRectRgn(x, y, x + w, y + h);
+                if !rgn.is_null() {
+                    SetWindowRgn(hwnd, rgn, 1);
+                }
+            }
+            None => {
+                SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
+            }
+        }
     }
 }
 

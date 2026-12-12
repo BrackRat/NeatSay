@@ -22,12 +22,12 @@ import {
   copyText,
   openUrl,
   revealFile,
-  setAgentPanelHeight,
 } from "@/lib/tauri";
 import { fileUrl, formatElapsed, isFinished, phaseLabel, toolGlyph } from "@/lib/agentPanel";
 import { parseBlocks, parseInline, type Block } from "@/lib/agentMarkdown";
 import { basename, groupTimeline, toolLabel, toolSummary } from "@/lib/agentTimeline";
 import { lineDiff } from "@/lib/lineDiff";
+import { CALM, GLIDE, MORPH, lerp, revealStep, safeCut, settle, smoothstep, stepSpring, type Spring } from "@/lib/motion";
 import type { AgentToolView, AgentView } from "@/lib/types";
 import { ACC, ERR, INK } from "./capsuleParts";
 
@@ -39,8 +39,11 @@ const LINE = "rgba(255,255,255,.06)";
 const BTN = "inline-flex h-7 items-center rounded-md px-2.5 text-[11.5px] font-medium transition-colors";
 const BTN_QUIET = `${BTN} bg-[#1F1F23] text-[#E8E8E6] hover:bg-[#2A2A2F]`;
 const BTN_ACCENT = `${BTN} bg-[#FF6A2B] text-[#111113] hover:bg-[#FF7D45]`;
-/** Tallest the panel grows (CSS px); past it the timeline scrolls. Matches the window limit. */
+/** Tallest the panel grows (CSS px); past it the timeline scrolls. */
 const PANEL_MAX = 584;
+const PANEL_W = 480;
+/** Room the window keeps below the panel and above it. */
+const PANEL_GAP = 56;
 
 const KIND_ICON: Record<string, Icon> = {
   execute: TerminalWindow,
@@ -496,55 +499,278 @@ function useElapsed(key: string, running: boolean): number {
   return Math.max(0, (running ? now : (frozen.current ?? now)) - start.current.at);
 }
 
+/** Streamed text, shown at an even pace instead of in bursts as chunks arrive. */
+function LiveText({ text }: { text: string }) {
+  const shownRef = React.useRef(text.length);
+  const [shown, setShown] = React.useState(text.length);
+  React.useEffect(() => {
+    if (shownRef.current > text.length) shownRef.current = text.length;
+    if (shownRef.current === text.length) {
+      setShown(text.length);
+      return;
+    }
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const n = revealStep(shownRef.current, text.length, (now - last) / 1000);
+      last = now;
+      shownRef.current = n;
+      setShown(n);
+      if (n < text.length) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [text]);
+  const visible = safeCut(text, shown);
+  const blocks = React.useMemo(() => parseBlocks(visible.trim()), [visible]);
+  return <Markdown blocks={blocks} />;
+}
+
+/** Where the capsule and its caption were when the panel took over (viewport px). */
+export type Handoff = { capsule: DOMRect; caption: DOMRect | null; captionNode: HTMLElement | null };
+/** A viewport rect the panel needs room for (CSS px). */
+export type Reserve = { l: number; t: number; r: number; b: number };
+
+type Motion = {
+  h: Spring;
+  w: Spring;
+  s: Spring;
+  g: Spring;
+  w0: number;
+  morph: boolean;
+  ghost: DOMRect | null;
+  syncScroll: boolean;
+  written: number;
+  last: number;
+  raf: number;
+  reserve: string;
+};
+
 /** The capsule while an agent works on a spoken task. */
-export function AgentPanel({ view, visible }: { view: AgentView; visible: boolean }) {
+export function AgentPanel({
+  view,
+  visible,
+  takeHandoff,
+  onReserve,
+}: {
+  view: AgentView;
+  visible: boolean;
+  /** The capsule's last place, once, if the panel is taking over from it. */
+  takeHandoff?: () => Handoff | null;
+  onReserve?: (r: Reserve | null) => void;
+}) {
   const finished = isFinished(view.phase);
   const running = !finished;
   const [copied, setCopied] = React.useState(false);
+  const [entered, setEntered] = React.useState(false);
   const panelRef = React.useRef<HTMLDivElement>(null);
+  const headRef = React.useRef<HTMLDivElement>(null);
+  const footRef = React.useRef<HTMLDivElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const bubbleRef = React.useRef<HTMLDivElement>(null);
+  const ghostRef = React.useRef<HTMLDivElement>(null);
   const stickRef = React.useRef(true);
+  const handoffRef = React.useRef<Handoff | null | undefined>(undefined);
+  const motion = React.useRef<Motion>({
+    h: { x: 0, v: 0 },
+    w: { x: PANEL_W, v: 0 },
+    s: { x: 0, v: 0 },
+    g: { x: 100, v: 0 },
+    w0: PANEL_W,
+    morph: false,
+    ghost: null,
+    syncScroll: true,
+    written: 0,
+    last: 0,
+    raf: 0,
+    reserve: "",
+  });
   const items = React.useMemo(() => groupTimeline(view.entries), [view.entries]);
-  const blocksCache = React.useRef(new Map<string, Block[]>());
   const ask = view.permission;
   const elapsed = useElapsed(`${view.agent_id}\u0000${view.instruction}`, running);
+  const onReserveRef = React.useRef(onReserve);
+  onReserveRef.current = onReserve;
 
-  const blocksOf = (text: string) => {
-    let b = blocksCache.current.get(text);
-    if (!b) {
-      b = parseBlocks(text.trim());
-      blocksCache.current.set(text, b);
-      if (blocksCache.current.size > 200) blocksCache.current.clear();
-    }
-    return b;
-  };
-
-  // The window fits the panel: report its height whenever it changes.
-  React.useLayoutEffect(() => {
-    const el = panelRef.current;
-    if (!el) return;
-    let last = 0;
-    const report = () => {
-      const h = Math.ceil(el.offsetHeight);
-      if (h !== last) {
-        last = h;
-        void setAgentPanelHeight(h);
-      }
-    };
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    return () => ro.disconnect();
+  /** How tall the panel wants to be, and the parts that size it. */
+  const measure = React.useCallback(() => {
+    const chrome = (headRef.current?.offsetHeight ?? 0) + (footRef.current?.offsetHeight ?? 0);
+    const content = contentRef.current?.offsetHeight ?? 0;
+    const max = Math.max(160, Math.min(PANEL_MAX, window.innerHeight - PANEL_GAP));
+    return { h: Math.min(chrome + content, max), chrome, content };
   }, []);
 
-  // Follow the timeline as it grows, unless the user scrolled up to read.
+  // One frame loop drives the panel: its size, the timeline's scroll, the handoff.
+  // Nothing here waits on the window, so text and size move together.
+  const tick = React.useCallback(
+    (now: number) => {
+      const m = motion.current;
+      const el = panelRef.current;
+      if (!el) {
+        m.raf = 0;
+        return;
+      }
+      const dt = (now - m.last) / 1000;
+      m.last = now;
+      const t = measure();
+      m.h = stepSpring(m.h, t.h, dt, m.morph ? MORPH : CALM);
+      m.w = stepSpring(m.w, PANEL_W, dt, MORPH);
+      el.style.height = `${m.h.x}px`;
+      el.style.width = `${m.w.x}px`;
+      el.style.borderRadius = `${lerp(12, 16, smoothstep(m.w0, PANEL_W, m.w.x))}px`;
+
+      // Follow the timeline as it grows, unless the user scrolled up to read.
+      const sc = scrollRef.current;
+      let scrollTarget = 0;
+      if (sc && stickRef.current) {
+        scrollTarget = Math.max(0, t.content - (t.h - t.chrome));
+        if (m.syncScroll) {
+          m.s = { x: sc.scrollTop, v: 0 };
+          m.syncScroll = false;
+        }
+        m.s = stepSpring(m.s, scrollTarget, dt, CALM);
+        sc.scrollTop = m.s.x;
+        m.written = sc.scrollTop;
+      }
+
+      // The spoken text glides from above the capsule into its bubble.
+      const ghost = ghostRef.current;
+      const bubble = bubbleRef.current;
+      if (m.ghost && ghost && bubble) {
+        // In percent: the spring's rest threshold is sized for pixels.
+        m.g = stepSpring(m.g, 100, dt, GLIDE);
+        const from = m.ghost;
+        const to = bubble.getBoundingClientRect();
+        const p = Math.min(1, m.g.x / 100);
+        const k = lerp(1, to.width / from.width, p);
+        ghost.style.transform = `translate(${lerp(from.left, to.left, p)}px, ${lerp(from.top, to.top, p)}px) scale(${k})`;
+        ghost.style.opacity = String(1 - smoothstep(0.6, 1, p));
+        bubble.style.opacity = String(smoothstep(0.55, 0.95, p));
+        if (settle(m.g, 100)) {
+          m.ghost = null;
+          ghost.style.display = "none";
+          ghost.replaceChildren();
+          bubble.style.opacity = "";
+        }
+      }
+
+      const r = el.getBoundingClientRect();
+      const cx = (r.left + r.right) / 2;
+      const room: Reserve = {
+        l: cx - PANEL_W / 2,
+        r: cx + PANEL_W / 2,
+        t: r.bottom - Math.max(t.h, m.h.x),
+        b: r.bottom,
+      };
+      if (m.ghost) {
+        room.t = Math.min(room.t, m.ghost.top);
+        room.l = Math.min(room.l, m.ghost.left);
+        room.r = Math.max(room.r, m.ghost.right);
+      }
+      const key = [room.l, room.t, room.r, room.b].map((v) => Math.round(v / 4)).join();
+      if (key !== m.reserve) {
+        m.reserve = key;
+        onReserveRef.current?.(room);
+      }
+
+      const rest =
+        settle(m.h, t.h) && settle(m.w, PANEL_W) && !m.ghost && (!sc || !stickRef.current || settle(m.s, scrollTarget));
+      if (rest) {
+        m.morph = false;
+        m.raf = 0;
+      } else {
+        m.raf = requestAnimationFrame(tick);
+      }
+    },
+    [measure],
+  );
+
+  const kick = React.useCallback(() => {
+    const m = motion.current;
+    if (m.raf) return;
+    m.last = performance.now();
+    m.raf = requestAnimationFrame(tick);
+  }, [tick]);
+
+  // First frame: grow out of the capsule when taking over from it, else rise in.
   React.useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [view.entries, view.plan, view.error, view.phase, ask]);
+    const m = motion.current;
+    const el = panelRef.current;
+    if (!el) return;
+    const t = measure();
+    // Taken once: the effect may run again (React's dev checks) and must see the same start.
+    if (handoffRef.current === undefined) handoffRef.current = takeHandoff?.() ?? null;
+    const from = handoffRef.current;
+    if (from && from.capsule.width > 0) {
+      m.w = { x: Math.min(from.capsule.width, PANEL_W), v: 0 };
+      m.w0 = m.w.x;
+      m.h = { x: from.capsule.height, v: 0 };
+      m.morph = true;
+      const ghost = ghostRef.current;
+      if (from.caption && from.captionNode && ghost && bubbleRef.current) {
+        m.ghost = from.caption;
+        m.g = { x: 0, v: 0 };
+        const node = from.captionNode;
+        node.classList.remove("hidden");
+        node.style.transition = "none";
+        node.style.width = `${from.caption.width}px`;
+        node.style.height = `${from.caption.height}px`;
+        node.querySelectorAll(".ns-cap-g").forEach((g) => g.classList.add("snap"));
+        ghost.replaceChildren(node);
+        ghost.style.display = "block";
+        ghost.style.transform = `translate(${from.caption.left}px, ${from.caption.top}px)`;
+        bubbleRef.current.style.opacity = "0";
+      }
+      el.style.height = `${m.h.x}px`;
+      el.style.width = `${m.w.x}px`;
+      el.style.borderRadius = "12px";
+      requestAnimationFrame(() => setEntered(true));
+    } else {
+      m.h = { x: t.h, v: 0 };
+      m.w = { x: PANEL_W, v: 0 };
+      el.style.height = `${t.h}px`;
+      el.style.width = `${PANEL_W}px`;
+      el.style.borderRadius = "16px";
+      setEntered(true);
+      el.animate(
+        [
+          { opacity: 0, transform: "translateY(10px) scale(.97)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 420, easing: "cubic-bezier(.16,1,.3,1)" },
+      );
+    }
+    kick();
+    const ro = new ResizeObserver(kick);
+    for (const r of [headRef, footRef, contentRef]) if (r.current) ro.observe(r.current);
+    const onResize = () => kick();
+    window.addEventListener("resize", onResize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", onResize);
+      cancelAnimationFrame(m.raf);
+      m.raf = 0;
+      onReserveRef.current?.(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  React.useLayoutEffect(kick, [view, kick]);
+
   const onScroll = () => {
     const el = scrollRef.current;
-    if (el) stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+    if (!el) return;
+    const m = motion.current;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 8) {
+      if (!stickRef.current) {
+        stickRef.current = true;
+        m.syncScroll = true;
+        kick();
+      }
+    } else if (el.scrollTop < m.written - 2) {
+      // Scrolled up by the user (the loop only ever moves it toward the end).
+      stickRef.current = false;
+    }
   };
 
   const copy = async () => {
@@ -560,155 +786,178 @@ export function AgentPanel({ view, visible }: { view: AgentView; visible: boolea
   const lampColor = view.phase === "failed" ? ERR : view.phase === "waiting" ? ACC : running ? INK : FAINT;
 
   return (
-    <div
-      ref={panelRef}
-      className="flex w-[480px] max-w-[calc(100vw-24px)] min-h-0 flex-col overflow-hidden rounded-[16px] text-[12.5px]"
-      style={{
-        maxHeight: PANEL_MAX,
-        background: BG,
-        color: INK,
-        boxShadow: "0 0 0 1px rgba(255,255,255,.07), 0 10px 22px -10px rgba(0,0,0,.55)",
-        opacity: visible ? 1 : 0,
-        transform: visible ? "translateY(0) scale(1)" : "translateY(10px) scale(.97)",
-        transformOrigin: "50% 100%",
-        transition: visible
-          ? "opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1)"
-          : "opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)",
-        pointerEvents: visible ? undefined : "none",
-      }}
-    >
-      <div className="flex h-11 shrink-0 items-center gap-2.5 pr-2.5 pl-4" style={{ borderBottom: `1px solid ${LINE}` }}>
-        <span
-          className="block h-2 w-2 shrink-0 rounded-[2px]"
+    <>
+      <div
+        ref={panelRef}
+        data-ns-panel
+        className="relative flex shrink-0 justify-center overflow-hidden text-[12.5px]"
+        style={{
+          background: BG,
+          color: INK,
+          boxShadow: "0 0 0 1px rgba(255,255,255,.07), 0 10px 22px -10px rgba(0,0,0,.55)",
+          opacity: visible ? 1 : 0,
+          transform: visible ? "translateY(0) scale(1)" : "translateY(10px) scale(.97)",
+          transformOrigin: "50% 100%",
+          transition: visible
+            ? "opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1)"
+            : "opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)",
+          pointerEvents: visible ? undefined : "none",
+        }}
+      >
+        <div
+          className="flex h-full shrink-0 flex-col"
           style={{
-            background: lampColor,
-            animation: running && view.phase !== "waiting" ? "ns-breathe 1.6s ease-in-out infinite" : undefined,
-            transition: "background-color .2s",
+            width: PANEL_W,
+            opacity: entered ? 1 : 0,
+            transition: "opacity .26s cubic-bezier(.16,1,.3,1) .06s",
           }}
-        />
-        <span className="truncate text-[13px] font-medium">{view.agent_name}</span>
-        <span style={{ color: view.phase === "failed" ? ERR : MUTED }} className="shrink-0">
-          {phaseLabel(view.phase)}
-        </span>
-        <span className="shrink-0 tabular-nums" style={{ color: FAINT }}>
-          {formatElapsed(elapsed)}
-        </span>
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => void agentClose()}
-          aria-label="关闭"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6E6E74] transition-colors hover:bg-[#222226] hover:text-[#F2F2F0]"
         >
-          <X size={13} />
-        </button>
-      </div>
-
-      <div ref={scrollRef} onScroll={onScroll} className="ns-agent-scroll min-h-0 flex-1 overflow-y-auto px-4">
-        {view.plan.length > 0 ? <Plan plan={view.plan} /> : null}
-        <div className="flex justify-end pt-3 pb-1">
-          <div
-            className="max-w-[85%] rounded-[14px] rounded-br-[5px] px-3 py-[7px] text-[13px] leading-[20px] whitespace-pre-wrap select-text"
-            style={{ background: "#1F1F23", color: "#E8E8E6" }}
-          >
-            {view.instruction}
-          </div>
-        </div>
-        {view.dropped > 0 ? (
-          <div className="pt-2 text-center text-[11px]" style={{ color: FAINT }}>
-            更早的 {view.dropped} 步已省略
-          </div>
-        ) : null}
-        <div className="-mx-1 space-y-2 pt-2 pb-3">
-          {items.map((it, idx) => {
-            const isLast = idx === items.length - 1;
-            switch (it.kind) {
-              case "text":
-                return (
-                  <div key={it.key} className="px-1 py-0.5">
-                    <Markdown blocks={blocksOf(it.text)} />
-                  </div>
-                );
-              case "thought":
-                return <Thought key={it.key} text={it.text} live={isLast && lastIsLiveThought} />;
-              case "image":
-                return (
-                  <img
-                    key={it.key}
-                    src={`data:${it.mime};base64,${it.data}`}
-                    alt=""
-                    className="ns-rise mx-1 max-h-56 max-w-[calc(100%-8px)] rounded-lg"
-                    style={{ boxShadow: `0 0 0 1px ${LINE}` }}
-                  />
-                );
-              default:
-                return <ToolGroup key={it.key} tools={it.tools} live={running && isLast} />;
-            }
-          })}
-          {showPulse ? (
-            <div className="flex h-[26px] items-center gap-2 px-1">
-              <span className="block h-1.5 w-1.5 rounded-full" style={{ background: MUTED, animation: "ns-breathe 1.6s ease-in-out infinite" }} />
-              <span className="ns-shimmer text-[12px]">{view.phase === "starting" ? "正在连接" : phaseLabel(view.phase)}</span>
-            </div>
-          ) : null}
-          {view.error ? (
-            <div
-              className="mx-1 rounded-lg px-3 py-2 text-[12px] leading-[18px]"
-              style={{ color: "#FFB0B0", background: "rgba(255,90,95,.08)", boxShadow: "inset 0 0 0 1px rgba(255,90,95,.18)" }}
-            >
-              {view.error}
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {ask ? (
-        <div className="shrink-0 px-3 pt-1 pb-3" style={{ borderTop: `1px solid ${LINE}` }}>
-          <pre
-            className="ns-agent-scroll mt-2 max-h-[104px] overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-[#E8E8E6] select-text"
-            style={{ background: RAISED, boxShadow: `inset 0 0 0 1px ${LINE}`, overflowWrap: "anywhere" }}
-          >
-            {ask.title}
-          </pre>
-          <div className="mt-2.5 flex items-center gap-1.5">
-            <button type="button" onClick={() => void agentCancel()} className={`${BTN} text-[#8A8A90] hover:text-[#F2F2F0]`}>
-              取消任务
-            </button>
+          <div ref={headRef} className="flex h-11 shrink-0 items-center gap-2.5 pr-2.5 pl-4" style={{ borderBottom: `1px solid ${LINE}` }}>
+            <span
+              className="block h-2 w-2 shrink-0 rounded-[2px]"
+              style={{
+                background: lampColor,
+                animation: running && view.phase !== "waiting" ? "ns-breathe 1.6s ease-in-out infinite" : undefined,
+                transition: "background-color .2s",
+              }}
+            />
+            <span className="truncate text-[13px] font-medium">{view.agent_name}</span>
+            <span style={{ color: view.phase === "failed" ? ERR : MUTED }} className="shrink-0">
+              {phaseLabel(view.phase)}
+            </span>
+            <span className="shrink-0 tabular-nums" style={{ color: FAINT }}>
+              {formatElapsed(elapsed)}
+            </span>
             <span className="flex-1" />
-            {[...ask.options]
-              .sort((a, b) => Number(a.kind.startsWith("allow")) - Number(b.kind.startsWith("allow")))
-              .map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  onClick={() => void agentAnswerPermission(ask.request_id, o.id)}
-                  className={o.kind === "allow_once" ? BTN_ACCENT : BTN_QUIET}
+            <button
+              type="button"
+              onClick={() => void agentClose()}
+              aria-label="关闭"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6E6E74] transition-colors hover:bg-[#222226] hover:text-[#F2F2F0]"
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          <div ref={scrollRef} onScroll={onScroll} className="ns-agent-scroll min-h-0 flex-1 overflow-y-auto px-4">
+            <div ref={contentRef}>
+              {view.plan.length > 0 ? <Plan plan={view.plan} /> : null}
+              <div className="flex justify-end pt-3 pb-1">
+                <div
+                  ref={bubbleRef}
+                  className="max-w-[85%] rounded-[14px] rounded-br-[5px] px-3 py-[7px] text-[13px] leading-[20px] whitespace-pre-wrap select-text"
+                  style={{ background: "#1F1F23", color: "#E8E8E6" }}
                 >
-                  {o.label}
-                </button>
-              ))}
+                  {view.instruction}
+                </div>
+              </div>
+              {view.dropped > 0 ? (
+                <div className="pt-2 text-center text-[11px]" style={{ color: FAINT }}>
+                  更早的 {view.dropped} 步已省略
+                </div>
+              ) : null}
+              <div className="-mx-1 space-y-2 pt-2 pb-3">
+                {items.map((it, idx) => {
+                  const isLast = idx === items.length - 1;
+                  switch (it.kind) {
+                    case "text":
+                      return (
+                        <div key={it.key} className="px-1 py-0.5">
+                          <LiveText text={it.text} />
+                        </div>
+                      );
+                    case "thought":
+                      return <Thought key={it.key} text={it.text} live={isLast && lastIsLiveThought} />;
+                    case "image":
+                      return (
+                        <img
+                          key={it.key}
+                          src={`data:${it.mime};base64,${it.data}`}
+                          alt=""
+                          onLoad={kick}
+                          className="ns-rise mx-1 max-h-56 max-w-[calc(100%-8px)] rounded-lg"
+                          style={{ boxShadow: `0 0 0 1px ${LINE}` }}
+                        />
+                      );
+                    default:
+                      return <ToolGroup key={it.key} tools={it.tools} live={running && isLast} />;
+                  }
+                })}
+                {showPulse ? (
+                  <div className="ns-rise flex h-[26px] items-center gap-2 px-1">
+                    <span className="block h-1.5 w-1.5 rounded-full" style={{ background: MUTED, animation: "ns-breathe 1.6s ease-in-out infinite" }} />
+                    <span className="ns-shimmer text-[12px]">{view.phase === "starting" ? "正在连接" : phaseLabel(view.phase)}</span>
+                  </div>
+                ) : null}
+                {view.error ? (
+                  <div
+                    className="ns-rise mx-1 rounded-lg px-3 py-2 text-[12px] leading-[18px]"
+                    style={{ color: "#FFB0B0", background: "rgba(255,90,95,.08)", boxShadow: "inset 0 0 0 1px rgba(255,90,95,.18)" }}
+                  >
+                    {view.error}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div ref={footRef} className="shrink-0">
+            {ask ? (
+              <div key="ask" className="ns-rise px-3 pt-1 pb-3" style={{ borderTop: `1px solid ${LINE}` }}>
+                <pre
+                  className="ns-agent-scroll mt-2 max-h-[104px] overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-[#E8E8E6] select-text"
+                  style={{ background: RAISED, boxShadow: `inset 0 0 0 1px ${LINE}`, overflowWrap: "anywhere" }}
+                >
+                  {ask.title}
+                </pre>
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  <button type="button" onClick={() => void agentCancel()} className={`${BTN} text-[#8A8A90] hover:text-[#F2F2F0]`}>
+                    取消任务
+                  </button>
+                  <span className="flex-1" />
+                  {[...ask.options]
+                    .sort((a, b) => Number(a.kind.startsWith("allow")) - Number(b.kind.startsWith("allow")))
+                    .map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => void agentAnswerPermission(ask.request_id, o.id)}
+                        className={o.kind === "allow_once" ? BTN_ACCENT : BTN_QUIET}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex h-11 items-center justify-end gap-1.5 px-3" style={{ borderTop: `1px solid ${LINE}` }}>
+                {running ? (
+                  <button type="button" onClick={() => void agentCancel()} className={BTN_QUIET}>
+                    取消
+                  </button>
+                ) : (
+                  <>
+                    {view.text.trim() ? (
+                      <button type="button" onClick={() => void copy()} className={`${BTN_QUIET} ns-rise`}>
+                        {copied ? "已复制" : "复制"}
+                      </button>
+                    ) : null}
+                    <button type="button" onClick={() => void agentClose()} className={BTN_QUIET}>
+                      关闭
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
-      ) : (
-        <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 px-3" style={{ borderTop: `1px solid ${LINE}` }}>
-          {running ? (
-            <button type="button" onClick={() => void agentCancel()} className={BTN_QUIET}>
-              取消
-            </button>
-          ) : (
-            <>
-              {view.text.trim() ? (
-                <button type="button" onClick={() => void copy()} className={BTN_QUIET}>
-                  {copied ? "已复制" : "复制"}
-                </button>
-              ) : null}
-              <button type="button" onClick={() => void agentClose()} className={BTN_QUIET}>
-                关闭
-              </button>
-            </>
-          )}
-        </div>
-      )}
-    </div>
+      </div>
+      <div
+        ref={ghostRef}
+        aria-hidden
+        className="pointer-events-none fixed top-0 left-0 z-20"
+        style={{ display: "none", transformOrigin: "0 0", willChange: "transform, opacity" }}
+      />
+    </>
   );
 }
