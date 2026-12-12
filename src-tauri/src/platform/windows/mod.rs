@@ -1,5 +1,6 @@
 //! Windows implementation of every platform capability.
 
+mod agent_host;
 mod autostart;
 mod foreground;
 mod hotkey;
@@ -126,5 +127,20 @@ impl SelfUpdate for super::Windows {
     }
     fn record_installed_version(version: &str, current_exe: &Path) {
         update::record_installed_version(version, current_exe)
+    }
+}
+
+impl super::AgentHost for super::Windows {
+    fn fresh_path() -> std::ffi::OsString {
+        agent_host::fresh_path()
+    }
+    fn extra_bin_dirs() -> Vec<std::path::PathBuf> {
+        agent_host::extra_bin_dirs()
+    }
+    fn prepare_child(cmd: &mut tokio::process::Command) -> Result<(), String> {
+        agent_host::prepare_child(cmd)
+    }
+    fn adopt_child(child: &tokio::process::Child) -> Result<(), String> {
+        agent_host::adopt_child(child)
     }
 }

@@ -139,3 +139,22 @@ impl SelfUpdate for MacOs {
 
     fn record_installed_version(_version: &str, _current_exe: &Path) {}
 }
+
+// Agents are not started on macOS yet: nothing is found, nothing is spawned.
+impl super::AgentHost for MacOs {
+    fn fresh_path() -> std::ffi::OsString {
+        std::env::var_os("PATH").unwrap_or_default()
+    }
+
+    fn extra_bin_dirs() -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    fn prepare_child(_cmd: &mut tokio::process::Command) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+
+    fn adopt_child(_child: &tokio::process::Child) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+}

@@ -9,6 +9,7 @@
 //! type-checks it too: when a trait changes, the Mac side fails to compile
 //! instead of silently falling behind.
 
+mod agent_host_logic;
 mod hotkey_logic;
 // Only the tests use it on Windows; it exists to be type-checked.
 #[cfg_attr(windows, allow(dead_code))]
@@ -143,6 +144,19 @@ pub trait SelfUpdate {
     fn record_installed_version(version: &str, current_exe: &Path);
 }
 
+/// Finding and starting the user's agent programs (ACP agents and adapters).
+pub trait AgentHost {
+    /// PATH as a new terminal would see it now (programs installed after NeatSay
+    /// started are on it), followed by what this process inherited.
+    fn fresh_path() -> std::ffi::OsString;
+    /// Where agent CLIs are commonly installed even when PATH misses them.
+    fn extra_bin_dirs() -> Vec<std::path::PathBuf>;
+    /// Child setup before spawn: no console window.
+    fn prepare_child(cmd: &mut tokio::process::Command) -> Result<(), String>;
+    /// Ties a spawned child to NeatSay, so it ends when NeatSay does.
+    fn adopt_child(child: &tokio::process::Child) -> Result<(), String>;
+}
+
 /// Marker for the Windows implementation (see `windows/`).
 pub struct Windows;
 
@@ -233,6 +247,36 @@ pub fn open_url(url: &str) -> Result<(), String> {
     <Current as System>::open_url(url)
 }
 
+pub fn fresh_path() -> std::ffi::OsString {
+    <Current as AgentHost>::fresh_path()
+}
+
+/// Program extensions tried, in order, when a command name has none.
+#[cfg(windows)]
+const PROGRAM_EXTS: &[&str] = &[".exe", ".cmd", ".bat", ""];
+#[cfg(not(windows))]
+const PROGRAM_EXTS: &[&str] = &[""];
+
+/// A command by name, on the fresh PATH or in the usual install folders.
+pub fn find_command(name: &str) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&fresh_path()).collect();
+    dirs.extend(<Current as AgentHost>::extra_bin_dirs());
+    agent_host_logic::find_in_dirs(name, &dirs, PROGRAM_EXTS)
+}
+
+/// A command for `program` with the fresh PATH, ready for an agent child.
+/// Batch files (`.cmd`) run through cmd.exe; std escapes their arguments.
+pub fn agent_command(program: &Path, args: &[String]) -> Result<tokio::process::Command, String> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args).env("PATH", fresh_path());
+    <Current as AgentHost>::prepare_child(&mut cmd)?;
+    Ok(cmd)
+}
+
+pub fn adopt_agent_child(child: &tokio::process::Child) -> Result<(), String> {
+    <Current as AgentHost>::adopt_child(child)
+}
+
 pub mod update {
     use super::{Current, SelfUpdate};
     use std::path::Path;
@@ -274,6 +318,18 @@ mod tests {
         assert!(!<MacOs as SelectedText>::selection_still_there(&SelectionTarget { window: 1 }, "x"));
         assert!(<MacOs as Foreground>::app_icon_png("a").is_none());
         assert_eq!(<MacOs as System>::system_idle_ms(), 0);
+        let mut cmd = tokio::process::Command::new("x");
+        assert_eq!(<MacOs as AgentHost>::prepare_child(&mut cmd).unwrap_err(), UNSUPPORTED);
+        assert!(<MacOs as AgentHost>::extra_bin_dirs().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_finds_cmd_on_fresh_path() {
+        // cmd.exe is on every Windows PATH (System32).
+        let found = find_command("cmd").expect("cmd on PATH");
+        assert!(found.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+        assert!(find_command("neatsay-no-such-program").is_none());
     }
 
     #[test]
