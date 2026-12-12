@@ -293,10 +293,10 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
     }
     let (app, state) = (app.clone(), state.clone());
     tauri::async_runtime::spawn(async move {
-        let mut prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref());
+        let mut extra = Vec::new();
         // Said while the agent worked, and it still does: that turn stops for these words.
         if job.interject && state.agent.is_busy() {
-            view::mark_interjection(&mut prompt);
+            extra.push(view::INTERJECTION_NOTE.to_string());
         }
         // What the pointer did: files behind a short note; the agent decides whether to look.
         let written = match job.attention.clone() {
@@ -312,7 +312,7 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
         };
         let thumb = match written {
             Some(Ok(w)) => {
-                prompt.push(crate::agents::acp::ContentBlock::Text(w.note));
+                extra.push(w.note);
                 w.thumb
             }
             Some(Err(e)) => {
@@ -321,6 +321,7 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
             }
             None => None,
         };
+        let prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref(), &extra);
         let head = crate::agents::runtime::TurnHead { instruction: instruction.clone(), thumb };
         let (app_v, state_v) = (app.clone(), state.clone());
         let v = state

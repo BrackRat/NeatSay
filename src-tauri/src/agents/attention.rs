@@ -393,7 +393,7 @@ pub fn note_text(dir: &Path, s: &Summary, size: (u32, u32)) -> String {
     let screen = dir.join("screen.png");
     if s.moved {
         format!(
-            "（用户说这句话时的屏幕截图和鼠标轨迹已保存，需要时可以查看。截图：{}；画出鼠标轨迹的截图：{}；轨迹数据：{}。截图 {}×{}，说话时鼠标在屏幕{}一带移动，范围 x {}–{}、y {}–{}，停留最久处约 ({}, {})。）",
+            "屏幕：用户说话时的截图 {}，画上鼠标轨迹的 {}，轨迹数据 {}，需要时再看。截图 {}×{}，鼠标在屏幕{}一带移动，范围 x {}–{}、y {}–{}，停留最久处约 ({}, {})。",
             screen.display(),
             dir.join("trail.png").display(),
             dir.join("trail.json").display(),
@@ -409,7 +409,7 @@ pub fn note_text(dir: &Path, s: &Summary, size: (u32, u32)) -> String {
         )
     } else {
         format!(
-            "（用户说这句话时的屏幕截图已保存，需要时可以查看：{}。截图 {}×{}，说话时鼠标基本没动，停在 ({}, {})。）",
+            "屏幕：用户说话时的截图 {}，需要时再看。截图 {}×{}，鼠标基本没动，停在 ({}, {})。",
             screen.display(),
             size.0,
             size.1,
@@ -581,6 +581,7 @@ mod tests {
         let dir = Path::new("C:\\T\\a");
         let moved = Summary { moved: true, bbox: (120, 90, 280, 210), dwell: (200, 150), place: "左上" };
         let n = note_text(dir, &moved, (1600, 900));
+        assert!(n.starts_with("屏幕：") && !n.contains('（'), "{n}");
         for part in ["C:\\T\\a\\screen.png", "C:\\T\\a\\trail.png", "C:\\T\\a\\trail.json", "左上", "1600×900", "(200, 150)"] {
             assert!(n.contains(part), "{part} missing in {n}");
         }
