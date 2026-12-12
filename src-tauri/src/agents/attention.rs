@@ -135,22 +135,36 @@ pub fn summarize(pts: &[(f64, f64, u32)], w: u32, h: u32) -> Summary {
     }
 }
 
-/// Draws the path in the accent colour, `radius` px wide on each side, later parts
-/// more opaque, with a dot where it ended.
-pub fn draw_trail(img: &mut Image, pts: &[(f64, f64, u32)], radius: f64) {
-    if pts.is_empty() {
-        return;
+/// How much of each pixel a stroke covers (0..1 times its opacity), for a rect of pixels.
+struct Cover {
+    left: i64,
+    top: i64,
+    w: i64,
+    h: i64,
+    a: Vec<f32>,
+}
+
+impl Cover {
+    fn new(left: i64, top: i64, w: i64, h: i64) -> Self {
+        Cover { left, top, w, h, a: vec![0.0; (w.max(0) * h.max(0)) as usize] }
     }
-    let (w, h) = (img.w as i64, img.h as i64);
-    let t0 = pts[0].2 as f64;
-    let span = (pts[pts.len() - 1].2 as f64 - t0).max(1.0);
-    let alpha_at = |t: f64| 0.35 + 0.5 * ((t - t0) / span).clamp(0.0, 1.0);
-    let mut cover: std::collections::HashMap<(i64, i64), f64> = Default::default();
-    let mut stamp = |a: (f64, f64, f64), b: (f64, f64, f64), r: f64| {
-        let x0 = ((a.0.min(b.0) - r - 1.0).floor() as i64).max(0);
-        let x1 = ((a.0.max(b.0) + r + 1.0).ceil() as i64).min(w - 1);
-        let y0 = ((a.1.min(b.1) - r - 1.0).floor() as i64).max(0);
-        let y1 = ((a.1.max(b.1) + r + 1.0).ceil() as i64).min(h - 1);
+
+    fn put(&mut self, x: i64, y: i64, v: f64) {
+        let (cx, cy) = (x - self.left, y - self.top);
+        if cx >= 0 && cy >= 0 && cx < self.w && cy < self.h {
+            let e = &mut self.a[(cy * self.w + cx) as usize];
+            if v as f32 > *e {
+                *e = v as f32;
+            }
+        }
+    }
+
+    /// A round-capped segment `r` px wide on each side; opacity runs from a.2 to b.2.
+    fn segment(&mut self, a: (f64, f64, f64), b: (f64, f64, f64), r: f64) {
+        let x0 = ((a.0.min(b.0) - r - 1.0).floor() as i64).max(self.left);
+        let x1 = ((a.0.max(b.0) + r + 1.0).ceil() as i64).min(self.left + self.w - 1);
+        let y0 = ((a.1.min(b.1) - r - 1.0).floor() as i64).max(self.top);
+        let y1 = ((a.1.max(b.1) + r + 1.0).ceil() as i64).min(self.top + self.h - 1);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let len2 = dx * dx + dy * dy;
         for py in y0..=y1 {
@@ -160,30 +174,157 @@ pub fn draw_trail(img: &mut Image, pts: &[(f64, f64, u32)], radius: f64) {
                 let d = ((fx - a.0 - u * dx).powi(2) + (fy - a.1 - u * dy).powi(2)).sqrt();
                 let c = (r + 0.5 - d).clamp(0.0, 1.0);
                 if c > 0.0 {
-                    let v = c * (a.2 + u * (b.2 - a.2));
-                    let e = cover.entry((px, py)).or_insert(0.0);
-                    if v > *e {
-                        *e = v;
-                    }
+                    self.put(px, py, c * (a.2 + u * (b.2 - a.2)));
                 }
             }
         }
-    };
-    for pair in pts.windows(2) {
-        let a = (pair[0].0, pair[0].1, alpha_at(pair[0].2 as f64));
-        let b = (pair[1].0, pair[1].1, alpha_at(pair[1].2 as f64));
-        stamp(a, b, radius);
     }
-    let last = pts[pts.len() - 1];
-    let end = (last.0, last.1, 0.95);
-    stamp(end, end, radius * 2.0);
-    for ((px, py), a) in cover {
-        let i = ((py * w + px) * 4) as usize;
-        for k in 0..3 {
-            let bg = img.rgba[i + k] as f64;
-            img.rgba[i + k] = (ACCENT[k] * a + bg * (1.0 - a)).round() as u8;
+
+    /// The outline of a rounded rect (left, top, right, bottom), `half` px each side of it.
+    fn ring(&mut self, rect: (f64, f64, f64, f64), radius: f64, half: f64, alpha: f64) {
+        let (cx, cy) = ((rect.0 + rect.2) / 2.0, (rect.1 + rect.3) / 2.0);
+        let (hw, hh) = ((rect.2 - rect.0) / 2.0, (rect.3 - rect.1) / 2.0);
+        let rad = radius.min(hw).min(hh).max(0.0);
+        let m = half + 1.5;
+        let x0 = ((rect.0 - m).floor() as i64).max(self.left);
+        let x1 = ((rect.2 + m).ceil() as i64).min(self.left + self.w - 1);
+        let y0 = ((rect.1 - m).floor() as i64).max(self.top);
+        let y1 = ((rect.3 + m).ceil() as i64).min(self.top + self.h - 1);
+        let band = rad + m;
+        for py in y0..=y1 {
+            let fy = py as f64;
+            let edge_row = fy < rect.1 + band || fy > rect.3 - band;
+            for px in x0..=x1 {
+                let fx = px as f64;
+                // Deep inside: far from every edge.
+                if !edge_row && fx > rect.0 + band && fx < rect.2 - band {
+                    continue;
+                }
+                let qx = (fx - cx).abs() - (hw - rad);
+                let qy = (fy - cy).abs() - (hh - rad);
+                let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad;
+                let c = (half + 0.5 - d.abs()).clamp(0.0, 1.0);
+                if c > 0.0 {
+                    self.put(px, py, c * alpha);
+                }
+            }
         }
     }
+}
+
+/// Draws the path in the accent colour, `radius` px wide on each side, later parts
+/// more opaque, with a dot where it ended.
+pub fn draw_trail(img: &mut Image, pts: &[(f64, f64, u32)], radius: f64) {
+    if pts.is_empty() {
+        return;
+    }
+    let t0 = pts[0].2 as f64;
+    let span = (pts[pts.len() - 1].2 as f64 - t0).max(1.0);
+    let alpha_at = |t: u32| 0.35 + 0.5 * ((t as f64 - t0) / span).clamp(0.0, 1.0);
+    let mut cover = Cover::new(0, 0, img.w as i64, img.h as i64);
+    for pair in pts.windows(2) {
+        cover.segment((pair[0].0, pair[0].1, alpha_at(pair[0].2)), (pair[1].0, pair[1].1, alpha_at(pair[1].2)), radius);
+    }
+    let last = pts[pts.len() - 1];
+    cover.segment((last.0, last.1, 0.95), (last.0, last.1, 0.95), radius * 2.0);
+    for (i, a) in cover.a.iter().enumerate() {
+        if *a > 0.0 {
+            let a = *a as f64;
+            for k in 0..3 {
+                let bg = img.rgba[i * 4 + k] as f64;
+                img.rgba[i * 4 + k] = (ACCENT[k] * a + bg * (1.0 - a)).round() as u8;
+            }
+        }
+    }
+}
+
+/// How long the live tail lasts behind the pointer, and how opaque its newest part is.
+pub const TAIL_MS: u32 = 450;
+pub const TAIL_ALPHA: f64 = 0.55;
+/// The glow over the area covered, on release.
+pub const GLOW_MS: u32 = 520;
+const GLOW_ALPHA: f64 = 0.45;
+/// Screen px the path must span before the release glows.
+const GLOW_MIN_PX: i32 = 30;
+
+/// The live tail at `now_ms`: the last `TAIL_MS` of the path (screen px), oldest first,
+/// with each point's opacity. Empty once the pointer has rested that long.
+pub fn tail(samples: &[Sample], now_ms: u32) -> Vec<(f64, f64, f64)> {
+    let from = now_ms.saturating_sub(TAIL_MS);
+    let Some(first) = samples.iter().position(|s| s.t_ms >= from) else { return Vec::new() };
+    let start = first.saturating_sub(1);
+    let pts: Vec<(f64, f64, f64)> = samples[start..]
+        .iter()
+        .map(|s| {
+            let age = now_ms.saturating_sub(s.t_ms).min(TAIL_MS) as f64 / TAIL_MS as f64;
+            (s.x as f64, s.y as f64, TAIL_ALPHA * (1.0 - age).powf(1.5))
+        })
+        .collect();
+    if pts.len() < 2 {
+        return Vec::new();
+    }
+    pts
+}
+
+/// The glow `since_ms` after release: the covered area (screen px) and its opacity.
+pub fn glow(samples: &[Sample], since_ms: u32) -> Option<((i32, i32, i32, i32), f64)> {
+    let p = since_ms as f64 / GLOW_MS as f64;
+    if p >= 1.0 || samples.is_empty() {
+        return None;
+    }
+    let l = samples.iter().map(|s| s.x).min()?;
+    let r = samples.iter().map(|s| s.x).max()?;
+    let t = samples.iter().map(|s| s.y).min()?;
+    let b = samples.iter().map(|s| s.y).max()?;
+    if (r - l).max(b - t) < GLOW_MIN_PX {
+        return None;
+    }
+    let pad = (14.0 - 6.0 * p).round() as i32;
+    Some(((l - pad, t - pad, r + pad, b + pad), GLOW_ALPHA * (1.0 - p).powi(2)))
+}
+
+pub use crate::platform::TrailLayer as Layer;
+
+/// Draws the tail and the glow into a layer just big enough for them.
+pub fn render_layer(tail: &[(f64, f64, f64)], glow: Option<((i32, i32, i32, i32), f64)>, radius: f64) -> Option<Layer> {
+    const RING_HALF: f64 = 0.9;
+    let (mut l, mut t, mut r, mut b) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    let mut grow = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        l = l.min(x0);
+        t = t.min(y0);
+        r = r.max(x1);
+        b = b.max(y1);
+    };
+    for &(x, y, _) in tail {
+        grow(x - radius - 2.0, y - radius - 2.0, x + radius + 2.0, y + radius + 2.0);
+    }
+    if let Some(((gl, gt, gr, gb), _)) = glow {
+        let m = RING_HALF + 2.0;
+        grow(gl as f64 - m, gt as f64 - m, gr as f64 + m, gb as f64 + m);
+    }
+    if l > r {
+        return None;
+    }
+    let (left, top) = (l.floor() as i64, t.floor() as i64);
+    let (w, h) = ((r.ceil() as i64 - left).max(1), (b.ceil() as i64 - top).max(1));
+    let mut cover = Cover::new(left, top, w, h);
+    for pair in tail.windows(2) {
+        cover.segment(pair[0], pair[1], radius);
+    }
+    if let Some(((gl, gt, gr, gb), a)) = glow {
+        cover.ring((gl as f64, gt as f64, gr as f64, gb as f64), 10.0, RING_HALF, a);
+    }
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    for (i, a) in cover.a.iter().enumerate() {
+        if *a > 0.0 {
+            let a = *a as f64;
+            bgra[i * 4] = (ACCENT[2] * a).round() as u8;
+            bgra[i * 4 + 1] = (ACCENT[1] * a).round() as u8;
+            bgra[i * 4 + 2] = (ACCENT[0] * a).round() as u8;
+            bgra[i * 4 + 3] = (255.0 * a).round() as u8;
+        }
+    }
+    Some(Layer { left: left as i32, top: top as i32, w: w as u32, h: h as u32, bgra })
 }
 
 /// A crop around `bbox`, padded, at a pleasant aspect, scaled to `THUMB_H` tall.
@@ -453,6 +594,55 @@ mod tests {
     fn only_old_capture_folders_are_cleared() {
         let dirs = vec![(PathBuf::from("a"), 1_000), (PathBuf::from("b"), 3_000_000), (PathBuf::from("c"), 3_590_000)];
         assert_eq!(stale_dirs(&dirs, 3_600_000 + 1_000, KEEP_MS), vec![PathBuf::from("a")]);
+    }
+
+    fn path(n: u32, every: u32) -> Vec<Sample> {
+        (0..n).map(|i| Sample { t_ms: i * every, x: 100 + i as i32 * 4, y: 200 }).collect()
+    }
+
+    #[test]
+    fn the_tail_is_the_last_moments_fading_with_age() {
+        let s = path(60, 16); // 0..944 ms
+        let t = tail(&s, 944);
+        // Only what happened within TAIL_MS, plus the point it started from.
+        assert!(t.len() >= 2 && t.len() <= (TAIL_MS / 16 + 2) as usize, "{}", t.len());
+        assert!(t.windows(2).all(|w| w[0].2 <= w[1].2), "older parts are fainter");
+        assert!((t.last().unwrap().2 - TAIL_ALPHA).abs() < 1e-9);
+        // Idle for longer than the tail lasts: nothing left.
+        assert!(tail(&s, 944 + TAIL_MS + 20).is_empty());
+    }
+
+    #[test]
+    fn the_release_glow_fades_once_and_only_after_movement() {
+        let moved = path(30, 16);
+        let first = glow(&moved, 0).unwrap();
+        let later = glow(&moved, GLOW_MS / 2).unwrap();
+        assert!(later.1 < first.1);
+        assert!(glow(&moved, GLOW_MS).is_none());
+        let still = vec![Sample { t_ms: 0, x: 5, y: 5 }, Sample { t_ms: 16, x: 6, y: 5 }];
+        assert!(glow(&still, 0).is_none());
+    }
+
+    #[test]
+    fn the_layer_holds_just_what_it_draws_premultiplied() {
+        let t = vec![(100.0, 50.0, 0.2), (140.0, 50.0, 0.5)];
+        let l = render_layer(&t, None, 2.0).unwrap();
+        assert!(l.left <= 98 && l.top <= 48 && l.left + l.w as i32 >= 142 && l.top + l.h as i32 >= 52);
+        assert!(l.w < 80 && l.h < 40, "{}x{}", l.w, l.h);
+        let px = |x: i32, y: i32| {
+            let i = (((y - l.top) * l.w as i32 + (x - l.left)) * 4) as usize;
+            [l.bgra[i], l.bgra[i + 1], l.bgra[i + 2], l.bgra[i + 3]]
+        };
+        let on = px(135, 50);
+        assert!(on[3] > 0 && on[0] <= on[3] && on[1] <= on[3] && on[2] <= on[3], "{on:?}");
+        assert_eq!(px(l.left, l.top), [0, 0, 0, 0]);
+        // Nothing to draw: no layer.
+        assert!(render_layer(&[], None, 2.0).is_none());
+        // A glow alone draws a ring around its rect, empty inside.
+        let g = render_layer(&[], Some(((200, 200, 400, 300), 0.5)), 2.0).unwrap();
+        let gi = |x: i32, y: i32| g.bgra[(((y - g.top) * g.w as i32 + (x - g.left)) * 4 + 3) as usize];
+        assert_eq!(gi(300, 250), 0);
+        assert!(gi(300, 200) > 0);
     }
 
     #[test]
