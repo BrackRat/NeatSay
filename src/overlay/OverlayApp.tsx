@@ -736,7 +736,8 @@ export function OverlayApp() {
           />
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 h-px"
+            // Above the caption and the capsule (z-[1]): under them, the caption hid its middle.
+            className="pointer-events-none absolute inset-x-0 z-[2] h-px"
             style={{ bottom: ROW_H, background: card.line, opacity: join ? 1 : 0, transition: "opacity .2s, background-color .24s" }}
           />
           {/* The title row: the card is addressed to the agent, like the panel it becomes. */}
