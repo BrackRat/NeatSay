@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ChatCircleDots, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, type MotionState } from "@/lib/capsuleMotion";
 import { spokenAt } from "@/lib/liveCaption";
@@ -29,6 +29,7 @@ import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
 import { AgentPanel, type Handoff, type Reserve } from "./AgentPanel";
 import { createRewriteText } from "./rewriteText";
 import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
+import { ALU_CARD, cardTitle } from "@/lib/agentCard";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -47,6 +48,21 @@ const agentSized = (p: OverlayPayload) =>
 const REGION_PAD = 24;
 
 const WAVE_MASK = "linear-gradient(to right, transparent 0%, black 12%, black 90%, transparent 100%)";
+
+/** The capsule's hairline ring and drop shadow. */
+const RING = "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)";
+/** The same shadows at nothing, so the ring fades out instead of switching off. */
+const RING_NONE = "0 0 0 1px rgba(255,255,255,0), 0 16px 36px -14px rgba(0,0,0,0)";
+/** The agent card: the capsule's row height, under which the card's divider sits. */
+const ROW_H = 44;
+/** The card's title row: who the words go to, and whether it is a new conversation. */
+const TITLE_H = 34;
+
+/** #rrggbb → #rrggbb at t, per channel. */
+function mixHex(a: string, b: string, t: number): string {
+  const p = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, "0")).join("")}`;
+}
 
 export function OverlayApp() {
   const [payload, setPayload] = React.useState<OverlayPayload>(HIDDEN_PAYLOAD);
@@ -400,14 +416,66 @@ export function OverlayApp() {
   };
 
   const rw = shown.rewrite ?? null;
+  // A press that goes to the agent: caption and capsule merge into one Aluminium card.
+  const join = (shownState === "listening" || shownState === "polishing") && !!shown.agent_target;
   const label =
     shownState === "hidden"
       ? ""
       : shownState === "error" || shownState === "silent"
         ? shown.error ?? LABEL[shownState]
-        : shownState === "listening" && shown.agent_target
-          ? `交给 ${shown.agent_target}`
+        : join
+          ? LABEL[shownState]
           : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
+
+  const card = ALU_CARD;
+  // The title keeps its words while the card folds away after a flip back to dictation.
+  const titleRef = React.useRef({ name: "", continuing: false });
+  if (join) titleRef.current = { name: shown.agent_target!, continuing: !!shown.agent_continuing };
+  const title = titleRef.current;
+  // A flip to the agent that couldn't happen (none ready): the capsule shakes once.
+  const refusedRef = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => {
+    const n = payload.flip_refused;
+    if (n === undefined) return;
+    const before = refusedRef.current;
+    refusedRef.current = n;
+    // The counter only grows; a lower value is a fresh run (or the dev loop starting over).
+    if (before === undefined || n <= before) return;
+    capsuleRef.current?.animate(
+      [{ translate: "0" }, { translate: "-4px" }, { translate: "4px" }, { translate: "-2px" }, { translate: "0" }],
+      { duration: 260, easing: "ease-in-out" },
+    );
+  }, [payload.flip_refused]);
+  const stackRef = React.useRef<HTMLDivElement>(null);
+  // Whether the caption is showing words (live glyphs toggle its "on" class).
+  const [captionOn, setCaptionOn] = React.useState(false);
+  React.useEffect(() => {
+    const c = captionRef.current;
+    if (!c) return;
+    const mo = new MutationObserver(() => setCaptionOn(c.classList.contains("on")));
+    mo.observe(c, { attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, []);
+  const inkRef = React.useRef(INK);
+  React.useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const from = inkRef.current;
+    // The waveform's ink turns to the card's (and back) instead of switching.
+    const to = join ? card.wave : INK;
+    if (from === to) return;
+    const start = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 320);
+      const e = 1 - Math.pow(1 - t, 3);
+      inkRef.current = mixHex(from, to, e);
+      engine.setColors({ ink: inkRef.current });
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [join, card.wave]);
   const library = config?.styles ?? [];
   const quick = quickStyles(library, config?.quick_count);
   React.useEffect(() => {
@@ -419,7 +487,8 @@ export function OverlayApp() {
     wheelHintLockedRef.current = true;
     setShowWheelHint(shouldShowWheelHint(config.wheel_style_hint_count ?? 0, quick.length));
   }, [state, config, quick.length]);
-  const styleShown = !!shown.style && !rw && (shownState === "listening" || shownState === "polishing");
+  // The style belongs to dictation: hidden while the press goes to the agent.
+  const styleShown = !!shown.style && !rw && !join && (shownState === "listening" || shownState === "polishing");
   const locked = !!shown.style_locked || shownState !== "listening";
   const canPick = !locked && quick.length > 0 && !rw;
   const styleName = shown.style ? shown.style_label ?? nameOf(library, shown.style) : "";
@@ -617,7 +686,8 @@ export function OverlayApp() {
   const handoffRef = React.useRef<{ capsule: DOMRect; caption: DOMRect | null; at: number } | null>(null);
   React.useLayoutEffect(() => {
     if (!agentSized(payload) || payload.state === "agent") return;
-    const cap = capsuleRef.current?.getBoundingClientRect();
+    // The panel grows from the whole agent card.
+    const cap = (join ? stackRef : capsuleRef).current?.getBoundingClientRect();
     const c = captionRef.current;
     const cr = c && c.classList.contains("on") && c.getClientRects().length ? c.getBoundingClientRect() : null;
     if (cap && cap.width > 0) {
@@ -640,13 +710,80 @@ export function OverlayApp() {
         <AgentPanel view={agentView} visible={visible} takeHandoff={takeHandoff} onReserve={onReserve} />
       ) : null}
       <div
+        ref={stackRef}
+        className={cn("relative flex flex-col items-center", agentView && "hidden")}
+        style={{ gap: join ? 0 : 10, transition: `gap .3s ${EASE}` }}
+      >
+      {/* The agent card: one surface holds the words and the capsule, as a message to send. */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background: card.bg,
+              boxShadow: card.ring,
+              borderRadius: join ? 16 : 12,
+              opacity: join && visible ? 1 : 0,
+              transition: join
+                ? `opacity .12s ease-out, background-color .24s ${EASE}, box-shadow .3s ${EASE}, border-radius .3s ${EASE}`
+                : "opacity .2s ease-in, border-radius .3s",
+            }}
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 h-px"
+            style={{ bottom: ROW_H, background: card.line, opacity: join ? 1 : 0, transition: "opacity .2s, background-color .24s" }}
+          />
+          {/* The title row: the card is addressed to the agent, like the panel it becomes. */}
+          <div
+            aria-hidden
+            className="relative z-[1] flex items-end justify-center self-stretch overflow-hidden"
+            style={{
+              height: join ? TITLE_H : 0,
+              opacity: join ? 1 : 0,
+              transition: join ? `height .34s ${EASE}, opacity .22s ease-out .06s` : `height .26s ${EASE}, opacity .12s`,
+            }}
+          >
+            <span className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap px-3.5 text-[12px] leading-none">
+              <ChatCircleDots size={14} weight="fill" style={{ color: card.accent }} />
+              <span className="font-medium" style={{ color: card.text, transition: "color .24s" }}>
+                {title.name}
+              </span>
+              <span style={{ color: card.muted, transition: "color .24s" }}>{cardTitle(title.continuing)}</span>
+            </span>
+          </div>
+          <div
+            aria-hidden
+            className="relative z-[1] self-stretch overflow-hidden"
+            style={{
+              height: join && shown.agent_earlier ? 24 : 0,
+              opacity: join && shown.agent_earlier ? 1 : 0,
+              transition: `height .32s ${EASE}, opacity .2s`,
+            }}
+          >
+            <div
+              className="mx-auto max-w-[392px] truncate px-3.5 pt-1 text-center text-[12px] leading-5"
+              style={{ color: card.faint, transition: "color .24s" }}
+            >
+              {shown.agent_earlier}
+            </div>
+          </div>
+          <div
+            aria-hidden
+            className="relative z-[1] flex items-center justify-center self-stretch overflow-hidden px-3.5"
+            style={{ height: join && !captionOn ? 40 : 0, transition: `height .28s ${EASE}` }}
+          >
+            <span className="block h-4 w-[2px] rounded-full" style={{ background: card.accent, animation: "ns-blink 1.06s steps(1) infinite" }} />
+          </div>
+      <div
         ref={captionRef}
         aria-hidden
-        className={cn("ns-caption pointer-events-none relative shrink-0 overflow-hidden rounded-xl", agentView && "hidden")}
+        className={cn("ns-caption pointer-events-none relative z-[1] shrink-0 overflow-hidden rounded-xl", agentView && "hidden")}
         style={{
-          background: "#111113",
-          color: INK,
-          boxShadow: "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)",
+          background: join ? card.bg : "#111113",
+          color: join ? card.text : INK,
+          // Inside the card the caption keeps its fill (no frame shows through) and drops its ring.
+          boxShadow: join ? RING_NONE : RING,
+          transitionProperty: "opacity, transform, width, height, box-shadow, background-color, color",
         }}
       >
         <div className="absolute inset-x-3.5 inset-y-2.5 overflow-hidden">
@@ -671,18 +808,20 @@ export function OverlayApp() {
         }}
         onWheel={handleWheel}
         className={cn(
-          "flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]",
+          "relative z-[1] flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]",
           !visible && "pointer-events-none",
           agentView && "hidden"
         )}
         style={{
-          background: "#111113",
-          color: INK,
-          boxShadow: "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)",
+          background: join ? card.bg : "#111113",
+          color: join ? card.text : INK,
+          boxShadow: join ? RING_NONE : RING,
+          // In the card, its corners follow the card's.
+          borderRadius: join ? 16 : undefined,
           opacity: visible ? 1 : 0,
           transform: visible ? "translateY(0) scale(1)" : "translateY(14px) scale(.94)",
           transition: visible
-            ? "opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1)"
+            ? `opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1), box-shadow .32s ${EASE}, background-color .24s ${EASE}, color .24s, border-radius .3s ${EASE}`
             : "opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)",
         }}
       >
@@ -781,7 +920,7 @@ export function OverlayApp() {
                   ? `polishing-${elapsedText.length}`
                   : shownState
           }
-          className="font-mono text-[12px] leading-none text-[#8A8A90]"
+          className={cn("font-mono text-[12px] leading-none transition-colors", join ? "text-[#6E737D]" : "text-[#8A8A90]")}
         >
           {shownState === "listening" ? (
             <Odometer text={timerText} />
@@ -916,7 +1055,10 @@ export function OverlayApp() {
               void cancelDictation();
             }}
             aria-label="取消 (Esc)"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6E6E74] transition-colors hover:bg-[#222226] hover:text-[#F2F2F0]"
+            className={cn(
+              "inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors",
+              join ? "text-[#8B909A] hover:bg-[#F1F2F4] hover:text-[#141517]" : "text-[#6E6E74] hover:bg-[#222226] hover:text-[#F2F2F0]"
+            )}
           >
             <X size={13} />
           </button>
@@ -953,6 +1095,7 @@ export function OverlayApp() {
             <X size={14} />
           </button>
         </Slot>
+      </div>
       </div>
     </div>
   );

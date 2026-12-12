@@ -133,10 +133,16 @@ export function useDevCapsuleLoop(
     const firstTurn = { instruction: view({}).instruction, entries: [intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done].map((e) => e.type === "tool" ? { ...e, tool: { ...e.tool, output: null, content: [] } } : e), phase: "done" as const, error: null, attention_thumb: null };
     const againReply: AgentStep = { type: "text", text: "好的，你指的是左上角那张 `cover.webp`，我把它也转成 JPG。" };
     const againDone: AgentStep = { type: "text", text: "已转好：`cover.jpg`，118 KB。" };
+    // The press starts as dictation; right Shift flips it to the agent card, back, and again.
+    const asDictation = { ...base, caption: true, style: "natural" as const, style_label: "自然书面", style_source: "app" as const, app_name: "微信", app_icon: DEV_WECHAT_ICON };
+    const toAgent = { ...asDictation, agent_target: "Claude Code" };
     const agentSteps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
-      [{ ...base, state: "listening", caption: true, agent_target: "Claude Code" }, 3200],
-      [{ ...base, state: "polishing", caption: true, agent_target: "Claude Code" }, 1200],
+      [{ ...asDictation, state: "listening" }, 900],
+      [{ ...toAgent, state: "listening" }, 1000],
+      [{ ...asDictation, state: "listening" }, 700],
+      [{ ...toAgent, state: "listening" }, 1400],
+      [{ ...toAgent, state: "polishing" }, 1200],
       agentAt({ phase: "starting" }, 900),
       agentAt({ phase: "thinking", entries: [thought] }, 1400),
       agentAt({ entries: [thought, intro, ls("in_progress")], text: intro.text }, 1100),
@@ -147,10 +153,14 @@ export function useDevCapsuleLoop(
       agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), { type: "text", text: summary.slice(0, Math.floor(summary.length / 3)) }], plan: plan(4) }, 450),
       agentAt({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }, 4200),
       // An interjection in the same session: the first turn stays above.
-      [{ ...base, state: "listening", caption: true, agent_target: "Claude Code" }, 2600],
-      [{ ...base, state: "polishing", caption: true, agent_target: "Claude Code" }, 1000],
+      [{ ...toAgent, state: "listening", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式" }, 2600],
+      [{ ...toAgent, state: "polishing", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式" }, 1000],
       agentAt({ instruction: again, attention_thumb: devThumb(), earlier: [firstTurn], phase: "working", entries: [againReply], text: againReply.text }, 1400),
       agentAt({ instruction: again, attention_thumb: devThumb(), earlier: [firstTurn], phase: "done", entries: [againReply, againDone], text: againDone.text }, 3600),
+      [{ ...base, state: "hidden" }, 900],
+      // No agent ready: the flip is refused and the capsule shakes, still dictating.
+      [{ ...asDictation, state: "listening", flip_refused: 0 }, 1200],
+      [{ ...asDictation, state: "listening", flip_refused: 1 }, 1600],
       [{ ...base, state: "hidden" }, 900],
       agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
     ];
@@ -169,6 +179,7 @@ export function useDevCapsuleLoop(
     let i = 0;
     let timer = 0;
     let listenStart = 0;
+    let prevState = "hidden";
     let liveTimers: number[] = [];
     const hold = agentMode ? Number(new URLSearchParams(window.location.search).get("agent") || NaN) : NaN;
     const next = () => {
@@ -177,9 +188,12 @@ export function useDevCapsuleLoop(
         return;
       }
       const [p, ms] = steps[i++ % steps.length];
-      if (p.state === "listening") listenStart = performance.now();
+      // A flip keeps listening: the words and the timer carry on.
+      const fresh = p.state === "listening" && prevState !== "listening";
+      prevState = p.state;
+      if (fresh) listenStart = performance.now();
       commitPayload(p);
-      if (p.caption && p.state === "listening" && applyLive) {
+      if (p.caption && fresh && applyLive) {
         liveTimers = live.map(([at, text, definite]) => window.setTimeout(() => applyLive(text, definite), at));
       }
       timer = window.setTimeout(next, ms);

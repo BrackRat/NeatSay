@@ -29,16 +29,19 @@ import { basename, groupTimeline, toolLabel, toolSummary } from "@/lib/agentTime
 import { lineDiff } from "@/lib/lineDiff";
 import { CALM, GLIDE, MORPH, lerp, revealStep, safeCut, settle, smoothstep, stepSpring, type Spring } from "@/lib/motion";
 import type { AgentToolView, AgentView, PastTurn } from "@/lib/types";
-import { ACC, ERR, INK } from "./capsuleParts";
 
-const BG = "#111113";
-const RAISED = "#18181B";
-const MUTED = "#8A8A90";
-const FAINT = "#5E5E64";
-const LINE = "rgba(255,255,255,.06)";
+// Colours come from the panel's theme (globals.css: [data-ns-panel], .ns-alu).
+const BG = "var(--ap-bg)";
+const RAISED = "var(--ap-raised)";
+const MUTED = "var(--ap-muted)";
+const FAINT = "var(--ap-faint)";
+const LINE = "var(--ap-line)";
+const INK = "var(--ap-ink)";
+const ACC = "var(--ap-acc)";
+const ERR = "var(--ap-err)";
 const BTN = "inline-flex h-7 items-center rounded-md px-2.5 text-[11.5px] font-medium transition-colors";
-const BTN_QUIET = `${BTN} bg-[#1F1F23] text-[#E8E8E6] hover:bg-[#2A2A2F]`;
-const BTN_ACCENT = `${BTN} bg-[#FF6A2B] text-[#111113] hover:bg-[#FF7D45]`;
+const BTN_QUIET = `${BTN} bg-(--ap-btn) text-(--ap-btn-ink) hover:bg-(--ap-btn-hover)`;
+const BTN_ACCENT = `${BTN} bg-(--ap-acc) text-(--ap-on-acc) hover:bg-(--ap-acc-hover)`;
 /** Tallest the panel grows (CSS px); past it the timeline scrolls. */
 const PANEL_MAX = 584;
 const PANEL_W = 480;
@@ -94,14 +97,14 @@ function Inline({ src }: { src: string }) {
           case "text":
             return <React.Fragment key={i}>{s.v}</React.Fragment>;
           case "bold":
-            return <strong key={i} className="font-semibold text-[#FAFAF8]">{s.v}</strong>;
+            return <strong key={i} className="font-semibold text-(--ap-strong)">{s.v}</strong>;
           case "em":
             return <em key={i}>{s.v}</em>;
           case "del":
-            return <del key={i} className="text-[#8A8A90]">{s.v}</del>;
+            return <del key={i} className="text-(--ap-muted)">{s.v}</del>;
           case "code":
             return (
-              <code key={i} className="rounded-[4px] bg-[#1F1F23] px-[5px] py-px font-mono text-[11.5px] text-[#E8E8E6]">
+              <code key={i} className="rounded-[4px] bg-(--ap-btn) px-[5px] py-px font-mono text-[11.5px] text-(--ap-btn-ink)">
                 {s.v}
               </code>
             );
@@ -116,7 +119,7 @@ function Inline({ src }: { src: string }) {
                   e.preventDefault();
                   openLink(s.href);
                 }}
-                className="text-[#F2F2F0] underline decoration-[#4A4A50] underline-offset-[3px] transition-colors hover:decoration-[#FF6A2B]"
+                className="text-(--ap-ink) underline decoration-(--ap-link-line) underline-offset-[3px] transition-colors hover:decoration-(--ap-acc)"
                 style={{ overflowWrap: "anywhere" }}
               >
                 {s.v}
@@ -131,7 +134,7 @@ function Inline({ src }: { src: string }) {
 
 function Markdown({ blocks }: { blocks: Block[] }) {
   return (
-    <div className="space-y-2.5 text-[13px] leading-[21px] select-text" style={{ overflowWrap: "anywhere", color: "#DDDDDA" }}>
+    <div className="space-y-2.5 text-[13px] leading-[21px] select-text" style={{ overflowWrap: "anywhere", color: "var(--ap-body)" }}>
       {blocks.map((b, i) => {
         switch (b.t) {
           case "h":
@@ -161,7 +164,7 @@ function Markdown({ blocks }: { blocks: Block[] }) {
             );
           case "quote":
             return (
-              <div key={i} className="border-l-2 border-[#2E2E33] pl-3 whitespace-pre-wrap" style={{ color: MUTED }}>
+              <div key={i} className="border-l-2 border-(--ap-rule) pl-3 whitespace-pre-wrap" style={{ color: MUTED }}>
                 <Inline src={b.v} />
               </div>
             );
@@ -198,7 +201,7 @@ function Markdown({ blocks }: { blocks: Block[] }) {
             return (
               <pre
                 key={i}
-                className="ns-agent-scroll max-h-48 overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-[17px] text-[#D6D6D3]"
+                className="ns-agent-scroll max-h-48 overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-[17px] text-(--ap-pre)"
                 style={{ background: RAISED, boxShadow: `inset 0 0 0 1px ${LINE}` }}
               >
                 {b.v}
@@ -227,13 +230,13 @@ function DiffView({ path, oldText, newText }: { path: string; oldText: string | 
           type="button"
           onClick={() => void revealFile(fileUrl(path))}
           title={path}
-          className="min-w-0 truncate font-mono text-[#D6D6D3] hover:text-[#FAFAF8]"
+          className="min-w-0 truncate font-mono text-(--ap-pre) hover:text-(--ap-strong)"
         >
           {basename(path)}
         </button>
         <span className="flex-1" />
-        {added ? <span className="font-mono text-[#6FCF8E]">+{added}</span> : null}
-        {removed ? <span className="font-mono text-[#FF8A8A]">−{removed}</span> : null}
+        {added ? <span className="font-mono text-(--ap-add-n)">+{added}</span> : null}
+        {removed ? <span className="font-mono text-(--ap-del-n)">−{removed}</span> : null}
       </div>
       <div className="ns-agent-scroll max-h-52 overflow-auto py-1 font-mono text-[11px] leading-[17px]">
         {lines.map((l, i) => (
@@ -241,11 +244,11 @@ function DiffView({ path, oldText, newText }: { path: string; oldText: string | 
             key={i}
             className="flex min-w-max pr-3"
             style={{
-              background: l.op === "+" ? "rgba(80,200,120,.10)" : l.op === "-" ? "rgba(255,90,95,.10)" : undefined,
-              color: l.op === "+" ? "#A6E3B8" : l.op === "-" ? "#FFB0B0" : "#9A9AA0",
+              background: l.op === "+" ? "var(--ap-add-bg)" : l.op === "-" ? "var(--ap-del-bg)" : undefined,
+              color: l.op === "+" ? "var(--ap-add)" : l.op === "-" ? "var(--ap-del)" : "var(--ap-ctx)",
             }}
           >
-            <span className="w-6 shrink-0 text-center select-none" style={{ color: l.op === " " ? "#3E3E44" : undefined }}>
+            <span className="w-6 shrink-0 text-center select-none" style={{ color: l.op === " " ? "var(--ap-ctx-op)" : undefined }}>
               {l.op === " " ? "" : l.op === "-" ? "−" : "+"}
             </span>
             <span className="whitespace-pre">{l.text || " "}</span>
@@ -273,7 +276,7 @@ function ToolDetail({ t }: { t: AgentToolView }) {
           style={{ background: RAISED, boxShadow: `inset 0 0 0 1px ${LINE}` }}
         >
           {command ? (
-            <div className="whitespace-pre-wrap text-[#E8E8E6]" style={{ overflowWrap: "anywhere" }}>
+            <div className="whitespace-pre-wrap text-(--ap-btn-ink)" style={{ overflowWrap: "anywhere" }}>
               <span className="select-none" style={{ color: FAINT }}>$ </span>
               {command}
             </div>
@@ -315,7 +318,7 @@ function ToolDetail({ t }: { t: AgentToolView }) {
               type="button"
               title={p}
               onClick={() => void revealFile(fileUrl(p))}
-              className="max-w-full truncate rounded-md px-1.5 py-0.5 font-mono text-[10.5px] text-[#B4B4B8] transition-colors hover:bg-[#222226] hover:text-[#F2F2F0]"
+              className="max-w-full truncate rounded-md px-1.5 py-0.5 font-mono text-[10.5px] text-(--ap-tool) transition-colors hover:bg-(--ap-chip-hover) hover:text-(--ap-ink)"
               style={{ boxShadow: `inset 0 0 0 1px ${LINE}` }}
             >
               {basename(p)}
@@ -350,12 +353,12 @@ function ToolRow({ t }: { t: AgentToolView }) {
         type="button"
         disabled={!detail}
         onClick={() => setOpen((o) => !o)}
-        className="group/row flex h-[26px] w-full items-center gap-2 rounded-md px-1 text-left transition-colors enabled:hover:bg-[#1A1A1D]"
+        className="group/row flex h-[26px] w-full items-center gap-2 rounded-md px-1 text-left transition-colors enabled:hover:bg-(--ap-hover)"
       >
         <Glyph size={13} className="shrink-0" style={{ color: t.status === "failed" ? ERR : MUTED }} />
         <span
           className={`min-w-0 flex-1 truncate ${mono ? "font-mono text-[11px]" : "text-[12px]"}`}
-          style={{ color: t.status === "failed" ? ERR : "#B4B4B8" }}
+          style={{ color: t.status === "failed" ? ERR : "var(--ap-tool)" }}
           title={label}
         >
           {label}
@@ -381,7 +384,7 @@ function ToolGroup({ tools, live }: { tools: AgentToolView[]; live: boolean }) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-[26px] w-full items-center gap-2 rounded-md px-1 text-left transition-colors hover:bg-[#1A1A1D]"
+        className="flex h-[26px] w-full items-center gap-2 rounded-md px-1 text-left transition-colors hover:bg-(--ap-hover)"
       >
         {running ? (
           <>
@@ -420,7 +423,7 @@ function Thought({ text, live }: { text: string; live: boolean }) {
         type="button"
         disabled={!has}
         onClick={() => setOpen((o) => !o)}
-        className="flex h-[26px] w-full items-center gap-2 rounded-md px-1 text-left transition-colors enabled:hover:bg-[#1A1A1D]"
+        className="flex h-[26px] w-full items-center gap-2 rounded-md px-1 text-left transition-colors enabled:hover:bg-(--ap-hover)"
       >
         <Brain size={13} className="shrink-0" style={{ color: MUTED }} />
         <span className={`flex-1 text-[12px] ${live ? "ns-shimmer" : ""}`} style={live ? undefined : { color: MUTED }}>
@@ -452,10 +455,10 @@ function Plan({ plan }: { plan: AgentView["plan"] }) {
           <span className="shrink-0 text-[11.5px] tabular-nums" style={{ color: MUTED }}>
             {done}/{plan.length}
           </span>
-          <span className="min-w-0 flex-1 truncate text-[12px] text-[#D6D6D3]">{current ? current.content : "全部完成"}</span>
+          <span className="min-w-0 flex-1 truncate text-[12px] text-(--ap-pre)">{current ? current.content : "全部完成"}</span>
           <Caret open={open} />
         </button>
-        <div className="mx-2.5 h-[2px] overflow-hidden rounded-full bg-[#26262A]">
+        <div className="mx-2.5 h-[2px] overflow-hidden rounded-full bg-(--ap-track)">
           <div
             className="h-full rounded-full transition-[width] duration-500 ease-out"
             style={{ width: `${(done / Math.max(plan.length, 1)) * 100}%`, background: done === plan.length ? MUTED : ACC }}
@@ -469,7 +472,7 @@ function Plan({ plan }: { plan: AgentView["plan"] }) {
                   {toolGlyph(p.status)}
                 </span>
                 <span
-                  className={p.status === "completed" ? "line-through decoration-[#3A3A3F]" : undefined}
+                  className={p.status === "completed" ? "line-through decoration-(--ap-strike)" : undefined}
                   style={{ color: p.status === "completed" ? FAINT : p.status === "in_progress" ? INK : MUTED }}
                 >
                   {p.content}
@@ -544,7 +547,7 @@ const Bubble = React.forwardRef<HTMLDivElement, { text: string; thumb: string | 
       <div
         ref={ref}
         className="max-w-[85%] rounded-[14px] rounded-br-[5px] px-3 py-[7px] text-[13px] leading-[20px] whitespace-pre-wrap select-text"
-        style={{ background: past ? "#19191C" : "#1F1F23", color: past ? "#A9A9AE" : "#E8E8E6" }}
+        style={{ background: past ? "var(--ap-past)" : "var(--ap-bubble)", color: past ? "var(--ap-past-ink)" : "var(--ap-bubble-ink)" }}
       >
         {text}
       </div>
@@ -846,11 +849,11 @@ export function AgentPanel({
       <div
         ref={panelRef}
         data-ns-panel
-        className="relative flex shrink-0 justify-center overflow-hidden text-[12.5px]"
+        className="ns-alu relative flex shrink-0 justify-center overflow-hidden text-[12.5px]"
         style={{
           background: BG,
           color: INK,
-          boxShadow: "0 0 0 1px rgba(255,255,255,.07), 0 10px 22px -10px rgba(0,0,0,.55)",
+          boxShadow: "var(--ap-shadow)",
           opacity: visible ? 1 : 0,
           transform: visible ? "translateY(0) scale(1)" : "translateY(10px) scale(.97)",
           transformOrigin: "50% 100%",
@@ -889,7 +892,7 @@ export function AgentPanel({
               type="button"
               onClick={() => void agentClose()}
               aria-label="关闭"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6E6E74] transition-colors hover:bg-[#222226] hover:text-[#F2F2F0]"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-(--ap-quiet) transition-colors hover:bg-(--ap-chip-hover) hover:text-(--ap-ink)"
             >
               <X size={13} />
             </button>
@@ -943,7 +946,7 @@ export function AgentPanel({
                 {view.error ? (
                   <div
                     className="ns-rise mx-1 rounded-lg px-3 py-2 text-[12px] leading-[18px]"
-                    style={{ color: "#FFB0B0", background: "rgba(255,90,95,.08)", boxShadow: "inset 0 0 0 1px rgba(255,90,95,.18)" }}
+                    style={{ color: "var(--ap-err-ink)", background: "var(--ap-err-bg)", boxShadow: "inset 0 0 0 1px var(--ap-err-ring)" }}
                   >
                     {view.error}
                   </div>
@@ -956,13 +959,13 @@ export function AgentPanel({
             {ask ? (
               <div key="ask" className="ns-rise px-3 pt-1 pb-3" style={{ borderTop: `1px solid ${LINE}` }}>
                 <pre
-                  className="ns-agent-scroll mt-2 max-h-[104px] overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-[#E8E8E6] select-text"
+                  className="ns-agent-scroll mt-2 max-h-[104px] overflow-auto rounded-lg px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-(--ap-btn-ink) select-text"
                   style={{ background: RAISED, boxShadow: `inset 0 0 0 1px ${LINE}`, overflowWrap: "anywhere" }}
                 >
                   {ask.title}
                 </pre>
                 <div className="mt-2.5 flex items-center gap-1.5">
-                  <button type="button" onClick={() => void agentCancel()} className={`${BTN} text-[#8A8A90] hover:text-[#F2F2F0]`}>
+                  <button type="button" onClick={() => void agentCancel()} className={`${BTN} text-(--ap-muted) hover:text-(--ap-ink)`}>
                     取消任务
                   </button>
                   <span className="flex-1" />
