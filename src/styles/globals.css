@@ -306,11 +306,39 @@
     animation: ns-incoming-in 0.32s var(--ease-out-quint) both;
   }
   .ns-incoming.is-out { animation: ns-incoming-out 0.3s var(--ease-out-quint) both; }
+  /* The agent panel's colours: Obsidian by default, Aluminium with .ns-alu. */
+  [data-ns-panel] {
+    --ap-bg: #111113; --ap-raised: #18181B; --ap-hover: #1A1A1D; --ap-line: rgba(255,255,255,.06);
+    --ap-ink: #F2F2F0; --ap-strong: #FAFAF8; --ap-body: #DDDDDA; --ap-pre: #D6D6D3; --ap-tool: #B4B4B8;
+    --ap-muted: #8A8A90; --ap-faint: #5E5E64; --ap-quiet: #6E6E74; --ap-rule: #2E2E33; --ap-track: #26262A;
+    --ap-strike: #3A3A3F; --ap-link-line: #4A4A50; --ap-acc: #FF6A2B; --ap-acc-hover: #FF7D45; --ap-on-acc: #111113;
+    --ap-err: #FF5A5F; --ap-btn: #1F1F23; --ap-btn-hover: #2A2A2F; --ap-btn-ink: #E8E8E6; --ap-chip-hover: #222226;
+    --ap-bubble: #1F1F23; --ap-bubble-ink: #E8E8E6; --ap-past: #19191C; --ap-past-ink: #A9A9AE;
+    --ap-add-bg: rgba(80,200,120,.10); --ap-add: #A6E3B8; --ap-add-n: #6FCF8E;
+    --ap-del-bg: rgba(255,90,95,.10); --ap-del: #FFB0B0; --ap-del-n: #FF8A8A; --ap-ctx: #9A9AA0; --ap-ctx-op: #3E3E44;
+    --ap-err-ink: #FFB0B0; --ap-err-bg: rgba(255,90,95,.08); --ap-err-ring: rgba(255,90,95,.18);
+    --ap-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 10px 22px -10px rgba(0,0,0,.55);
+    --ap-scroll: rgba(255,255,255,.16); --ap-shimmer-lo: #6E6E74; --ap-shimmer-hi: #EDEDEB;
+  }
+  [data-ns-panel].ns-alu {
+    --ap-bg: #FFFFFF; --ap-raised: #F5F6F8; --ap-hover: #F3F4F6; --ap-line: rgba(20,21,23,.07);
+    --ap-ink: #141517; --ap-strong: #141517; --ap-body: #2A2C30; --ap-pre: #2A2C30; --ap-tool: #3F4248;
+    --ap-muted: #6E737D; --ap-faint: #A1A6B0; --ap-quiet: #8B909A; --ap-rule: #DDE0E5; --ap-track: #E6E8EC;
+    --ap-strike: #C9CDD4; --ap-link-line: #C3C7CE; --ap-acc: #FF5A1F; --ap-acc-hover: #FF6A2B; --ap-on-acc: #FFFFFF;
+    --ap-err: #E5484D; --ap-btn: #F1F2F4; --ap-btn-hover: #E6E8EC; --ap-btn-ink: #141517; --ap-chip-hover: #F1F2F4;
+    --ap-bubble: #F1F2F4; --ap-bubble-ink: #141517; --ap-past: #F5F6F8; --ap-past-ink: #6E737D;
+    --ap-add-bg: rgba(30,160,80,.09); --ap-add: #1E7A43; --ap-add-n: #1E9A55;
+    --ap-del-bg: rgba(217,45,32,.07); --ap-del: #B42318; --ap-del-n: #D92D20; --ap-ctx: #6E737D; --ap-ctx-op: #C9CDD4;
+    --ap-err-ink: #B42318; --ap-err-bg: rgba(217,45,32,.06); --ap-err-ring: rgba(217,45,32,.18);
+    --ap-shadow: 0 0 0 1px rgba(15,17,20,.08), 0 18px 40px -16px rgba(0,0,0,.32);
+    --ap-scroll: rgba(0,0,0,.18); --ap-shimmer-lo: #A8ADB8; --ap-shimmer-hi: #141517;
+  }
   /* The agent panel scrolls with a thin rail and no arrow buttons. */
-  .ns-agent-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
+  .ns-agent-scroll { scrollbar-width: thin; scrollbar-color: var(--ap-scroll, rgba(255,255,255,.16)) transparent; }
   /* Live status text: a soft highlight sweeps across it. */
   .ns-shimmer {
-    background: linear-gradient(90deg, #6E6E74 0%, #6E6E74 38%, #EDEDEB 50%, #6E6E74 62%, #6E6E74 100%);
+    --lo: var(--ap-shimmer-lo, #6E6E74);
+    background: linear-gradient(90deg, var(--lo) 0%, var(--lo) 38%, var(--ap-shimmer-hi, #EDEDEB) 50%, var(--lo) 62%, var(--lo) 100%);
     background-size: 250% 100%;
     -webkit-background-clip: text;
     background-clip: text;
