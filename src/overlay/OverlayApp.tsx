@@ -53,6 +53,8 @@ const WAVE_MASK = "linear-gradient(to right, transparent 0%, black 12%, black 90
 const RING = "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)";
 /** The same shadows at nothing, so the ring fades out instead of switching off. */
 const RING_NONE = "0 0 0 1px rgba(255,255,255,0), 0 16px 36px -14px rgba(0,0,0,0)";
+/** The live glyphs' still-forming colour on the dark capsule (liveGlyphs' default). */
+const GLYPH_GRAY = "#8A8A90";
 /** The agent card: the capsule's row height, under which the card's divider sits. */
 const ROW_H = 44;
 /** The card's title row: who the words go to, and whether it is a new conversation. */
@@ -454,6 +456,7 @@ export function OverlayApp() {
     return () => mo.disconnect();
   }, []);
   const inkRef = React.useRef(INK);
+  const glyphInkRef = React.useRef({ ink: INK, gray: GLYPH_GRAY });
   React.useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -461,6 +464,9 @@ export function OverlayApp() {
     // The waveform's ink turns to the card's (and back) instead of switching.
     const to = join ? card.wave : INK;
     if (from === to) return;
+    // The words forming in the capsule follow too, or they vanish on the white card.
+    const glyphTo = join ? { ink: card.text, gray: card.muted } : { ink: INK, gray: GLYPH_GRAY };
+    const glyphFrom = glyphInkRef.current;
     const start = performance.now();
     let raf = 0;
     const step = (now: number) => {
@@ -468,6 +474,8 @@ export function OverlayApp() {
       const e = 1 - Math.pow(1 - t, 3);
       inkRef.current = mixHex(from, to, e);
       engine.setColors({ ink: inkRef.current });
+      glyphInkRef.current = { ink: mixHex(glyphFrom.ink, glyphTo.ink, e), gray: mixHex(glyphFrom.gray, glyphTo.gray, e) };
+      glyphsRef.current?.setColors(glyphInkRef.current);
       if (t < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);

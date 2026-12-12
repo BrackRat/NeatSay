@@ -78,6 +78,8 @@ export interface LiveGlyphsParts {
 }
 
 export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphsParts) {
+  // Formed glyphs in ink, still-forming ones in gray; the agent card's light surface swaps both.
+  let ink = INK, gray = GRAY;
   const P = engine.pitch;
   const PD = P / 2;
   const COLS = Math.round(engine.size.width / P);
@@ -258,7 +260,7 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
       if (fx.width !== bw || fx.height !== bh) { fx.width = bw; fx.height = bh; }
       fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       fctx.clearRect(0, 0, fx.clientWidth, fx.clientHeight);
-      for (const [color, pick] of [[INK, (d: Dot) => d.g], [GRAY, (d: Dot) => 1 - d.g]] as const) {
+      for (const [color, pick] of [[ink, (d: Dot) => d.g], [gray, (d: Dot) => 1 - d.g]] as const) {
         fctx.fillStyle = color;
         for (const d of dots) {
           const a = pick(d) * Math.min(1, d.a);
@@ -274,6 +276,11 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
   raf = requestAnimationFrame(frame);
 
   return {
+    /** The glyphs' colours, to match the surface they form on. */
+    setColors(c: { ink: string; gray: string }) {
+      ink = c.ink;
+      gray = c.gray;
+    },
     /** A new recognition result: `spokenAt` is when its newest sound was spoken (page clock). */
     applyText(next: string, definite: number, spokenAt: number) {
       const t = performance.now();
