@@ -173,6 +173,8 @@ impl super::Pointer for MacOs {
     fn capture_monitor_at(_x: i32, _y: i32) -> Option<super::ScreenShot> {
         None
     }
+    fn show_trail(_layer: super::TrailLayer) {}
+    fn hide_trail() {}
 }
 
 impl super::Scene for MacOs {

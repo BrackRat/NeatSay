@@ -51,25 +51,56 @@ pub struct AgentJob {
 const SAMPLE_EVERY: Duration = Duration::from_millis(16);
 const SAMPLE_FOR: Duration = Duration::from_secs(90);
 
-/// Captures the monitor under the pointer now, then follows the pointer until recording stops.
+/// The newest capture; an older one still fading stops drawing.
+static CAPTURE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The tail's half-width in physical pixels.
+const TAIL_RADIUS: f64 = 2.5;
+
+/// Captures the monitor under the pointer now, then follows the pointer until recording
+/// stops, drawing its faint tail; on release the area it covered glows once.
 fn start_capture(state: &Arc<SharedState>) -> crate::agents::attention::SharedCapture {
-    use crate::agents::attention::{Capture, Sample};
-    let cap: crate::agents::attention::SharedCapture = Arc::new(std::sync::Mutex::new(Capture::default()));
+    use crate::agents::attention::{self, Capture, Sample};
+    let gen = CAPTURE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let cap: attention::SharedCapture = Arc::new(std::sync::Mutex::new(Capture::default()));
     let (cap_t, state) = (cap.clone(), state.clone());
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
+        let now = || started.elapsed().as_millis() as u32;
         let Some((x, y)) = crate::platform::cursor_pos() else { return };
         cap_t.lock().unwrap().samples.push(Sample { t_ms: 0, x, y });
         let shot = crate::platform::capture_monitor_at(x, y);
         cap_t.lock().unwrap().shot = shot;
+        let current = || CAPTURE_GEN.load(Ordering::SeqCst) == gen;
+        let draw = |frame: Option<attention::Layer>| match frame {
+            Some(l) => crate::platform::show_trail(l),
+            None => crate::platform::hide_trail(),
+        };
         let mut last = (x, y);
-        while state.is_recording.load(Ordering::SeqCst) && started.elapsed() < SAMPLE_FOR {
+        while state.is_recording.load(Ordering::SeqCst) && started.elapsed() < SAMPLE_FOR && current() {
             std::thread::sleep(SAMPLE_EVERY);
+            let t_ms = now();
             if let Some(p) = crate::platform::cursor_pos().filter(|p| *p != last) {
                 last = p;
-                let t_ms = started.elapsed().as_millis() as u32;
                 cap_t.lock().unwrap().samples.push(Sample { t_ms, x: p.0, y: p.1 });
             }
+            let samples = cap_t.lock().unwrap().samples.clone();
+            draw(attention::render_layer(&attention::tail(&samples, t_ms), None, TAIL_RADIUS));
+        }
+        // Released: the tail fades out and the covered area glows once.
+        let released = now();
+        let samples = cap_t.lock().unwrap().samples.clone();
+        while current() {
+            let t_ms = now();
+            let glow = attention::glow(&samples, t_ms - released);
+            let tail = attention::tail(&samples, t_ms);
+            if glow.is_none() && tail.is_empty() {
+                break;
+            }
+            draw(attention::render_layer(&tail, glow, TAIL_RADIUS));
+            std::thread::sleep(SAMPLE_EVERY);
+        }
+        if current() {
+            crate::platform::hide_trail();
         }
     });
     cap

@@ -10,6 +10,7 @@ mod overlay;
 mod secrets;
 mod scene;
 mod screen;
+mod trail;
 mod selection;
 mod system;
 mod update;
@@ -167,6 +168,12 @@ impl super::Pointer for super::Windows {
     }
     fn capture_monitor_at(x: i32, y: i32) -> Option<super::ScreenShot> {
         screen::capture_monitor_at(x, y)
+    }
+    fn show_trail(layer: super::TrailLayer) {
+        trail::show(layer)
+    }
+    fn hide_trail() {
+        trail::hide()
     }
 }
 

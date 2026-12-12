@@ -162,6 +162,17 @@ pub struct ScreenShot {
     pub bgra: Vec<u8>,
 }
 
+/// One frame of the pointer's on-screen tail: where it sits (physical px) and its
+/// premultiplied BGRA rows.
+#[derive(Debug, Clone)]
+pub struct TrailLayer {
+    pub left: i32,
+    pub top: i32,
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+}
+
 /// Where the hotkey was pressed: a text field or not, and in File Explorer
 /// which folder and files. `Unknown` (the default) when it cannot be told in time.
 pub trait Scene {
@@ -184,6 +195,17 @@ pub trait Pointer {
     fn cursor_pos() -> Option<(i32, i32)>;
     /// The whole monitor that holds this point.
     fn capture_monitor_at(x: i32, y: i32) -> Option<ScreenShot>;
+    /// Shows this frame of the tail above everything, letting clicks through.
+    fn show_trail(layer: TrailLayer);
+    fn hide_trail();
+}
+
+pub fn show_trail(layer: TrailLayer) {
+    <Current as Pointer>::show_trail(layer)
+}
+
+pub fn hide_trail() {
+    <Current as Pointer>::hide_trail()
 }
 
 pub fn cursor_pos() -> Option<(i32, i32)> {
