@@ -51,6 +51,9 @@ pub struct AgentJob {
 const SAMPLE_EVERY: Duration = Duration::from_millis(16);
 const SAMPLE_FOR: Duration = Duration::from_secs(90);
 
+/// The newest agent turn started; see `start_task`.
+static TURN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The newest capture; an older one still fading stops drawing.
 static CAPTURE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The tail's half-width in physical pixels.
@@ -274,6 +277,20 @@ pub(crate) fn panel_to_restore(state: &SharedState) -> Option<OverlayPayload> {
 pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJob, instruction: String, mut item: HistoryItem) {
     state.agent_panel.store(true, Ordering::SeqCst);
     state.agent.set_auto_approve(state.config.lock().unwrap().agent_auto_approve);
+    // Only the newest turn draws the panel: an interrupted one's last frames are dropped.
+    let turn = TURN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if job.interject && state.agent.is_busy() {
+        // The panel moves to the new turn at once; the old one, stopping, sits above it.
+        let old = state.agent_view.lock().unwrap().clone();
+        let mut pending = view::new_view(&job.entry.id, &job.entry.name, &instruction);
+        if let Some(old) = old {
+            let mut stopped = view::past_turn(&old);
+            stopped.phase = AgentPhase::Cancelled;
+            pending.earlier = old.earlier.clone();
+            view::remember(&mut pending.earlier, stopped);
+        }
+        push_view(app, state, &pending);
+    }
     let (app, state) = (app.clone(), state.clone());
     tauri::async_runtime::spawn(async move {
         let mut prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref());
@@ -308,7 +325,11 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
         let (app_v, state_v) = (app.clone(), state.clone());
         let v = state
             .agent
-            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, head, move |v| push_view(&app_v, &state_v, v))
+            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, head, move |v| {
+                if TURN_GEN.load(Ordering::SeqCst) == turn {
+                    push_view(&app_v, &state_v, v)
+                }
+            })
             .await;
         crate::hotkey::log_hotkey(&state, &format!("agent task ended: {:?}", v.phase));
         item.polished_text = v.text.trim().to_string();
