@@ -172,15 +172,16 @@ export function PlaygroundStep({ config, onFinish }: { config: AppConfig; onFini
     clearTimers();
     const plant = pickPlant(dwell.current);
     const fr = frames(scriptFor(b.beat, { example, plant }), h.text, h.agent_name);
-    for (const f of fr) {
+    // Ticked as soon as it is heard, so a quick next press can't lose it.
+    setBeat(r.next);
+    fr.forEach((f, i) => {
       later(f.at, () => {
-        void rehearsalShow(f.view);
+        void rehearsalShow(f.view, i === 0);
         applyStage(b.beat, example, f.stageStep);
       });
-    }
+    });
     const end = fr[fr.length - 1].at;
     later(end, () => {
-      setBeat(r.next);
       if (b.beat === 2) setPicked(plant);
       if (r.advance) setCheck(true);
     });

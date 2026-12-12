@@ -44,15 +44,37 @@ pub fn start(beat: u8) -> Option<Rehearsal> {
     route(beat).map(|r| Rehearsal { beat, to_agent: r.to_agent })
 }
 
-/// The rehearsal in force: only while the main window shows, so one left behind
-/// (window hidden mid-playground) never swallows a real press.
+/// A stored beat counts only while the playground is in front: shown, not
+/// minimized, focused. Otherwise a press in another app stays a real press.
+pub fn honoured(visible: bool, minimized: bool, focused: bool) -> bool {
+    visible && !minimized && focused
+}
+
+/// The rehearsal in force: only while the main window is in front, so one left
+/// behind (window hidden or minimized mid-playground) never swallows a real press.
 pub(crate) fn active(app: &AppHandle, state: &SharedState) -> Option<Rehearsal> {
     let r = (*state.rehearsal.lock().unwrap())?;
-    let shown = app
-        .get_webview_window("main")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-    shown.then_some(r)
+    let front = app.get_webview_window("main").is_some_and(|w| {
+        honoured(
+            w.is_visible().unwrap_or(false),
+            w.is_minimized().unwrap_or(true),
+            w.is_focused().unwrap_or(false),
+        )
+    });
+    front.then_some(r)
+}
+
+/// A rehearsal press clears what 重试 would replay, so an error capsule in the
+/// playground can never re-run (and paste) an earlier real dictation.
+pub(crate) fn forget_retry(audio: &mut Option<(Vec<u8>, u64)>, failed: &mut Option<String>) {
+    *audio = None;
+    *failed = None;
+}
+
+/// A scripted frame: the first of a run opens the panel; later ones only redraw
+/// it while it is up, so a panel the user closed stays closed.
+pub fn frame_shows(opens: bool, panel_up: bool) -> bool {
+    opens || panel_up
 }
 
 /// The name the agent card shows: the chosen agent, bound or not, else "Agent".
@@ -192,6 +214,31 @@ pub struct Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rehearsal_press_leaves_nothing_to_retry() {
+        let mut audio = Some((vec![1u8, 2, 3], 900));
+        let mut failed = Some("item-1".to_string());
+        forget_retry(&mut audio, &mut failed);
+        assert_eq!(audio, None);
+        assert_eq!(failed, None);
+    }
+
+    #[test]
+    fn rehearsal_counts_only_with_the_window_in_front() {
+        assert!(honoured(true, false, true));
+        assert!(!honoured(false, false, true));
+        assert!(!honoured(true, true, true));
+        assert!(!honoured(true, false, false));
+    }
+
+    #[test]
+    fn only_a_runs_first_frame_opens_the_panel() {
+        assert!(frame_shows(true, false));
+        assert!(frame_shows(true, true));
+        assert!(frame_shows(false, true));
+        assert!(!frame_shows(false, false));
+    }
 
     #[test]
     fn each_beat_has_its_route() {

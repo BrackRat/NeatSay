@@ -709,6 +709,6 @@ export async function setRehearsal(beat: number | null): Promise<void> {
   if (beat === null) mockHeld = false;
 }
 
-export async function rehearsalShow(_view: AgentView): Promise<void> {}
+export async function rehearsalShow(_view: AgentView, _opens: boolean): Promise<void> {}
 
 export async function rehearsalClose(): Promise<void> {}
