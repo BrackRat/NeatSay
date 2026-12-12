@@ -253,6 +253,19 @@ export interface AgentView {
   plan: { content: string; status: string }[];
   permission: AgentPermissionView | null;
   error: string | null;
+  /** Earlier turns of this session, oldest first. */
+  earlier: PastTurn[];
+  /** Where the pointer went while the instruction was spoken (PNG, base64). */
+  attention_thumb: string | null;
+}
+
+/** A finished turn of the same session, shown above the current one. */
+export interface PastTurn {
+  instruction: string;
+  entries: AgentStep[];
+  phase: AgentPhase;
+  error: string | null;
+  attention_thumb: string | null;
 }
 
 export interface RewriteInfo {

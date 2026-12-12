@@ -222,7 +222,7 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
         let (app_v, state_v) = (app.clone(), state.clone());
         let v = state
             .agent
-            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, &instruction, move |v| push_view(&app_v, &state_v, v))
+            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, instruction.as_str(), move |v| push_view(&app_v, &state_v, v))
             .await;
         crate::hotkey::log_hotkey(&state, &format!("agent task ended: {:?}", v.phase));
         item.polished_text = v.text.trim().to_string();

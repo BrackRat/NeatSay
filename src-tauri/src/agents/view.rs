@@ -3,7 +3,8 @@
 
 use crate::agents::acp::{AgentEvent, ContentBlock, StopReason, ToolContent, ToolInfo};
 pub use crate::models::{
-    AgentStep, AgentOptionView, AgentPermissionView, AgentPhase, AgentToolContent, AgentToolView, AgentView, PlanEntryView,
+    AgentStep, AgentOptionView, AgentPermissionView, AgentPhase, AgentToolContent, AgentToolView, AgentView, PastTurn,
+    PlanEntryView,
 };
 pub use crate::platform::SceneInfo;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,9 @@ pub const MAX_ENTRIES: usize = 120;
 const MAX_IMAGE: usize = 3 << 20;
 /// A finished session is reused for the next task within this long.
 pub const REUSE_MS: u64 = 600_000;
+/// Earlier turns of a session the panel shows, and how many steps of each.
+pub const MAX_TURNS: usize = 6;
+pub const MAX_TURN_ENTRIES: usize = 40;
 
 pub fn new_view(agent_id: &str, agent_name: &str, instruction: &str) -> AgentView {
     AgentView {
@@ -26,8 +30,44 @@ pub fn new_view(agent_id: &str, agent_name: &str, instruction: &str) -> AgentVie
         dropped: 0,
         plan: Vec::new(),
         permission: None,
+        earlier: Vec::new(),
+        attention_thumb: None,
         queued: Vec::new(),
         error: None,
+    }
+}
+
+/// A finished turn as it is read back later: the reply and the tool rows, without
+/// thoughts, pictures or tool output, so the panel stays light.
+pub fn past_turn(v: &AgentView) -> PastTurn {
+    let mut entries: Vec<AgentStep> = v
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            AgentStep::Text { .. } => Some(e.clone()),
+            AgentStep::Tool { tool } => {
+                Some(AgentStep::Tool { tool: AgentToolView { output: None, content: Vec::new(), ..tool.clone() } })
+            }
+            _ => None,
+        })
+        .collect();
+    if entries.len() > MAX_TURN_ENTRIES {
+        entries.drain(..entries.len() - MAX_TURN_ENTRIES);
+    }
+    PastTurn {
+        instruction: v.instruction.clone(),
+        entries,
+        phase: v.phase,
+        error: v.error.clone(),
+        attention_thumb: v.attention_thumb.clone(),
+    }
+}
+
+/// Adds `turn` to a session's turns, keeping the last `MAX_TURNS`.
+pub fn remember(turns: &mut Vec<PastTurn>, turn: PastTurn) {
+    turns.push(turn);
+    if turns.len() > MAX_TURNS {
+        turns.drain(..turns.len() - MAX_TURNS);
     }
 }
 
@@ -470,6 +510,41 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         assert!(matches!(&blocks[0], ContentBlock::Text(t) if t.contains("插话") && t.contains("中断")));
         assert_eq!(blocks[1], ContentBlock::Text("不是 Data，是 Date".into()));
+    }
+
+    #[test]
+    fn remembered_turns_are_capped_and_light() {
+        let mut v = view();
+        apply(&mut v, &AgentEvent::ThoughtChunk("想".into()), || 0);
+        apply(&mut v, &AgentEvent::MessageChunk("看".into()), || 0);
+        apply(&mut v, &AgentEvent::MessageImage { mime: "image/png".into(), data: "AA".into() }, || 0);
+        apply(&mut v, &tool("t1"), || 0);
+        if let Some(AgentStep::Tool { tool }) = v.entries.last_mut() {
+            tool.output = Some("很长的输出".into());
+            tool.content = vec![AgentToolContent::Text { text: "x".into() }];
+        }
+        v.attention_thumb = Some("T".into());
+        finish(&mut v, Ok(StopReason::Cancelled));
+        let t = past_turn(&v);
+        assert_eq!(t.instruction, "整理桌面");
+        assert_eq!(t.phase, AgentPhase::Cancelled);
+        assert_eq!(t.attention_thumb.as_deref(), Some("T"));
+        // Only what is read back: the reply and the tool rows, without their output.
+        assert_eq!(t.entries.len(), 2);
+        assert_eq!(t.entries[0], AgentStep::Text { text: "看".into() });
+        assert!(matches!(&t.entries[1], AgentStep::Tool { tool } if tool.output.is_none() && tool.content.is_empty()));
+
+        let mut turns = Vec::new();
+        for i in 0..(MAX_TURNS + 2) {
+            let mut v = new_view("claude", "Claude Code", &format!("第{i}句"));
+            for n in 0..(MAX_TURN_ENTRIES + 5) {
+                apply(&mut v, &tool(&format!("x{n}")), || 0);
+            }
+            remember(&mut turns, past_turn(&v));
+        }
+        assert_eq!(turns.len(), MAX_TURNS);
+        assert_eq!(turns[0].instruction, "第2句");
+        assert_eq!(turns.last().unwrap().entries.len(), MAX_TURN_ENTRIES);
     }
 
     #[test]

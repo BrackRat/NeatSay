@@ -7,6 +7,30 @@ import type { AgentStep, AgentToolView, AgentView, OverlayPayload } from "@/lib/
  * Dev only, outside Tauri: loops through a dictation so the capsule can be
  * reviewed in a browser. Does nothing in the app.
  */
+/** A stand-in for the pointer-area thumbnail: a light screen crop with a faint path on it. */
+let thumbCache: string | null = null;
+function devThumb(): string {
+  if (thumbCache) return thumbCache;
+  const c = document.createElement("canvas");
+  c.width = 192;
+  c.height = 80;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#F4F4F2";
+  g.fillRect(0, 0, 192, 80);
+  g.fillStyle = "#D9D9D6";
+  for (let i = 0; i < 4; i++) g.fillRect(14 + i * 44, 14, 34, 34);
+  g.fillStyle = "#3B82C4";
+  g.fillRect(58, 14, 34, 34);
+  g.strokeStyle = "rgba(255,106,43,.75)";
+  g.lineWidth = 2.5;
+  g.lineCap = "round";
+  g.beginPath();
+  for (let t = 0; t <= 1.6 * Math.PI * 2; t += 0.15) g.lineTo(75 + Math.cos(t) * (24 - t), 31 + Math.sin(t) * (20 - t));
+  g.stroke();
+  thumbCache = c.toDataURL("image/png").split(",")[1];
+  return thumbCache;
+}
+
 export function useDevCapsuleLoop(
   commitPayload: (p: OverlayPayload) => void,
   engineRef: React.RefObject<ReturnType<typeof createCapsuleMotion> | null>,
@@ -60,7 +84,8 @@ export function useDevCapsuleLoop(
     const agentMode = new URLSearchParams(window.location.search).has("agent");
     const view = (v: Partial<AgentView>): AgentView => ({
       agent_id: "claude", agent_name: "Claude Code", instruction: "把这里的 PNG 图片都转成 JPG 格式",
-      phase: "working", text: "", entries: [], dropped: 0, plan: [], permission: null, error: null, ...v,
+      phase: "working", text: "", entries: [], dropped: 0, plan: [], permission: null, error: null,
+      earlier: [], attention_thumb: null, ...v,
     });
     const agentAt = (v: Partial<AgentView>, ms: number): [OverlayPayload, number] => [{ ...base, state: "agent", agent: view(v) }, ms];
     const dir = "C:\\Users\\me\\Downloads\\testcase";
@@ -104,6 +129,10 @@ export function useDevCapsuleLoop(
     const done: AgentStep = { type: "text", text: summary };
     const permission = { request_id: 1, title: `rm -f "${dir}\\*.png"`, options: [
       { id: "once", label: "允许", kind: "allow_once" }, { id: "always", label: "总是允许", kind: "allow_always" }, { id: "no", label: "拒绝", kind: "reject_once" }] };
+    const again = "这张图片也一起转一下";
+    const firstTurn = { instruction: view({}).instruction, entries: [intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done].map((e) => e.type === "tool" ? { ...e, tool: { ...e.tool, output: null, content: [] } } : e), phase: "done" as const, error: null, attention_thumb: null };
+    const againReply: AgentStep = { type: "text", text: "好的，你指的是左上角那张 `cover.webp`，我把它也转成 JPG。" };
+    const againDone: AgentStep = { type: "text", text: "已转好：`cover.jpg`，118 KB。" };
     const agentSteps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
       [{ ...base, state: "listening", caption: true, agent_target: "Claude Code" }, 3200],
@@ -117,6 +146,11 @@ export function useDevCapsuleLoop(
       agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("in_progress")], plan: plan(3) }, 900),
       agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), { type: "text", text: summary.slice(0, Math.floor(summary.length / 3)) }], plan: plan(4) }, 450),
       agentAt({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }, 4200),
+      // An interjection in the same session: the first turn stays above.
+      [{ ...base, state: "listening", caption: true, agent_target: "Claude Code" }, 2600],
+      [{ ...base, state: "polishing", caption: true, agent_target: "Claude Code" }, 1000],
+      agentAt({ instruction: again, attention_thumb: devThumb(), earlier: [firstTurn], phase: "working", entries: [againReply], text: againReply.text }, 1400),
+      agentAt({ instruction: again, attention_thumb: devThumb(), earlier: [firstTurn], phase: "done", entries: [againReply, againDone], text: againDone.text }, 3600),
       [{ ...base, state: "hidden" }, 900],
       agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
     ];
