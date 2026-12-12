@@ -164,6 +164,12 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene
     if route_press(false, scene.kind, true) != PressRoute::Agent {
         return;
     }
+    let job = make_job(app, state, entry, launch, scene);
+    *state.agent_job.lock().unwrap() = Some(job);
+}
+
+/// The job for a press handed to the agent, its pointer capture started.
+fn make_job(app: &AppHandle, state: &Arc<SharedState>, entry: AgentEntry, launch: Launchable, scene: SceneInfo) -> AgentJob {
     // While the agent works the words go to its session, wherever the press was.
     let interject = state.agent.is_busy();
     let cwd = match state.agent.current_cwd().filter(|_| interject) {
@@ -183,7 +189,69 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene
     // A new task replaces the last one's panel; the capsule takes over while listening.
     state.agent_panel.store(false, Ordering::SeqCst);
     let attention = Some(start_capture(state));
-    *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd, interject, attention });
+    AgentJob { entry, launch, scene, cwd, interject, attention }
+}
+
+/// What a right-Shift flip does to the press being recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flip {
+    ToAgent,
+    ToDictation,
+    /// Wanted the agent, but none is ready (or the press had no scene): the capsule shakes.
+    Refused,
+    /// Not listening, or the press rewrites a selection (a dictation of its own).
+    Ignored,
+}
+
+pub(crate) fn flip_outcome(recording: bool, rewriting: bool, has_job: bool, agent_ready: bool, has_scene: bool) -> Flip {
+    if !recording || rewriting {
+        Flip::Ignored
+    } else if has_job {
+        Flip::ToDictation
+    } else if agent_ready && has_scene {
+        Flip::ToAgent
+    } else {
+        Flip::Refused
+    }
+}
+
+/// Ends the pointer capture of a press that no longer goes to the agent.
+fn stop_capture() {
+    CAPTURE_GEN.fetch_add(1, Ordering::SeqCst);
+    crate::platform::hide_trail();
+}
+
+/// Right Shift tapped while listening: the press switches between dictation and the agent.
+/// The recording, its audio and the live caption carry on.
+pub(crate) fn flip_mode(app: &AppHandle, state: &Arc<SharedState>) {
+    let ready = ready_agent(state);
+    let scene = state.press_scene.lock().unwrap().clone();
+    let outcome = flip_outcome(
+        state.is_recording.load(Ordering::SeqCst),
+        state.rewrite.lock().unwrap().is_some(),
+        state.agent_job.lock().unwrap().is_some(),
+        ready.is_some(),
+        scene.is_some(),
+    );
+    match outcome {
+        Flip::Ignored => return,
+        Flip::ToAgent => {
+            let ((entry, launch), scene) = (ready.expect("ready"), scene.expect("scene"));
+            crate::hotkey::log_hotkey(state, &format!("flip → agent {}", entry.id));
+            let job = make_job(app, state, entry, launch, scene);
+            *state.agent_job.lock().unwrap() = Some(job);
+        }
+        Flip::ToDictation => {
+            crate::hotkey::log_hotkey(state, "flip → dictation");
+            *state.agent_job.lock().unwrap() = None;
+            stop_capture();
+        }
+        Flip::Refused => {
+            crate::hotkey::log_hotkey(state, "flip refused: no agent ready");
+            state.flip_refused.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    show_overlay(app, state, crate::overlay::listening_payload(state), true);
 }
 
 /// The panel is open and nothing else uses the capsule right now.
@@ -382,6 +450,16 @@ pub(crate) fn on_escape(app: &AppHandle, state: &Arc<SharedState>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flip_outcome_covers_each_case() {
+        assert_eq!(flip_outcome(false, false, false, true, true), Flip::Ignored);
+        assert_eq!(flip_outcome(true, true, false, true, true), Flip::Ignored);
+        assert_eq!(flip_outcome(true, false, true, true, true), Flip::ToDictation);
+        assert_eq!(flip_outcome(true, false, false, true, true), Flip::ToAgent);
+        assert_eq!(flip_outcome(true, false, false, false, true), Flip::Refused);
+        assert_eq!(flip_outcome(true, false, false, true, false), Flip::Refused);
+    }
 
     #[test]
     fn route_press_table() {

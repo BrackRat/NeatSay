@@ -164,6 +164,8 @@ pub fn run() {
                 agent_panel: AtomicBool::new(false),
                 agent_view: std::sync::Mutex::new(None),
                 last_agent_job: std::sync::Mutex::new(None),
+                press_scene: std::sync::Mutex::new(None),
+                flip_refused: std::sync::atomic::AtomicU32::new(0),
             });
 
             app.manage(shared.clone());
