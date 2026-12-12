@@ -52,8 +52,10 @@ pub(crate) struct SharedState {
     pub(crate) agent: crate::agents::runtime::AgentRuntime,
     /// Set at a press that goes to the agent; taken when recording stops.
     pub(crate) agent_job: std::sync::Mutex<Option<crate::dictation::agent::AgentJob>>,
-    /// The capsule is the agent panel (a dictation taking it over clears this).
+    /// The agent panel is open (a dictation may cover it for a while).
     pub(crate) agent_panel: AtomicBool,
+    /// What the panel last showed, to bring it back after a dictation.
+    pub(crate) agent_view: std::sync::Mutex<Option<crate::models::AgentView>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

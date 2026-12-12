@@ -146,7 +146,6 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         }
     } else {
         *state.agent_job.lock().unwrap() = None;
-        state.agent_panel.store(false, Ordering::SeqCst);
     }
     *state.rewrite.lock().unwrap() = rewrite;
 

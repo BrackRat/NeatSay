@@ -162,6 +162,7 @@ pub fn run() {
                 agent: crate::agents::runtime::AgentRuntime::new(),
                 agent_job: std::sync::Mutex::new(None),
                 agent_panel: AtomicBool::new(false),
+                agent_view: std::sync::Mutex::new(None),
             });
 
             app.manage(shared.clone());
