@@ -158,6 +158,7 @@ pub fn run() {
                 overlay_hover: AtomicBool::new(false),
                 overlay_hover_left_at: AtomicU64::new(0),
                 icons: app_icons::IconCache::new(icons_dir),
+                agents: std::sync::Mutex::new(Vec::new()),
             });
 
             app.manage(shared.clone());
@@ -318,6 +319,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::agents::list_agents,
+            commands::agents::prepare_agent_adapter,
+            commands::agents::remove_agent_adapter,
+            commands::agents::clear_agent_adapters,
+            commands::agents::agent_adapters_size,
             commands::config::get_bootstrap_state,
             commands::config::list_microphones,
             commands::config::save_config,

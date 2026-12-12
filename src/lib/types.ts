@@ -235,3 +235,19 @@ export interface Release {
   notes: ReleaseNotes;
   payload: { url: string; size: number; sha256: string };
 }
+
+/** Whether an agent can run on this computer (see agents/detect.rs). */
+export type AgentStatus =
+  | { state: "missing" }
+  | { state: "needs_node" }
+  | { state: "adapter_missing" }
+  | { state: "ready" };
+
+/** One agent as the settings page shows it. */
+export interface AgentInfo {
+  entry: AgentEntry;
+  status: AgentStatus;
+  version: string | null;
+  /** "user": the user's own adapter on PATH; "neatsay": prepared by NeatSay. */
+  adapter_source: string | null;
+}

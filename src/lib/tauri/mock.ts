@@ -3,6 +3,7 @@
  * same API as bridge.ts, so every screen renders without the Rust side.
  */
 import type {
+  AgentInfo,
   AppConfig,
   AppIdentity,
   BackupBundle,
@@ -550,4 +551,70 @@ export async function ackWhatsNew(): Promise<void> {
 export async function openUrl(url: string): Promise<void> {
   if (!url) return;
   window.open(url, "_blank", "noopener");
+}
+
+// ---- agents: a few entries in different states, for the settings preview ----
+
+const mockAgents: AgentInfo[] = [
+  {
+    entry: { id: "claude", name: "Claude Code", requires: "claude", builtin: true,
+      launch: { kind: "npm_adapter", package: "@agentclientprotocol/claude-agent-acp", version: "0.117.1", bin: "claude-agent-acp", args: [] } },
+    status: { state: "adapter_missing" }, version: "2.1.332 (Claude Code)", adapter_source: null,
+  },
+  {
+    entry: { id: "codex", name: "Codex", requires: "codex", builtin: true,
+      launch: { kind: "npm_adapter", package: "@agentclientprotocol/codex-acp", version: "2.14.0", bin: "codex-acp", args: [] } },
+    status: { state: "missing" }, version: null, adapter_source: null,
+  },
+  {
+    entry: { id: "antigravity", name: "Antigravity", requires: "agy", builtin: true,
+      launch: { kind: "command", program: "agy", args: ["acp"] } },
+    status: { state: "ready" }, version: "1.5.27", adapter_source: null,
+  },
+  {
+    entry: { id: "pi", name: "Pi", requires: "pi", builtin: true, experimental: true,
+      launch: { kind: "npm_adapter", package: "pi-acp", version: "0.0.36", bin: "pi-acp", args: [] } },
+    status: { state: "adapter_missing" }, version: "0.9.1", adapter_source: null,
+  },
+];
+let mockAdapterBytes = 0;
+
+export async function listAgents(): Promise<AgentInfo[]> {
+  return mockAgents.map((a) => ({ ...a }));
+}
+
+export async function prepareAgentAdapter(id: string): Promise<AgentInfo[]> {
+  await new Promise((r) => setTimeout(r, 1200));
+  const a = mockAgents.find((x) => x.entry.id === id);
+  if (a) {
+    a.status = { state: "ready" };
+    a.adapter_source = "neatsay";
+    mockAdapterBytes += 73 * 1024 * 1024;
+  }
+  return listAgents();
+}
+
+export async function removeAgentAdapter(id: string): Promise<AgentInfo[]> {
+  const a = mockAgents.find((x) => x.entry.id === id);
+  if (a && a.adapter_source === "neatsay") {
+    a.status = { state: "adapter_missing" };
+    a.adapter_source = null;
+    mockAdapterBytes = Math.max(0, mockAdapterBytes - 73 * 1024 * 1024);
+  }
+  return listAgents();
+}
+
+export async function clearAgentAdapters(): Promise<AgentInfo[]> {
+  for (const a of mockAgents) {
+    if (a.adapter_source === "neatsay") {
+      a.status = { state: "adapter_missing" };
+      a.adapter_source = null;
+    }
+  }
+  mockAdapterBytes = 0;
+  return listAgents();
+}
+
+export async function agentAdaptersSize(): Promise<number> {
+  return mockAdapterBytes;
 }

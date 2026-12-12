@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentInfo,
   AppConfig,
   AppIdentity,
   BootstrapState,
@@ -195,3 +196,23 @@ export async function openUrl(url: string): Promise<void> {
   await invoke("open_url", { url });
 }
 
+
+export async function listAgents(): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("list_agents");
+}
+
+export async function prepareAgentAdapter(id: string): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("prepare_agent_adapter", { id });
+}
+
+export async function removeAgentAdapter(id: string): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("remove_agent_adapter", { id });
+}
+
+export async function clearAgentAdapters(): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("clear_agent_adapters");
+}
+
+export async function agentAdaptersSize(): Promise<number> {
+  return invoke<number>("agent_adapters_size");
+}

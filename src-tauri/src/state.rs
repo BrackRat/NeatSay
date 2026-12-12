@@ -46,6 +46,8 @@ pub(crate) struct SharedState {
     /// monotonic_ms() when the pointer last left it; 0 = never entered.
     pub(crate) overlay_hover_left_at: AtomicU64,
     pub(crate) icons: crate::app_icons::IconCache,
+    /// What the last agent detection found (settings refresh it; the hotkey reads it).
+    pub(crate) agents: std::sync::Mutex<Vec<crate::commands::agents::AgentSlot>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
