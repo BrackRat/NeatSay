@@ -74,7 +74,9 @@ export function PlantStage({
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const cursorRef = React.useRef<HTMLDivElement | null>(null);
   const [card, setCard] = React.useState<string | null>(null);
-  const lastMove = React.useRef(0);
+  const pointer = React.useRef<{ x: number; y: number } | null>(null);
+  const dwellRef = React.useRef(onDwell);
+  dwellRef.current = onDwell;
   const callbacks = React.useRef({ onDemoKey, onDemoDone });
   callbacks.current = { onDemoKey, onDemoDone };
 
@@ -144,21 +146,32 @@ export function PlantStage({
     };
   }, [demo]);
 
-  const move = (i: number) => {
-    const now = performance.now();
-    const dt = lastMove.current ? Math.min(now - lastMove.current, 80) : 0;
-    lastMove.current = now;
-    if (tracking) onDwell(i, dt);
-  };
+  // While the key is held, the plant under the pointer gains time, moving or not.
+  React.useEffect(() => {
+    if (!tracking) return;
+    const TICK = 50;
+    const id = window.setInterval(() => {
+      const p = pointer.current;
+      if (!p) return;
+      const hit = document.elementFromPoint(p.x, p.y)?.closest<HTMLElement>("[data-plant]");
+      if (hit) dwellRef.current(Number(hit.dataset.plant), TICK);
+    }, TICK);
+    return () => window.clearInterval(id);
+  }, [tracking]);
 
   return (
-    <div ref={stageRef} className="absolute inset-0 bg-[#FAFAF9]">
+    <div
+      ref={stageRef}
+      onMouseMove={(e) => (pointer.current = { x: e.clientX, y: e.clientY })}
+      onMouseLeave={() => (pointer.current = null)}
+      className="absolute inset-0 bg-[#FAFAF9]"
+    >
       <div className="absolute inset-0 flex items-stretch gap-3.5 p-[22px]">
         {PLANT_ART.map((p, i) => (
           <div
             key={i}
             ref={i === 1 ? middleRef : undefined}
-            onMouseMove={() => move(i)}
+            data-plant={i}
             className={cn(
               "flex flex-1 items-end justify-center overflow-hidden rounded-[10px] transition-shadow duration-300",
               picked === i && "shadow-[0_0_0_2px_var(--acc)]"

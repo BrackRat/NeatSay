@@ -13,9 +13,13 @@ pub fn set_rehearsal(beat: Option<u8>, state: State<'_, Arc<SharedState>>) {
     *state.rehearsal.lock().unwrap() = beat.and_then(rehearsal::start);
 }
 
-/// A frame of the scripted agent, drawn in the real panel.
+/// A frame of the scripted agent, drawn in the real panel. `opens` marks a run's
+/// first frame; later frames are dropped once the user closed the panel.
 #[tauri::command]
-pub fn rehearsal_show(view: AgentView, app: AppHandle, state: State<'_, Arc<SharedState>>) {
+pub fn rehearsal_show(view: AgentView, opens: bool, app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    if !rehearsal::frame_shows(opens, state.agent_panel.load(Ordering::SeqCst)) {
+        return;
+    }
     state.agent_panel.store(true, Ordering::SeqCst);
     agent::push_view(&app, state.inner(), &view);
 }

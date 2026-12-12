@@ -246,8 +246,9 @@ export async function setRehearsal(beat: number | null): Promise<void> {
 }
 
 /** Draws a frame of the playground's scripted agent in the real panel. */
-export async function rehearsalShow(view: AgentView): Promise<void> {
-  await invoke("rehearsal_show", { view });
+/** `opens`: the run's first frame; later frames don't reopen a panel the user closed. */
+export async function rehearsalShow(view: AgentView, opens: boolean): Promise<void> {
+  await invoke("rehearsal_show", { view, opens });
 }
 
 export async function rehearsalClose(): Promise<void> {

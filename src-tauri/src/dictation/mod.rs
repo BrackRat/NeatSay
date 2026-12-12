@@ -102,6 +102,10 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         *state.press_scene.lock().unwrap() = None;
         *state.agent_job.lock().unwrap() = None;
         *state.rewrite.lock().unwrap() = None;
+        rehearsal::forget_retry(
+            &mut state.last_audio.lock().unwrap(),
+            &mut state.last_failed_item_id.lock().unwrap(),
+        );
         if r.to_agent {
             // The real pointer trail: harmless, and what the user will see later.
             let _ = agent::start_capture(state);

@@ -151,10 +151,16 @@ pub fn record(job: &AgentJob, outcome: &str) -> AgentRecord {
 
 /// The default agent, when agent mode is on and it was last seen ready.
 /// Uses what the last detection found; never probes at the press.
+/// The real agent takes presses only once onboarding is done; until then the
+/// playground's scripted one is all there is.
+pub fn agent_allowed(agent_mode: bool, onboarding_completed: bool) -> bool {
+    agent_mode && onboarding_completed
+}
+
 pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable)> {
     let id = {
         let cfg = state.config.lock().unwrap();
-        if !cfg.agent_mode {
+        if !agent_allowed(cfg.agent_mode, cfg.onboarding_completed) {
             return None;
         }
         cfg.default_agent.clone()?
@@ -481,6 +487,13 @@ pub(crate) fn on_escape(app: &AppHandle, state: &Arc<SharedState>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_real_agent_before_onboarding_is_done() {
+        assert!(agent_allowed(true, true));
+        assert!(!agent_allowed(true, false));
+        assert!(!agent_allowed(false, true));
+    }
 
     #[test]
     fn flip_outcome_covers_each_case() {
