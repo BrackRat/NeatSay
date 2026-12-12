@@ -158,3 +158,12 @@ impl super::AgentHost for MacOs {
         Err(UNSUPPORTED.to_string())
     }
 }
+
+// The scene is never known: every press is treated as being in a text field.
+impl super::Scene for MacOs {
+    fn read_scene() -> super::SceneInfo {
+        super::SceneInfo::default()
+    }
+
+    fn warm_up() {}
+}

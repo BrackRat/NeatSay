@@ -15,6 +15,7 @@ mod hotkey_logic;
 #[cfg_attr(windows, allow(dead_code))]
 mod macos;
 mod overlay_geometry;
+mod scene_logic;
 #[cfg(windows)]
 pub(crate) mod windows;
 
@@ -142,6 +143,24 @@ pub trait SelfUpdate {
     fn discard_backup(current_exe: &Path);
     /// Tells the OS which version is installed now.
     fn record_installed_version(version: &str, current_exe: &Path);
+}
+
+pub use scene_logic::{FocusKind, SceneInfo};
+
+/// Where the hotkey was pressed: a text field or not, and in File Explorer
+/// which folder and files. `Unknown` (the default) when it cannot be told in time.
+pub trait Scene {
+    fn read_scene() -> SceneInfo;
+    /// Blocking: loads what the first read needs, so later reads are fast.
+    fn warm_up();
+}
+
+pub fn read_scene() -> SceneInfo {
+    <Current as Scene>::read_scene()
+}
+
+pub fn warm_up_scene() {
+    <Current as Scene>::warm_up()
 }
 
 /// Finding and starting the user's agent programs (ACP agents and adapters).
@@ -321,6 +340,7 @@ mod tests {
         let mut cmd = tokio::process::Command::new("x");
         assert_eq!(<MacOs as AgentHost>::prepare_child(&mut cmd).unwrap_err(), UNSUPPORTED);
         assert!(<MacOs as AgentHost>::extra_bin_dirs().is_empty());
+        assert_eq!(<MacOs as Scene>::read_scene().kind, FocusKind::Unknown);
     }
 
     #[cfg(windows)]
