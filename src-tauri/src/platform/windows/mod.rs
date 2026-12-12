@@ -8,6 +8,7 @@ mod input;
 pub(crate) mod install;
 mod overlay;
 mod secrets;
+mod scene;
 mod selection;
 mod system;
 mod update;
@@ -142,5 +143,14 @@ impl super::AgentHost for super::Windows {
     }
     fn adopt_child(child: &tokio::process::Child) -> Result<(), String> {
         agent_host::adopt_child(child)
+    }
+}
+
+impl super::Scene for super::Windows {
+    fn read_scene() -> super::SceneInfo {
+        scene::read_scene()
+    }
+    fn warm_up() {
+        scene::warm_up()
     }
 }
