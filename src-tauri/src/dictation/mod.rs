@@ -530,6 +530,7 @@ pub(crate) async fn process_recorded_audio(
                             app_name: app_name.clone(),
                             style_name: Some(style_label(&config.polish_style, &config)),
                             rewrite_source: rewrite_source.clone(),
+                            agent: None,
                         };
                         history.insert(0, new_item.clone());
                         for audio in prune_history_by_retention(
@@ -558,6 +559,7 @@ pub(crate) async fn process_recorded_audio(
                         app_name: app_name.clone(),
                         style_name: Some(style_label(&config.polish_style, &config)),
                         rewrite_source: rewrite_source.clone(),
+                        agent: None,
                     };
                     history.insert(0, new_item.clone());
                     for audio in prune_history_by_retention(
@@ -765,6 +767,7 @@ pub(crate) async fn process_recorded_audio(
                             app_name: app_name.clone(),
                             style_name: Some(style_label(&config.polish_style, &config)),
                             rewrite_source: rewrite_source.clone(),
+                            agent: None,
                         },
                     );
                 }
@@ -836,6 +839,7 @@ pub(crate) fn save_interrupted_dictation(
         app_name: app_id.map(|a| a.display_name.clone()),
         style_name: Some(style_label(&config.polish_style, &config)),
         rewrite_source,
+        agent: None,
     };
     match join_res {
         Ok(Ok(result)) => {

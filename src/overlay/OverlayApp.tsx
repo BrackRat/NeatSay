@@ -331,7 +331,7 @@ export function OverlayApp() {
   // Drive the dot engine and the per-state choreography.
   React.useEffect(() => {
     const engine = engineRef.current;
-    const motion: MotionState = state === "hidden" ? "idle" : state;
+    const motion: MotionState = state === "hidden" ? "idle" : state === "agent" ? "polishing" : state;
     // Before the state: entering listening with a selection lays the text out first.
     rewriteTextRef.current?.setState(state, rewriteExcerpt);
     engine?.setState(motion);

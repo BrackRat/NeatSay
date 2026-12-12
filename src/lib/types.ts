@@ -141,6 +141,16 @@ export interface HistoryItem {
   /** Set when this rewrote selected text: the text as it was. `raw_text` is the
    *  spoken instruction and `polished_text` the replacement. */
   rewrite_source?: string | null;
+  /** Set when this was a task for an agent: `raw_text` is the spoken task and
+   *  `polished_text` the agent's final reply. */
+  agent?: AgentRecord | null;
+}
+
+export interface AgentRecord {
+  agent_id: string;
+  agent_name: string;
+  cwd: string;
+  outcome: "done" | "failed" | "cancelled";
 }
 
 export type OverlayState =
@@ -149,7 +159,8 @@ export type OverlayState =
   | "polishing"
   | "done"
   | "silent"
-  | "error";
+  | "error"
+  | "agent";
 
 export interface OverlayPayload {
   state: OverlayState;
@@ -173,6 +184,42 @@ export interface OverlayPayload {
   app_icon?: string | null;
   /** Set when this dictation rewrites the text selected in the target app. */
   rewrite?: RewriteInfo | null;
+  /** While listening: the agent this press hands the task to. */
+  agent_target?: string | null;
+  /** In the agent state: what the panel shows. */
+  agent?: AgentView | null;
+}
+
+export type AgentPhase = "starting" | "thinking" | "working" | "waiting" | "done" | "failed" | "cancelled";
+
+export interface AgentToolView {
+  id: string;
+  title: string;
+  status: "pending" | "in_progress" | "completed" | "failed";
+}
+
+export interface AgentOptionView {
+  id: string;
+  label: string;
+  kind: string;
+}
+
+export interface AgentPermissionView {
+  request_id: number;
+  title: string;
+  options: AgentOptionView[];
+}
+
+export interface AgentView {
+  agent_id: string;
+  agent_name: string;
+  instruction: string;
+  phase: AgentPhase;
+  text: string;
+  tools: AgentToolView[];
+  plan: { content: string; status: string }[];
+  permission: AgentPermissionView | null;
+  error: string | null;
 }
 
 export interface RewriteInfo {

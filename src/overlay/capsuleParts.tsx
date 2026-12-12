@@ -13,6 +13,7 @@ export const LABEL: Record<Exclude<OverlayState, "hidden">, string> = {
   done: "已输入",
   silent: "没听到声音",
   error: "处理失败",
+  agent: "Agent",
 };
 
 /** Labels while rewriting a selection: the speech is an instruction, not text to type. */
