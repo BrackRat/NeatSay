@@ -60,6 +60,8 @@ pub trait HotkeyControl: Send + Sync + 'static {
     fn set_style_keys_enabled(&self, enabled: bool);
     /// A recording is in progress (not polishing), so style keys apply.
     fn set_listening(&self, listening: bool);
+    /// An agent is ready, so a right-Shift tap while listening may flip the press to it.
+    fn set_flip_enabled(&self, enabled: bool);
 }
 
 pub trait Hotkeys {

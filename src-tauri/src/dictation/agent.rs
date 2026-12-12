@@ -45,6 +45,8 @@ pub struct AgentJob {
     pub interject: bool,
     /// The screen and the pointer's path while it was said.
     pub attention: Option<crate::agents::attention::SharedCapture>,
+    /// The agent panel was open at the press; a flip back to dictation reopens it.
+    pub panel_before: bool,
 }
 
 /// How often the pointer is sampled while the user speaks, and for how long at most.
@@ -56,6 +58,8 @@ static TURN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 /// The newest capture; an older one still fading stops drawing.
 static CAPTURE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The capture generation `stop_capture` ended; its thread clears the trail on the way out.
+static CAPTURE_STOPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The tail's half-width in physical pixels.
 const TAIL_RADIUS: f64 = 2.5;
 
@@ -74,8 +78,10 @@ fn start_capture(state: &Arc<SharedState>) -> crate::agents::attention::SharedCa
         let shot = crate::platform::capture_monitor_at(x, y);
         cap_t.lock().unwrap().shot = shot;
         let current = || CAPTURE_GEN.load(Ordering::SeqCst) == gen;
+        // A frame drawn after this capture was stopped or replaced is dropped.
         let draw = |frame: Option<attention::Layer>| match frame {
-            Some(l) => crate::platform::show_trail(l),
+            Some(l) if current() => crate::platform::show_trail(l),
+            Some(_) => {}
             None => crate::platform::hide_trail(),
         };
         let mut last = (x, y);
@@ -102,7 +108,10 @@ fn start_capture(state: &Arc<SharedState>) -> crate::agents::attention::SharedCa
             draw(attention::render_layer(&tail, glow, TAIL_RADIUS));
             std::thread::sleep(SAMPLE_EVERY);
         }
-        if current() {
+        // Ended here, or stopped by a flip back to dictation (nothing newer took over):
+        // clear the trail, after any frame this thread drew.
+        let latest = CAPTURE_GEN.load(Ordering::SeqCst);
+        if current() || CAPTURE_STOPPED.load(Ordering::SeqCst) == latest {
             crate::platform::hide_trail();
         }
     });
@@ -187,9 +196,9 @@ fn make_job(app: &AppHandle, state: &Arc<SharedState>, entry: AgentEntry, launch
         state.agent.prewarm(&entry, launch.clone(), cwd.clone());
     }
     // A new task replaces the last one's panel; the capsule takes over while listening.
-    state.agent_panel.store(false, Ordering::SeqCst);
+    let panel_before = state.agent_panel.swap(false, Ordering::SeqCst);
     let attention = Some(start_capture(state));
-    AgentJob { entry, launch, scene, cwd, interject, attention }
+    AgentJob { entry, launch, scene, cwd, interject, attention, panel_before }
 }
 
 /// What a right-Shift flip does to the press being recorded.
@@ -217,7 +226,8 @@ pub(crate) fn flip_outcome(recording: bool, rewriting: bool, has_job: bool, agen
 
 /// Ends the pointer capture of a press that no longer goes to the agent.
 fn stop_capture() {
-    CAPTURE_GEN.fetch_add(1, Ordering::SeqCst);
+    let stopped = CAPTURE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    CAPTURE_STOPPED.store(stopped, Ordering::SeqCst);
     crate::platform::hide_trail();
 }
 
@@ -226,10 +236,15 @@ fn stop_capture() {
 pub(crate) fn flip_mode(app: &AppHandle, state: &Arc<SharedState>) {
     let ready = ready_agent(state);
     let scene = state.press_scene.lock().unwrap().clone();
+    let rewriting = state.rewrite.lock().unwrap().is_some();
+    // Decided and applied under the job's lock, with `is_recording` read inside it:
+    // releasing the hotkey takes the job under the same lock, so a flip lands wholly
+    // before the release (and goes with it) or is ignored after it.
+    let mut job_slot = state.agent_job.lock().unwrap();
     let outcome = flip_outcome(
         state.is_recording.load(Ordering::SeqCst),
-        state.rewrite.lock().unwrap().is_some(),
-        state.agent_job.lock().unwrap().is_some(),
+        rewriting,
+        job_slot.is_some(),
         ready.is_some(),
         scene.is_some(),
     );
@@ -238,12 +253,13 @@ pub(crate) fn flip_mode(app: &AppHandle, state: &Arc<SharedState>) {
         Flip::ToAgent => {
             let ((entry, launch), scene) = (ready.expect("ready"), scene.expect("scene"));
             crate::hotkey::log_hotkey(state, &format!("flip → agent {}", entry.id));
-            let job = make_job(app, state, entry, launch, scene);
-            *state.agent_job.lock().unwrap() = Some(job);
+            *job_slot = Some(make_job(app, state, entry, launch, scene));
         }
         Flip::ToDictation => {
             crate::hotkey::log_hotkey(state, "flip → dictation");
-            *state.agent_job.lock().unwrap() = None;
+            if job_slot.take().is_some_and(|j| j.panel_before) {
+                state.agent_panel.store(true, Ordering::SeqCst);
+            }
             stop_capture();
         }
         Flip::Refused => {
@@ -251,6 +267,7 @@ pub(crate) fn flip_mode(app: &AppHandle, state: &Arc<SharedState>) {
             state.flip_refused.fetch_add(1, Ordering::SeqCst);
         }
     }
+    drop(job_slot);
     show_overlay(app, state, crate::overlay::listening_payload(state), true);
 }
 
@@ -505,6 +522,7 @@ mod tests {
             cwd: PathBuf::from("C:\\w"),
             interject: false,
             attention: None,
+            panel_before: false,
         };
         let r = record(&job, "failed");
         assert_eq!(r.agent_id, job.entry.id);

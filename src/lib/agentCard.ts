@@ -16,3 +16,16 @@ export const ALU_CARD = {
 export function cardTitle(continuing: boolean): "新对话" | "继续对话" {
   return continuing ? "继续对话" : "新对话";
 }
+
+/**
+ * Whether a payload's refusal counter means a new refused flip (the capsule shakes).
+ * Only listening payloads carry the real counter: the others are built with defaults (0).
+ */
+export function refusalStep(
+  seen: number | undefined,
+  state: string,
+  n: number | undefined,
+): { seen: number | undefined; shake: boolean } {
+  if (state !== "listening" || n === undefined) return { seen, shake: false };
+  return { seen: n, shake: seen !== undefined && n > seen };
+}
