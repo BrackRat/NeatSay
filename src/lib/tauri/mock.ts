@@ -82,6 +82,19 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
   },
   history: [
     {
+      id: "demo-agent",
+      created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+      duration_ms: 3100,
+      provider: "gemini",
+      style: "natural",
+      raw_text: "把桌面上的截图都移到“截图”文件夹里",
+      polished_text: "已完成，7 张截图都移到了桌面的“截图”文件夹里。如果需要同时删除原来的文件，告诉我即可。",
+      status: "success",
+      app_exe: "explorer.exe",
+      app_name: "文件资源管理器",
+      agent: { agent_id: "claude", agent_name: "Claude Code", cwd: "C:\\Users\\me\\Desktop", outcome: "done" },
+    },
+    {
       id: "demo-rewrite",
       created_at: new Date(Date.now() - 6 * 60 * 1000).toISOString(),
       duration_ms: 2600,

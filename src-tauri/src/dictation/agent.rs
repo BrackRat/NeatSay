@@ -62,6 +62,24 @@ pub fn outcome_of(phase: AgentPhase) -> &'static str {
     }
 }
 
+/// Runs `first` here and `second` on its own thread, at the same time.
+pub fn read_together<A, B: Send + 'static>(first: impl FnOnce() -> A, second: impl FnOnce() -> B + Send + 'static) -> (A, B) {
+    let handle = std::thread::spawn(second);
+    let a = first();
+    let b = handle.join().expect("scene read panicked");
+    (a, b)
+}
+
+/// How a press that went to `job` is recorded in history.
+pub fn record(job: &AgentJob, outcome: &str) -> AgentRecord {
+    AgentRecord {
+        agent_id: job.entry.id.clone(),
+        agent_name: job.entry.name.clone(),
+        cwd: job.cwd.display().to_string(),
+        outcome: outcome.to_string(),
+    }
+}
+
 /// The default agent, when agent mode is on and it was last seen ready.
 /// Uses what the last detection found; never probes at the press.
 pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable)> {
@@ -79,10 +97,11 @@ pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable
 
 /// For a press with no selection: decides whether it goes to the agent.
 /// `Err` means nothing should be recorded (the agent is busy; the user was told).
-pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>) -> Result<(), String> {
+/// `scene` was read at the press (only when an agent is ready).
+pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene: Option<SceneInfo>) -> Result<(), String> {
     *state.agent_job.lock().unwrap() = None;
     let Some((entry, launch)) = ready_agent(state) else { return Ok(()) };
-    let scene = crate::platform::read_scene();
+    let Some(scene) = scene else { return Ok(()) };
     match route_press(false, scene.kind, true, state.agent.is_busy()) {
         PressRoute::Busy => Err(BUSY_MESSAGE.to_string()),
         PressRoute::Agent => {
@@ -215,16 +234,11 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
         let (app_v, state_v) = (app.clone(), state.clone());
         let v = state
             .agent
-            .run(&job.entry, job.launch, job.cwd.clone(), prompt, &instruction, move |v| push_view(&app_v, &state_v, v))
+            .run(&job.entry, job.launch.clone(), job.cwd.clone(), prompt, &instruction, move |v| push_view(&app_v, &state_v, v))
             .await;
         crate::hotkey::log_hotkey(&state, &format!("agent task ended: {:?}", v.phase));
         item.polished_text = v.text.trim().to_string();
-        item.agent = Some(AgentRecord {
-            agent_id: job.entry.id.clone(),
-            agent_name: job.entry.name.clone(),
-            cwd: job.cwd.display().to_string(),
-            outcome: outcome_of(v.phase).to_string(),
-        });
+        item.agent = Some(record(&job, outcome_of(v.phase)));
         if v.phase == AgentPhase::Failed {
             item.status = RecordStatus::Failed;
             item.error_message = v.error.clone();
@@ -290,6 +304,31 @@ mod tests {
         // Agent mode off or not ready: dictate everywhere.
         assert_eq!(route_press(false, NotEditable, false, false), PressRoute::Dictate);
         assert_eq!(route_press(false, NotEditable, false, true), PressRoute::Dictate);
+    }
+
+    #[test]
+    fn selection_and_scene_are_read_at_the_same_time() {
+        // Both reads wait on other apps; one after the other they would delay the mic twice.
+        let slow = || std::thread::sleep(Duration::from_millis(120));
+        let started = std::time::Instant::now();
+        let (a, b) = read_together(|| { slow(); 1 }, move || { slow(); 2 });
+        assert_eq!((a, b), (1, 2));
+        assert!(started.elapsed() < Duration::from_millis(200), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_press_that_failed_before_the_agent_is_still_an_agent_record() {
+        let job = AgentJob {
+            entry: crate::agents::catalog::builtin_entries().into_iter().next().unwrap(),
+            launch: crate::agents::detect::Launchable { program: "x".into(), args: vec![], env: vec![] },
+            scene: Default::default(),
+            cwd: PathBuf::from("C:\\w"),
+        };
+        let r = record(&job, "failed");
+        assert_eq!(r.agent_id, job.entry.id);
+        assert_eq!(r.agent_name, job.entry.name);
+        assert_eq!(r.cwd, "C:\\w");
+        assert_eq!(r.outcome, "failed");
     }
 
     #[test]

@@ -57,6 +57,8 @@ pub(crate) struct SharedState {
     /// What the panel last showed, to bring it back after a dictation.
     pub(crate) agent_view: std::sync::Mutex<Option<crate::models::AgentView>>,
     /// The panel's measured height (CSS px), once it reported one.
+    /// The agent the last press went to, so retrying it goes there again.
+    pub(crate) last_agent_job: std::sync::Mutex<Option<crate::dictation::agent::AgentJob>>,
     pub(crate) agent_panel_px: std::sync::Mutex<Option<f64>>,
 }
 
