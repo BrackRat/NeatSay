@@ -348,6 +348,8 @@ mod tests {
                 dropped: 0,
                 plan: vec![],
                 permission: permission.then(|| AgentPermissionView { request_id: 1, title: "删除".into(), options: vec![] }),
+                earlier: vec![],
+                attention_thumb: None,
                 queued: vec![],
                 error: None,
             }),

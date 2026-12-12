@@ -6,7 +6,7 @@ use crate::agents::acp::{AcpClient, AcpError, AgentEvent, ContentBlock, StopReas
 use crate::agents::catalog::AgentEntry;
 use crate::agents::detect::Launchable;
 use crate::agents::rpc::{Incoming, RpcError, RpcPeer};
-use crate::agents::view::{self, AgentView, REUSE_MS};
+use crate::agents::view::{self, AgentView, PastTurn, REUSE_MS};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -44,6 +44,22 @@ struct SessionSlot {
     cwd: PathBuf,
     /// When its last turn ended; `None` for a fresh (prewarmed) session.
     ended_ms: Option<u64>,
+    /// Its finished turns, shown above the next one.
+    turns: Vec<PastTurn>,
+}
+
+/// What a turn shows before the agent says anything.
+#[derive(Debug, Clone, Default)]
+pub struct TurnHead {
+    pub instruction: String,
+    /// Where the pointer went while it was spoken (PNG, base64).
+    pub thumb: Option<String>,
+}
+
+impl From<&str> for TurnHead {
+    fn from(instruction: &str) -> Self {
+        TurnHead { instruction: instruction.into(), thumb: None }
+    }
 }
 
 struct Live {
@@ -56,8 +72,8 @@ struct Live {
 }
 
 impl Live {
-    /// A session in `cwd`: the current one if it can be reused, else a new one.
-    async fn session_for(&self, cwd: &Path) -> Result<String, AcpError> {
+    /// A session in `cwd` and its earlier turns: the current one if it can be reused, else a new one.
+    async fn session_for(&self, cwd: &Path) -> Result<(String, Vec<PastTurn>), AcpError> {
         let mut slot = self.session.lock().await;
         if let Some(s) = slot.as_ref() {
             let reusable = match s.ended_ms {
@@ -65,12 +81,12 @@ impl Live {
                 Some(ended) => view::should_reuse(Some(("", &s.cwd, ended)), "", cwd, now_ms()),
             };
             if reusable {
-                return Ok(s.id.clone());
+                return Ok((s.id.clone(), s.turns.clone()));
             }
         }
         let id = self.client.new_session(cwd).await?;
-        *slot = Some(SessionSlot { id: id.clone(), cwd: cwd.to_path_buf(), ended_ms: None });
-        Ok(id)
+        *slot = Some(SessionSlot { id: id.clone(), cwd: cwd.to_path_buf(), ended_ms: None, turns: Vec::new() });
+        Ok((id, Vec::new()))
     }
 }
 
@@ -156,11 +172,11 @@ impl AgentRuntime {
         launch: Launchable,
         cwd: PathBuf,
         prompt: Vec<ContentBlock>,
-        instruction: &str,
+        head: impl Into<TurnHead>,
         on_view: impl FnMut(&AgentView),
     ) -> AgentView {
         let connect = process_connect(entry, launch);
-        self.run_with(entry, connect, cwd, prompt, instruction, on_view).await
+        self.run_with(entry, connect, cwd, prompt, head, on_view).await
     }
 
     pub(crate) async fn run_with(
@@ -169,13 +185,15 @@ impl AgentRuntime {
         connect: Connect,
         cwd: PathBuf,
         prompt: Vec<ContentBlock>,
-        instruction: &str,
+        head: impl Into<TurnHead>,
         mut on_view: impl FnMut(&AgentView),
     ) -> AgentView {
+        let head = head.into();
         let inner = &self.0;
         // An interjection: the task still running is stopped first, in the same session.
         self.interrupt().await;
-        let mut v = view::new_view(&entry.id, &entry.name, instruction);
+        let mut v = view::new_view(&entry.id, &entry.name, &head.instruction);
+        v.attention_thumb = head.thumb;
         inner.busy.store(true, Ordering::SeqCst);
         inner.cancelled.store(false, Ordering::SeqCst);
         struct Idle<'a>(&'a Inner);
@@ -203,7 +221,10 @@ impl AgentRuntime {
         let session = match self.unless_cancelled(live.session_for(&cwd)).await {
             None => return self.end(&mut v, Ok(StopReason::Cancelled), None, &mut on_view),
             Some(Err(e)) => return self.end(&mut v, Err(describe(&e, entry)), None, &mut on_view),
-            Some(Ok(s)) => s,
+            Some(Ok((s, earlier))) => {
+                v.earlier = earlier;
+                s
+            }
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -336,6 +357,7 @@ impl AgentRuntime {
             if let Ok(mut slot) = live.session.try_lock() {
                 if let Some(s) = slot.as_mut() {
                     s.ended_ms = Some(now);
+                    view::remember(&mut s.turns, view::past_turn(v));
                 }
             }
             if live.dead.load(Ordering::SeqCst) {
@@ -734,6 +756,27 @@ mod tests {
         let first_b = log.iter().position(|(w, _)| *w == "b").unwrap();
         assert!(log[first_b..].iter().all(|(w, _)| *w == "b"));
         assert!(log[first_b..].iter().any(|(_, p)| *p == AgentPhase::Waiting));
+    }
+
+    #[tokio::test]
+    async fn a_reused_session_shows_its_earlier_turns() {
+        let rt = AgentRuntime::new();
+        let (connect, _fake) = fake(Mode::Normal);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let cwd = PathBuf::from("C:\\w");
+        let first = rt.run_with(&entry(), connect, cwd.clone(), vec![], "a", answering(&rt, Some("ok"), seen.clone())).await;
+        assert!(first.earlier.is_empty());
+        let unused: Connect = Box::new(|| Box::pin(async { Err("should not reconnect".to_string()) }));
+        let head = TurnHead { instruction: "b".into(), thumb: Some("VEhVTUI=".into()) };
+        let second = rt.run_with(&entry(), unused, cwd, vec![], head, answering(&rt, Some("ok"), seen.clone())).await;
+        assert_eq!(second.attention_thumb.as_deref(), Some("VEhVTUI="));
+        assert_eq!(second.earlier.len(), 1);
+        assert_eq!(second.earlier[0].instruction, "a");
+        assert_eq!(second.earlier[0].phase, AgentPhase::Done);
+        // A new folder is a new conversation.
+        let unused: Connect = Box::new(|| Box::pin(async { Err("should not reconnect".to_string()) }));
+        let third = rt.run_with(&entry(), unused, PathBuf::from("D:\\x"), vec![], "c", answering(&rt, Some("ok"), seen)).await;
+        assert!(third.earlier.is_empty());
     }
 
     #[tokio::test]

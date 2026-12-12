@@ -611,6 +611,16 @@ pub struct PlanEntryView {
     pub status: String,
 }
 
+/// A finished turn of the same session, shown above the current one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PastTurn {
+    pub instruction: String,
+    pub entries: Vec<AgentStep>,
+    pub phase: AgentPhase,
+    pub error: Option<String>,
+    pub attention_thumb: Option<String>,
+}
+
 /// The agent panel: one task, from start to finish.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentView {
@@ -626,6 +636,12 @@ pub struct AgentView {
     pub dropped: u32,
     pub plan: Vec<PlanEntryView>,
     pub permission: Option<AgentPermissionView>,
+    /// Earlier turns of this session, oldest first.
+    #[serde(default)]
+    pub earlier: Vec<PastTurn>,
+    /// Where the pointer went while the instruction was spoken (PNG, base64).
+    #[serde(default)]
+    pub attention_thumb: Option<String>,
     /// Asks that came while another was showing; shown one by one, oldest first.
     #[serde(skip)]
     pub queued: Vec<AgentPermissionView>,

@@ -28,7 +28,7 @@ import { parseBlocks, parseInline, type Block } from "@/lib/agentMarkdown";
 import { basename, groupTimeline, toolLabel, toolSummary } from "@/lib/agentTimeline";
 import { lineDiff } from "@/lib/lineDiff";
 import { CALM, GLIDE, MORPH, lerp, revealStep, safeCut, settle, smoothstep, stepSpring, type Spring } from "@/lib/motion";
-import type { AgentToolView, AgentView } from "@/lib/types";
+import type { AgentToolView, AgentView, PastTurn } from "@/lib/types";
 import { ACC, ERR, INK } from "./capsuleParts";
 
 const BG = "#111113";
@@ -526,6 +526,62 @@ function LiveText({ text }: { text: string }) {
   return <Markdown blocks={blocks} />;
 }
 
+/** What the user said, with where their pointer went while saying it. */
+const Bubble = React.forwardRef<HTMLDivElement, { text: string; thumb: string | null; past?: boolean }>(function Bubble(
+  { text, thumb, past },
+  ref,
+) {
+  return (
+    <div className="flex items-end justify-end gap-2 pt-3 pb-1">
+      {thumb ? (
+        <img
+          src={`data:image/png;base64,${thumb}`}
+          alt=""
+          className="h-10 max-w-[96px] shrink-0 rounded-md object-cover"
+          style={{ boxShadow: `0 0 0 1px ${LINE}`, opacity: past ? 0.6 : 1 }}
+        />
+      ) : null}
+      <div
+        ref={ref}
+        className="max-w-[85%] rounded-[14px] rounded-br-[5px] px-3 py-[7px] text-[13px] leading-[20px] whitespace-pre-wrap select-text"
+        style={{ background: past ? "#19191C" : "#1F1F23", color: past ? "#A9A9AE" : "#E8E8E6" }}
+      >
+        {text}
+      </div>
+    </div>
+  );
+});
+
+/** A finished turn of the same conversation, read back as it ended. */
+function EarlierTurn({ turn }: { turn: PastTurn }) {
+  const items = React.useMemo(() => groupTimeline(turn.entries), [turn.entries]);
+  return (
+    <div>
+      <Bubble text={turn.instruction} thumb={turn.attention_thumb} past />
+      <div className="-mx-1 space-y-2 pt-2 pb-1">
+        {items.map((it) =>
+          it.kind === "text" ? (
+            <div key={it.key} className="px-1 py-0.5 opacity-80">
+              <Markdown blocks={parseBlocks(it.text.trim())} />
+            </div>
+          ) : it.kind === "tools" ? (
+            <ToolGroup key={it.key} tools={it.tools} live={false} />
+          ) : null,
+        )}
+        {turn.phase === "cancelled" ? (
+          <div className="px-1 text-[11.5px]" style={{ color: FAINT }}>
+            已中断
+          </div>
+        ) : turn.error ? (
+          <div className="px-1 text-[11.5px]" style={{ color: FAINT }}>
+            {turn.error}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** Where the capsule and its caption were when the panel took over (viewport px). */
 export type Handoff = { capsule: DOMRect; caption: DOMRect | null; captionNode: HTMLElement | null };
 /** A viewport rect the panel needs room for (CSS px). */
@@ -841,16 +897,11 @@ export function AgentPanel({
 
           <div ref={scrollRef} onScroll={onScroll} className="ns-agent-scroll min-h-0 flex-1 overflow-y-auto px-4">
             <div ref={contentRef}>
+              {view.earlier.map((t, i) => (
+                <EarlierTurn key={i} turn={t} />
+              ))}
               {view.plan.length > 0 ? <Plan plan={view.plan} /> : null}
-              <div className="flex justify-end pt-3 pb-1">
-                <div
-                  ref={bubbleRef}
-                  className="max-w-[85%] rounded-[14px] rounded-br-[5px] px-3 py-[7px] text-[13px] leading-[20px] whitespace-pre-wrap select-text"
-                  style={{ background: "#1F1F23", color: "#E8E8E6" }}
-                >
-                  {view.instruction}
-                </div>
-              </div>
+              <Bubble ref={bubbleRef} text={view.instruction} thumb={view.attention_thumb} />
               {view.dropped > 0 ? (
                 <div className="pt-2 text-center text-[11px]" style={{ color: FAINT }}>
                   更早的 {view.dropped} 步已省略
