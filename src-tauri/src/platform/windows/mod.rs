@@ -114,6 +114,17 @@ impl System for super::Windows {
             .map(|_| ())
             .map_err(|e| format!("无法打开浏览器: {e}"))
     }
+    fn reveal_path(path: &Path) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let mut arg = std::ffi::OsString::from("/select,\"");
+        arg.push(path.as_os_str());
+        arg.push("\"");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(arg)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开文件夹: {e}"))
+    }
 }
 
 impl SelfUpdate for super::Windows {

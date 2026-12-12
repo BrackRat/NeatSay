@@ -306,6 +306,9 @@
     animation: ns-incoming-in 0.32s var(--ease-out-quint) both;
   }
   .ns-incoming.is-out { animation: ns-incoming-out 0.3s var(--ease-out-quint) both; }
+  /* The agent panel scrolls with a thin rail and no arrow buttons. */
+  .ns-agent-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
+
   /* Live caption box above the capsule: sized per frame, enters like the capsule. */
   .ns-caption {
     width: 0;

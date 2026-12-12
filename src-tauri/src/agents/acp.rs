@@ -233,6 +233,10 @@ pub fn route_incoming(msg: Incoming, peer: &RpcPeer) -> Option<AgentEvent> {
     match msg {
         Incoming::Notification { method, params } if method == "session/update" => parse_update(&params["update"]),
         Incoming::Notification { .. } => None,
+        Incoming::Barrier(done) => {
+            let _ = done.send(());
+            None
+        }
         Incoming::Request { id, method, params } if method == "session/request_permission" => {
             let options = params["options"]
                 .as_array()

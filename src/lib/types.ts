@@ -118,6 +118,8 @@ export interface AppConfig {
   rewrite_selection: boolean;
   /** Outside a text field, the hotkey hands the spoken task to `default_agent`. */
   agent_mode: boolean;
+  /** Answer the agent's permission asks with "allow once" without showing them. */
+  agent_auto_approve: boolean;
   default_agent: string | null;
   custom_agents: AgentEntry[];
   disabled_agents: string[];

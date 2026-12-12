@@ -77,11 +77,11 @@ export function useDevCapsuleLoop(
       agentAt({ text: reply, tools: tools(2, "completed") }, 700),
       agentAt({
         phase: "waiting", text: reply, tools: tools(3, "pending"),
-        permission: { request_id: 1, title: "移动 7 个文件到 C:\\Users\\me\\Desktop\\截图", options: [
+        permission: { request_id: 1, title: "New-Item -ItemType Directory -Path \"$env:USERPROFILE\\Desktop\\截图\" -Force; Get-ChildItem \"$env:USERPROFILE\\Desktop\" -Filter \"Screenshot*.png\" | Move-Item -Destination \"$env:USERPROFILE\\Desktop\\截图\"", options: [
           { id: "once", label: "允许", kind: "allow_once" }, { id: "always", label: "总是允许", kind: "allow_always" }, { id: "no", label: "拒绝", kind: "reject_once" }] },
       }, 3000),
       agentAt({ text: reply, tools: tools(3, "in_progress") }, 900),
-      agentAt({ phase: "done", text: `${reply}\n\n已完成：7 个文件都在“截图”文件夹里了。`, tools: tools(3, "completed") }, 3600),
+      agentAt({ phase: "done", text: `${reply}\n\n已完成，移动了这些文件：\n- [Screenshot 2026-12-01.png](file:///C:/Users/me/Desktop/%E6%88%AA%E5%9B%BE/Screenshot%202026-12-01.png)（1560×1080，169.7 KB）\n- [Screenshot 2026-12-03.png](file:///C:/Users/me/Desktop/%E6%88%AA%E5%9B%BE/Screenshot%202026-12-03.png)\n- 另外 5 个，见 \`C:\\Users\\me\\Desktop\\截图\`\n\n如果需要**同时删除**原来的文件，告诉我即可。`, tools: tools(3, "completed") }, 3600),
       [{ ...base, state: "hidden" }, 900],
       agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
     ];
@@ -96,7 +96,12 @@ export function useDevCapsuleLoop(
     let timer = 0;
     let listenStart = 0;
     let liveTimers: number[] = [];
+    const hold = agentMode ? Number(new URLSearchParams(window.location.search).get("agent") || NaN) : NaN;
     const next = () => {
+      if (!Number.isNaN(hold)) {
+        commitPayload(steps[hold % steps.length][0]);
+        return;
+      }
       const [p, ms] = steps[i++ % steps.length];
       if (p.state === "listening") listenStart = performance.now();
       commitPayload(p);

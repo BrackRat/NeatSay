@@ -284,6 +284,9 @@ pub struct AppConfig {
     /// Outside a text field, the hotkey hands the spoken task to `default_agent`.
     #[serde(default)]
     pub agent_mode: bool,
+    /// Answer the agent's permission asks with "allow once" without showing them.
+    #[serde(default = "default_true")]
+    pub agent_auto_approve: bool,
     #[serde(default)]
     pub default_agent: Option<String>,
     /// The user's own agents; one with a built-in's id replaces it.
@@ -345,6 +348,7 @@ impl Default for AppConfig {
             wheel_style_hint_count: 0,
             rewrite_selection: true,
             agent_mode: false,
+            agent_auto_approve: true,
             default_agent: None,
             custom_agents: Vec::new(),
             disabled_agents: Vec::new(),
@@ -530,6 +534,9 @@ pub struct OverlayPayload {
     /// In the Agent state: what the panel shows.
     #[serde(default)]
     pub agent: Option<AgentView>,
+    /// The panel's own height as it measured itself (CSS px); sizes the window.
+    #[serde(skip)]
+    pub panel_height: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -590,6 +597,9 @@ pub struct AgentView {
     pub tools: Vec<AgentToolView>,
     pub plan: Vec<PlanEntryView>,
     pub permission: Option<AgentPermissionView>,
+    /// Asks that came while another was showing; shown one by one, oldest first.
+    #[serde(skip)]
+    pub queued: Vec<AgentPermissionView>,
     pub error: Option<String>,
 }
 
@@ -616,6 +626,7 @@ impl Default for OverlayPayload {
             rewrite: None,
             agent_target: None,
             agent: None,
+            panel_height: None,
         }
     }
 }

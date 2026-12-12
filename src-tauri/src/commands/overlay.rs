@@ -49,4 +49,6 @@ pub fn set_overlay_hover(state: State<'_, Arc<SharedState>>, hovering: bool) {
             .overlay_hover_left_at
             .store(monotonic_ms(), Ordering::SeqCst);
     }
+    // The agent panel takes Esc while the pointer is on it.
+    crate::dictation::agent::refresh_esc(&state);
 }

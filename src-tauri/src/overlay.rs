@@ -87,9 +87,19 @@ pub(crate) const OVERLAY_HEIGHT: f64 = 100.0;
 /// Room for the live caption above the capsule.
 pub(crate) const OVERLAY_HEIGHT_CAPTION: f64 = 174.0;
 
-pub(crate) const AGENT_PANEL_WIDTH: f64 = 440.0;
+pub(crate) const AGENT_PANEL_WIDTH: f64 = 480.0;
 pub(crate) const AGENT_PANEL_MIN: f64 = 140.0;
-pub(crate) const AGENT_PANEL_MAX: f64 = 360.0;
+pub(crate) const AGENT_PANEL_MAX: f64 = 560.0;
+/// Window height around the panel: the gap below it and room for its shadow.
+pub(crate) const AGENT_PANEL_MARGIN: f64 = 56.0;
+
+/// Window height for the panel: what it measured, or the estimate until it has.
+pub(crate) fn agent_window_height(view: &crate::models::AgentView, measured: Option<f64>) -> f64 {
+    match measured {
+        Some(px) => (px + AGENT_PANEL_MARGIN).clamp(AGENT_PANEL_MIN, AGENT_PANEL_MAX),
+        None => agent_panel_height(view),
+    }
+}
 
 /// A rough height for the agent panel: enough for what it shows, up to the
 /// limit (past it the reply scrolls inside the panel).
@@ -115,7 +125,7 @@ pub(crate) fn agent_panel_height(view: &crate::models::AgentView) -> f64 {
 
 pub(crate) fn base_overlay_height_logical(payload: &OverlayPayload) -> f64 {
     if payload.state == OverlayState::Agent {
-        return payload.agent.as_ref().map(agent_panel_height).unwrap_or(AGENT_PANEL_MIN);
+        return payload.agent.as_ref().map(|v| agent_window_height(v, payload.panel_height)).unwrap_or(AGENT_PANEL_MIN);
     }
     let shows_caption = payload.caption
         && matches!(payload.state, OverlayState::Listening | OverlayState::Polishing);
@@ -129,7 +139,9 @@ pub(crate) fn base_overlay_height_logical(payload: &OverlayPayload) -> f64 {
 /// Window size for `next`; like the width, the height never shrinks between two visible states.
 pub(crate) fn overlay_size_logical(prev: &OverlayPayload, next: &OverlayPayload) -> (f64, f64) {
     let h = base_overlay_height_logical(next);
-    let h = if prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden {
+    // The panel sizes itself and may shrink; other states keep the taller window.
+    let both_panel = prev.state == OverlayState::Agent && next.state == OverlayState::Agent;
+    let h = if !both_panel && prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden {
         h.max(base_overlay_height_logical(prev))
     } else {
         h
@@ -234,6 +246,7 @@ pub(crate) fn hide_overlay(app: &AppHandle, state: &Arc<SharedState>) {
     // An open agent panel comes back instead of hiding.
     if let Some(panel) = crate::dictation::agent::panel_to_restore(state) {
         show_overlay(app, state, panel, true);
+        crate::dictation::agent::refresh_esc(state);
         return;
     }
     let gen = state.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -355,6 +368,7 @@ mod tests {
                     .collect(),
                 plan: vec![],
                 permission: permission.then(|| AgentPermissionView { request_id: 1, title: "删除".into(), options: vec![] }),
+                queued: vec![],
                 error: None,
             }),
             ..Default::default()
@@ -362,20 +376,38 @@ mod tests {
     }
 
     #[test]
+    fn agent_window_fits_the_measured_panel() {
+        let v = agent_payload("", 0, false).agent.unwrap();
+        // The panel measured itself: the window is that plus room for the shadow and the gap below.
+        assert_eq!(agent_window_height(&v, Some(200.0)), 200.0 + AGENT_PANEL_MARGIN);
+        assert_eq!(agent_window_height(&v, Some(10.0)), AGENT_PANEL_MIN);
+        assert_eq!(agent_window_height(&v, Some(2000.0)), AGENT_PANEL_MAX);
+        // Not measured yet: the estimate.
+        assert_eq!(agent_window_height(&v, None), agent_panel_height(&v));
+        // The panel may shrink while it stays a panel (a finished task drops its buttons).
+        let mut big = agent_payload("", 0, false);
+        big.panel_height = Some(400.0);
+        let mut small = agent_payload("", 0, false);
+        small.panel_height = Some(150.0);
+        assert_eq!(overlay_size_logical(&big, &small).1, 150.0 + AGENT_PANEL_MARGIN);
+    }
+
+    #[test]
     fn agent_panel_is_wide_and_grows_with_content() {
         let hidden = OverlayPayload::default();
         let small = agent_payload("", 0, false);
-        assert_eq!(overlay_size_logical(&hidden, &small), (440.0, 140.0));
+        assert_eq!(overlay_size_logical(&hidden, &small), (AGENT_PANEL_WIDTH, 140.0));
         let some = agent_payload("好的，我来看看桌面上有哪些文件。", 2, false);
         let (_, h) = overlay_size_logical(&hidden, &some);
-        assert!(h > 140.0 && h < 360.0, "{h}");
+        assert!(h > 140.0 && h < AGENT_PANEL_MAX, "{h}");
         let asking = agent_payload("好的，我来看看桌面上有哪些文件。", 2, true);
         assert!(overlay_size_logical(&hidden, &asking).1 > h);
         let long = agent_payload(&"很长的回复。".repeat(200), 5, true);
-        assert_eq!(overlay_size_logical(&hidden, &long).1, 360.0);
+        assert_eq!(overlay_size_logical(&hidden, &long).1, AGENT_PANEL_MAX);
         // Coming from the wide listening capsule keeps the wider window.
         let listening = OverlayPayload { state: OverlayState::Listening, style: Some(PolishStyle::Natural), ..Default::default() };
         assert_eq!(overlay_width_logical(&listening, &small), 640.0);
+        let _ = AGENT_PANEL_WIDTH;
     }
 
 }

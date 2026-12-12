@@ -67,6 +67,7 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     wheel_style_hint_count: 0,
     rewrite_selection: true,
     agent_mode: false,
+    agent_auto_approve: true,
     default_agent: null,
     custom_agents: [],
     disabled_agents: [],
@@ -629,3 +630,7 @@ export async function agentAnswerPermission(_requestId: number, _optionId: strin
 export async function agentCancel(): Promise<void> {}
 
 export async function agentClose(): Promise<void> {}
+
+export async function setAgentPanelHeight(_height: number): Promise<void> {}
+
+export async function revealFile(_url: string): Promise<void> {}

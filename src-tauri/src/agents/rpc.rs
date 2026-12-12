@@ -23,6 +23,9 @@ pub enum Incoming {
     Notification { method: String, params: Value },
     /// Must be answered with [`RpcPeer::respond`].
     Request { id: Value, method: String, params: Value },
+    /// Put in line by [`RpcPeer::barrier`]: everything read before it has
+    /// been handed over once it comes out. Answer it by sending on the sender.
+    Barrier(oneshot::Sender<()>),
 }
 
 type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>>;
@@ -31,6 +34,8 @@ pub struct RpcPeer {
     out: mpsc::UnboundedSender<String>,
     pending: Pending,
     next_id: AtomicU64,
+    /// Weak, so the incoming channel still closes when the agent's output ends.
+    incoming: mpsc::WeakUnboundedSender<Incoming>,
 }
 
 impl RpcPeer {
@@ -53,6 +58,7 @@ impl RpcPeer {
         });
 
         let pending_r = pending.clone();
+        let in_barrier = in_tx.downgrade();
         tokio::spawn(async move {
             let mut reader = BufReader::new(read);
             let mut buf = Vec::new();
@@ -85,7 +91,7 @@ impl RpcPeer {
             }
         });
 
-        (RpcPeer { out: out_tx, pending, next_id: AtomicU64::new(1) }, in_rx)
+        (RpcPeer { out: out_tx, pending, next_id: AtomicU64::new(1), incoming: in_barrier }, in_rx)
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
@@ -99,6 +105,17 @@ impl RpcPeer {
         }
         self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
         rx.await.unwrap_or(Err(RpcError::Closed))
+    }
+
+    /// Resolves once whoever reads the incoming messages has taken everything
+    /// that arrived before this call (e.g. the updates sent before a response).
+    pub fn barrier(&self) -> oneshot::Receiver<()> {
+        let (tx, rx) = oneshot::channel();
+        // Reader gone: `tx` drops and `rx` resolves at once.
+        if let Some(incoming) = self.incoming.upgrade() {
+            let _ = incoming.send(Incoming::Barrier(tx));
+        }
+        rx
     }
 
     pub fn notify(&self, method: &str, params: Value) -> Result<(), RpcError> {
@@ -199,6 +216,25 @@ mod tests {
         say(&mut w, json!({"jsonrpc":"2.0","id": first["id"],"result":"A"})).await;
         assert_eq!(a.await.unwrap().unwrap(), json!("A"));
         assert_eq!(b.await.unwrap().unwrap(), json!("B"));
+    }
+
+    #[tokio::test]
+    async fn barrier_after_a_response_comes_after_its_notifications() {
+        let (peer, mut rx, mut lines, mut w) = wired();
+        let peer = std::sync::Arc::new(peer);
+        let p = peer.clone();
+        let call = tokio::spawn(async move { p.request("session/prompt", json!({})).await });
+        let req = next_json(&mut lines).await;
+        say(&mut w, json!({"jsonrpc":"2.0","method":"session/update","params":{"last":true}})).await;
+        say(&mut w, json!({"jsonrpc":"2.0","id":req["id"],"result":{}})).await;
+        call.await.unwrap().unwrap();
+        let done = peer.barrier();
+        assert!(matches!(rx.recv().await, Some(Incoming::Notification { .. })));
+        match rx.recv().await {
+            Some(Incoming::Barrier(tx)) => tx.send(()).unwrap(),
+            other => panic!("expected barrier, got {other:?}"),
+        }
+        done.await.unwrap();
     }
 
     #[tokio::test]

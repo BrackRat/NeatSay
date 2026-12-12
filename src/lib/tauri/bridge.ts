@@ -228,3 +228,11 @@ export async function agentCancel(): Promise<void> {
 export async function agentClose(): Promise<void> {
   await invoke("agent_close");
 }
+
+export async function setAgentPanelHeight(height: number): Promise<void> {
+  await invoke("set_agent_panel_height", { height });
+}
+
+export async function revealFile(url: string): Promise<void> {
+  await invoke("reveal_file", { url });
+}

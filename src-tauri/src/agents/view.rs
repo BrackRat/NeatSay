@@ -21,6 +21,7 @@ pub fn new_view(agent_id: &str, agent_name: &str, instruction: &str) -> AgentVie
         tools: Vec::new(),
         plan: Vec::new(),
         permission: None,
+        queued: Vec::new(),
         error: None,
     }
 }
@@ -68,7 +69,7 @@ pub fn apply(view: &mut AgentView, ev: &AgentEvent, mut permission_id: impl FnMu
             view.plan = entries.iter().map(|e| PlanEntryView { content: e.content.clone(), status: e.status.clone() }).collect();
         }
         AgentEvent::Permission(ask) => {
-            view.permission = Some(AgentPermissionView {
+            let asked = AgentPermissionView {
                 request_id: permission_id(),
                 title: ask.title.clone(),
                 options: ask
@@ -76,12 +77,18 @@ pub fn apply(view: &mut AgentView, ev: &AgentEvent, mut permission_id: impl FnMu
                     .iter()
                     .map(|o| AgentOptionView { id: o.id.clone(), label: o.label.clone(), kind: o.kind.clone() })
                     .collect(),
-            });
+            };
+            if view.permission.is_some() {
+                view.queued.push(asked);
+            } else {
+                view.permission = Some(asked);
+            }
             view.phase = AgentPhase::Waiting;
         }
         AgentEvent::Exited(reason) => {
             view.phase = AgentPhase::Failed;
             view.permission = None;
+            view.queued.clear();
             view.error = Some(reason.clone().unwrap_or_else(|| "Agent 意外退出".into()));
         }
     }
@@ -90,16 +97,19 @@ pub fn apply(view: &mut AgentView, ev: &AgentEvent, mut permission_id: impl FnMu
 /// The user answered (or the runtime dropped) permission `request_id`.
 pub fn permission_answered(view: &mut AgentView, request_id: u64) {
     if view.permission.as_ref().is_some_and(|p| p.request_id == request_id) {
-        view.permission = None;
-        if !view.phase.is_finished() {
-            view.phase = AgentPhase::Working;
-        }
+        view.permission = (!view.queued.is_empty()).then(|| view.queued.remove(0));
+    } else {
+        view.queued.retain(|p| p.request_id != request_id);
+    }
+    if !view.phase.is_finished() && view.phase == AgentPhase::Waiting && view.permission.is_none() {
+        view.phase = AgentPhase::Working;
     }
 }
 
 /// The turn ended: how `session/prompt` returned.
 pub fn finish(view: &mut AgentView, stop: Result<StopReason, String>) {
     view.permission = None;
+    view.queued.clear();
     if view.phase.is_finished() {
         return;
     }
@@ -239,6 +249,29 @@ mod tests {
         // A stale id changes nothing.
         permission_answered(&mut v, 41);
         assert_eq!(v.phase, AgentPhase::Working);
+    }
+
+    #[test]
+    fn second_permission_waits_behind_the_first() {
+        let mut v = view();
+        let ask = |t: &str| AgentEvent::Permission(PermissionAsk { rpc_id: json!(t), title: t.into(), options: vec![] });
+        let mut ids = 0u64;
+        apply(&mut v, &ask("a"), || { ids += 1; ids });
+        apply(&mut v, &ask("b"), || { ids += 1; ids });
+        // The oldest ask is shown; the other waits.
+        assert_eq!(v.permission.as_ref().unwrap().title, "a");
+        permission_answered(&mut v, 1);
+        assert_eq!(v.permission.as_ref().unwrap().title, "b");
+        assert_eq!(v.phase, AgentPhase::Waiting);
+        permission_answered(&mut v, 2);
+        assert!(v.permission.is_none());
+        assert_eq!(v.phase, AgentPhase::Working);
+        // Answering a queued ask out of order (cancel) drops it from the queue.
+        apply(&mut v, &ask("c"), || { ids += 1; ids });
+        apply(&mut v, &ask("d"), || { ids += 1; ids });
+        permission_answered(&mut v, 4);
+        permission_answered(&mut v, 3);
+        assert!(v.permission.is_none());
     }
 
     #[test]

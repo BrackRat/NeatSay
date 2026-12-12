@@ -58,6 +58,8 @@ export const {
   agentAnswerPermission,
   agentCancel,
   agentClose,
+  setAgentPanelHeight,
+  revealFile,
 } = api;
 
 /** Mock icon for the overlay's browser dev loop. */
