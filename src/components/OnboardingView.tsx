@@ -13,6 +13,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { ExternalLink } from "@/components/ExternalLink";
 import { HotkeyPicker } from "@/components/HotkeyPicker";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { AgentBindStep } from "@/components/onboarding/AgentBindStep";
 import { ThemeHeroStep } from "@/components/onboarding/ThemeHeroStep";
 import { TitleBar } from "@/components/TitleBar";
 import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
@@ -35,9 +36,9 @@ interface OnboardingViewProps {
   onFinish: () => void;
 }
 
-type Step = "theme" | "asr" | "llm" | "try";
+type Step = "theme" | "asr" | "llm" | "try" | "agent" | "playground";
 type Role = "asr" | "llm";
-const STEPS: Step[] = ["theme", "asr", "llm", "try"];
+const STEPS: Step[] = ["theme", "asr", "llm", "try", "agent", "playground"];
 
 const SAMPLE_SENTENCE = "嗯，那个，明天上午十点我们开个会，讨论一下新版本的发布计划。";
 
@@ -50,7 +51,10 @@ export function OnboardingView({
   onSaveConfig,
   onFinish,
 }: OnboardingViewProps) {
-  const [step, setStep] = React.useState<Step>(isReady ? "try" : "theme");
+  // Browser preview: ?playground opens the agent playground directly.
+  const [step, setStep] = React.useState<Step>(() =>
+    new URLSearchParams(window.location.search).has("playground") ? "playground" : isReady ? "try" : "theme"
+  );
   const [selectedTheme, setSelectedTheme] = React.useState<HeroThemeChoice | null>(null);
   const stepIndex = STEPS.indexOf(step);
 
@@ -178,15 +182,27 @@ export function OnboardingView({
                         setStep("try");
                       }}
                     />
-                  ) : (
+                  ) : step === "try" ? (
                     <TryStep
                       config={config}
                       isRecording={isRecording}
                       history={history}
                       onSaveConfig={onSaveConfig}
                       onBack={() => setStep("llm")}
-                      onFinish={onFinish}
+                      onFinish={() => setStep("agent")}
                     />
+                  ) : step === "agent" ? (
+                    <AgentBindStep
+                      config={config}
+                      onSaveConfig={onSaveConfig}
+                      onBack={() => setStep("try")}
+                      onContinue={() => setStep("playground")}
+                    />
+                  ) : (
+                    // Replaced by the playground in the next task.
+                    <Button variant="brand" onClick={onFinish} className="h-10 w-full">
+                      开始使用
+                    </Button>
                   )}
                 </motion.div>
               </AnimatePresence>
@@ -516,10 +532,10 @@ function TryStep({
         {succeeded ? (
           <>
             <CheckCircle size={15} weight="fill" />
-            好了，开始使用
+            好了，继续
           </>
         ) : (
-          "跳过，直接开始"
+          "跳过"
         )}
       </Button>
 
