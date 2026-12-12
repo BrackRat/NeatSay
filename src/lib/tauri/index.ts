@@ -58,7 +58,7 @@ export const {
   agentAnswerPermission,
   agentCancel,
   agentClose,
-  setAgentPanelHeight,
+  setOverlayRegion,
   revealFile,
 } = api;
 

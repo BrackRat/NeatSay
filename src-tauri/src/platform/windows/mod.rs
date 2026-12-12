@@ -78,6 +78,9 @@ impl Windowing for super::Windows {
     fn hide_overlay_window(window: &WebviewWindow) {
         overlay::hide_overlay_window(window)
     }
+    fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
+        overlay::set_overlay_region(window, region)
+    }
 }
 
 impl Autostart for super::Windows {

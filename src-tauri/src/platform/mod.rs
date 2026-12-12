@@ -14,7 +14,7 @@ mod hotkey_logic;
 // Only the tests use it on Windows; it exists to be type-checked.
 #[cfg_attr(windows, allow(dead_code))]
 mod macos;
-mod overlay_geometry;
+pub(crate) mod overlay_geometry;
 mod scene_logic;
 #[cfg(windows)]
 pub(crate) mod windows;
@@ -110,6 +110,9 @@ pub trait Windowing {
     fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, height_logical: f64, clickable: bool);
     fn ensure_overlay_topmost(window: &WebviewWindow);
     fn hide_overlay_window(window: &WebviewWindow);
+    /// Limits where the overlay draws and takes clicks to `region` (physical px from
+    /// the window's top-left); None makes the whole window count again.
+    fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>);
 }
 
 pub trait Autostart {
@@ -237,6 +240,10 @@ pub fn ensure_overlay_topmost(window: &WebviewWindow) {
 
 pub fn hide_overlay_window(window: &WebviewWindow) {
     <Current as Windowing>::hide_overlay_window(window)
+}
+
+pub fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
+    <Current as Windowing>::set_overlay_region(window, region)
 }
 
 #[cfg_attr(debug_assertions, allow(dead_code))]

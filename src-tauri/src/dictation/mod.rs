@@ -438,6 +438,8 @@ pub(crate) async fn process_recorded_audio(
                 overlay_style_fields(&shown, &state.config.lock().unwrap(), &mut p);
                 attach_app_icon(&state, shown.app.as_ref(), &mut p);
                 p.rewrite = rewrite_info.clone();
+                // Keeps the agent window, so the capsule can morph into the panel.
+                p.agent_target = agent_job.as_ref().map(|j| j.entry.name.clone());
                 p
             },
             true,

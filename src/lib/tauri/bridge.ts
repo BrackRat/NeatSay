@@ -16,6 +16,7 @@ import type {
   ProviderId,
   Release,
   UpdateStatus,
+  OverlayRegion,
 } from "../types.ts";
 
 export async function getBootstrapState(): Promise<BootstrapState> {
@@ -229,8 +230,9 @@ export async function agentClose(): Promise<void> {
   await invoke("agent_close");
 }
 
-export async function setAgentPanelHeight(height: number): Promise<void> {
-  await invoke("set_agent_panel_height", { height });
+/** Where the overlay shows something (CSS px of a `vw` x `vh` page); clicks elsewhere go through. */
+export async function setOverlayRegion(region: OverlayRegion | null): Promise<void> {
+  await invoke("set_overlay_region", { region });
 }
 
 export async function revealFile(url: string): Promise<void> {

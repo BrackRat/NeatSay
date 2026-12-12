@@ -16,6 +16,7 @@ import {
   retryLastDictation,
   selectDictationStyle,
   setOverlayHover,
+  setOverlayRegion,
 } from "@/lib/tauri";
 import { quickStyles, stepStyle, styleName as nameOf } from "@/lib/styleLibrary";
 import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint, shouldShowWheelHint, WHEEL_HINT_LIMIT } from "@/lib/styleChip";
@@ -25,7 +26,7 @@ import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
 import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, REWRITE_LABEL, Slot } from "./capsuleParts";
 import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
-import { AgentPanel } from "./AgentPanel";
+import { AgentPanel, type Handoff, type Reserve } from "./AgentPanel";
 import { createRewriteText } from "./rewriteText";
 import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
 
@@ -38,6 +39,12 @@ import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
  * mark. Every other part of the capsule is a "slot" that animates its own width,
  * so the capsule grows and shrinks with its content instead of snapping.
  */
+
+/** Shown in the agent window (see `overlay::agent_sized`): fixed size, clicks pass outside what shows. */
+const agentSized = (p: OverlayPayload) =>
+  p.state === "agent" || ((p.state === "listening" || p.state === "polishing") && !!p.agent_target);
+/** Room kept around what shows, for shadows and enter motion (CSS px). */
+const REGION_PAD = 24;
 
 const WAVE_MASK = "linear-gradient(to right, transparent 0%, black 12%, black 90%, transparent 100%)";
 
@@ -523,10 +530,115 @@ export function OverlayApp() {
 
   const agentView = shownState === "agent" ? shown.agent ?? null : null;
 
+  // The agent window is larger than what it shows: tell the backend where the
+  // capsule, caption and panel are, so clicks anywhere else reach the app below.
+  const reserveRef = React.useRef<Reserve | null>(null);
+  const regionKeyRef = React.useRef("");
+  const regionRafRef = React.useRef(0);
+  const sendRegion = React.useCallback(() => {
+    regionRafRef.current = 0;
+    const p = payloadRef.current;
+    if (p.state === "hidden") {
+      regionKeyRef.current = "";
+      return;
+    }
+    if (!agentSized(p)) {
+      if (regionKeyRef.current !== "none") {
+        regionKeyRef.current = "none";
+        void setOverlayRegion(null);
+      }
+      return;
+    }
+    let l = Infinity;
+    let t = Infinity;
+    let r = -Infinity;
+    let b = -Infinity;
+    const add = (x: { left: number; top: number; right: number; bottom: number }) => {
+      l = Math.min(l, x.left);
+      t = Math.min(t, x.top);
+      r = Math.max(r, x.right);
+      b = Math.max(b, x.bottom);
+    };
+    const panel = document.querySelector("[data-ns-panel]");
+    for (const el of [captionRef.current, capsuleRef.current, panel]) {
+      if (!el || !el.getClientRects().length) continue;
+      const rc = el.getBoundingClientRect();
+      if (rc.width > 0 && rc.height > 0) add(rc);
+    }
+    const res = reserveRef.current;
+    if (res) add({ left: res.l, top: res.t, right: res.r, bottom: res.b });
+    if (!Number.isFinite(l)) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = Math.max(0, Math.floor((l - REGION_PAD) / 4) * 4);
+    const y = Math.max(0, Math.floor((t - REGION_PAD) / 4) * 4);
+    const x2 = Math.min(vw, Math.ceil((r + REGION_PAD) / 4) * 4);
+    const y2 = Math.min(vh, Math.ceil((b + REGION_PAD) / 4) * 4);
+    const key = [x, y, x2, y2, vw, vh].join();
+    if (key === regionKeyRef.current) return;
+    regionKeyRef.current = key;
+    void setOverlayRegion({ x, y, w: x2 - x, h: y2 - y, vw, vh });
+  }, []);
+  const scheduleRegion = React.useCallback(() => {
+    if (!regionRafRef.current) regionRafRef.current = requestAnimationFrame(sendRegion);
+  }, [sendRegion]);
+  React.useLayoutEffect(() => {
+    scheduleRegion();
+    // Again once enter motion has settled.
+    const id = window.setTimeout(scheduleRegion, 460);
+    return () => window.clearTimeout(id);
+  }, [payload, scheduleRegion]);
+  React.useEffect(() => {
+    const ro = new ResizeObserver(scheduleRegion);
+    for (const el of [captionRef.current, capsuleRef.current]) if (el) ro.observe(el);
+    // The window was resized: the backend dropped the region, so send it again.
+    const onResize = () => {
+      regionKeyRef.current = "";
+      scheduleRegion();
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", onResize);
+      cancelAnimationFrame(regionRafRef.current);
+      regionRafRef.current = 0;
+    };
+  }, [scheduleRegion]);
+  const onReserve = React.useCallback(
+    (r: Reserve | null) => {
+      reserveRef.current = r;
+      scheduleRegion();
+    },
+    [scheduleRegion],
+  );
+
+  // Where the capsule and caption are while a spoken task is on its way, so the
+  // panel can grow out of the one and the spoken text can glide in from the other.
+  const handoffRef = React.useRef<{ capsule: DOMRect; caption: DOMRect | null; at: number } | null>(null);
+  React.useLayoutEffect(() => {
+    if (!agentSized(payload) || payload.state === "agent") return;
+    const cap = capsuleRef.current?.getBoundingClientRect();
+    const c = captionRef.current;
+    const cr = c && c.classList.contains("on") && c.getClientRects().length ? c.getBoundingClientRect() : null;
+    if (cap && cap.width > 0) {
+      handoffRef.current = { capsule: cap, caption: cr && cr.width > 8 && cr.height > 8 ? cr : null, at: performance.now() };
+    }
+  });
+  const takeHandoff = React.useCallback((): Handoff | null => {
+    const h = handoffRef.current;
+    handoffRef.current = null;
+    if (!h || performance.now() - h.at > 1500) return null;
+    // Copied before the caption is cleared: the copy is what glides into the panel.
+    const node = h.caption && captionRef.current ? (captionRef.current.cloneNode(true) as HTMLElement) : null;
+    return { capsule: h.capsule, caption: node ? h.caption : null, captionNode: node };
+  }, []);
+
   return (
     <div className="flex h-screen w-screen flex-col items-center justify-end gap-2.5 bg-transparent pb-10 select-none">
       <canvas ref={fxRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
-      {agentView ? <AgentPanel view={agentView} visible={visible} /> : null}
+      {agentView ? (
+        <AgentPanel view={agentView} visible={visible} takeHandoff={takeHandoff} onReserve={onReserve} />
+      ) : null}
       <div
         ref={captionRef}
         aria-hidden

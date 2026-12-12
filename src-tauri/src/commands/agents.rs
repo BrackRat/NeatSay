@@ -151,14 +151,6 @@ pub fn agent_cancel(state: State<'_, Arc<SharedState>>) {
     state.agent.cancel();
 }
 
-/// The panel reports its own height so the window fits it.
-#[tauri::command]
-pub fn set_agent_panel_height(app: AppHandle, state: State<'_, Arc<SharedState>>, height: f64) {
-    if height.is_finite() && height > 0.0 {
-        crate::dictation::agent::panel_measured(&app, &state, height);
-    }
-}
-
 #[tauri::command]
 pub fn agent_close(app: AppHandle, state: State<'_, Arc<SharedState>>) {
     crate::dictation::agent::close_panel(&app, &state);

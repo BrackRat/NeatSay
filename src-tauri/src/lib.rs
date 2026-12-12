@@ -163,7 +163,6 @@ pub fn run() {
                 agent_job: std::sync::Mutex::new(None),
                 agent_panel: AtomicBool::new(false),
                 agent_view: std::sync::Mutex::new(None),
-                agent_panel_px: std::sync::Mutex::new(None),
                 last_agent_job: std::sync::Mutex::new(None),
             });
 
@@ -346,7 +345,6 @@ pub fn run() {
             commands::agents::agent_answer_permission,
             commands::agents::agent_cancel,
             commands::agents::agent_close,
-            commands::agents::set_agent_panel_height,
             commands::misc::reveal_file,
             commands::config::get_bootstrap_state,
             commands::config::list_microphones,
@@ -372,6 +370,7 @@ pub fn run() {
             commands::dictation::select_dictation_style,
             commands::dictation::list_recent_apps,
             commands::overlay::set_overlay_hover,
+            commands::overlay::set_overlay_region,
             commands::dictation::get_app_icons,
             commands::dictation::remember_app_style,
             commands::dictation::start_manual_dictation,
