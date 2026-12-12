@@ -166,6 +166,7 @@ pub fn run() {
                 last_agent_job: std::sync::Mutex::new(None),
                 press_scene: std::sync::Mutex::new(None),
                 flip_refused: std::sync::atomic::AtomicU32::new(0),
+                rehearsal: std::sync::Mutex::new(None),
             });
 
             app.manage(shared.clone());
@@ -351,6 +352,9 @@ pub fn run() {
             commands::agents::agent_answer_permission,
             commands::agents::agent_cancel,
             commands::agents::agent_close,
+            commands::rehearsal::set_rehearsal,
+            commands::rehearsal::rehearsal_show,
+            commands::rehearsal::rehearsal_close,
             commands::misc::reveal_file,
             commands::config::get_bootstrap_state,
             commands::config::list_microphones,

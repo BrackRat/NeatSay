@@ -63,6 +63,8 @@ pub(crate) struct SharedState {
     pub(crate) press_scene: std::sync::Mutex<Option<crate::dictation::agent::SceneInfo>>,
     /// Counts flips to the agent that couldn't happen; the capsule shakes on each.
     pub(crate) flip_refused: std::sync::atomic::AtomicU32,
+    /// The onboarding playground beat showing; its presses are scripted, never real.
+    pub(crate) rehearsal: std::sync::Mutex<Option<crate::dictation::rehearsal::Rehearsal>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

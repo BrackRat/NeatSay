@@ -9,3 +9,4 @@ pub mod hotkey;
 pub mod misc;
 pub mod overlay;
 pub mod provider;
+pub mod rehearsal;

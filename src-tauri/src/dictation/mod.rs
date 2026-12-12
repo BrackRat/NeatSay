@@ -2,6 +2,7 @@
 
 pub(crate) mod agent;
 pub(crate) mod live;
+pub(crate) mod rehearsal;
 pub(crate) mod style;
 
 use crate::audio::AudioRecorder;
