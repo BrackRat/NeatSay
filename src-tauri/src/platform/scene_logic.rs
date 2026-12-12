@@ -63,6 +63,18 @@ pub struct SceneInfo {
 const SHELL_WINDOWS: &[&str] = &["Progman", "WorkerW", "Shell_TrayWnd"];
 const NOT_TEXT: &[i32] = &[BUTTON, HYPERLINK, IMAGE, LIST_ITEM, LIST, MENU_ITEM, TREE, TREE_ITEM];
 
+/// Of the Explorer views in one window (its tabs, with their names), the one
+/// in front: the window title starts with its name. `None` when that is unclear.
+pub fn pick_front_tab<T>(mut views: Vec<(T, String)>, title: &str) -> Option<T> {
+    if views.len() == 1 {
+        return views.pop().map(|(v, _)| v);
+    }
+    let fits = |name: &str| !name.is_empty() && (title == name || title.starts_with(&format!("{name} ")));
+    let best = views.iter().filter(|(_, n)| fits(n)).map(|(_, n)| n.chars().count()).max()?;
+    let mut matches: Vec<T> = views.into_iter().filter(|(_, n)| fits(n) && n.chars().count() == best).map(|(v, _)| v).collect();
+    if matches.len() == 1 { matches.pop() } else { None }
+}
+
 pub fn classify(f: &FocusFacts) -> FocusKind {
     if f.is_password {
         return FocusKind::Editable;
@@ -87,6 +99,23 @@ pub fn classify(f: &FocusFacts) -> FocusKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_named_in_the_window_title_is_in_front() {
+        // Explorer tabs share one window; its title starts with the front tab's name.
+        let tabs = || vec![(1, "LLM_Models".to_string()), (2, "testcase".to_string())];
+        assert_eq!(pick_front_tab(tabs(), "testcase 和 1 个其他选项卡 - 文件资源管理器"), Some(2));
+        assert_eq!(pick_front_tab(tabs(), "LLM_Models and 1 other tab - File Explorer"), Some(1));
+        // A name that is the start of another name: the longer one that fits wins.
+        let nested = vec![(1, "test".to_string()), (2, "test case".to_string())];
+        assert_eq!(pick_front_tab(nested, "test case - 文件资源管理器"), Some(2));
+        // A lone tab is the one, whatever the title.
+        assert_eq!(pick_front_tab(vec![(7, "x".to_string())], ""), Some(7));
+        // Two tabs with the same name, or no match: unknown rather than a wrong folder.
+        let same = vec![(1, "新建文件夹".to_string()), (2, "新建文件夹".to_string())];
+        assert_eq!(pick_front_tab(same, "新建文件夹 和 1 个其他选项卡 - 文件资源管理器"), None);
+        assert_eq!(pick_front_tab(tabs(), "下载 - 文件资源管理器"), None);
+    }
 
     fn facts(window_class: &str, control_type: Option<i32>) -> FocusFacts {
         FocusFacts {
