@@ -450,6 +450,20 @@ pub struct HistoryItem {
     /// then the spoken instruction and `polished_text` the replacement.
     #[serde(default)]
     pub rewrite_source: Option<String>,
+    /// Set when this was a task handed to an agent: `raw_text` is the spoken
+    /// task and `polished_text` the agent's final reply.
+    #[serde(default)]
+    pub agent: Option<AgentRecord>,
+}
+
+/// The agent task a history item records.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentRecord {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub cwd: String,
+    /// done | failed | cancelled
+    pub outcome: String,
 }
 
 /// What the capsule shows of a selection being rewritten.
@@ -471,6 +485,8 @@ pub enum OverlayState {
     /// Recording held no speech; nothing was sent or typed.
     Silent,
     Error,
+    /// A task handed to an agent: the capsule is the agent panel.
+    Agent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -508,6 +524,73 @@ pub struct OverlayPayload {
     /// Set when this dictation rewrites the text selected in the target app.
     #[serde(default)]
     pub rewrite: Option<RewriteInfo>,
+    /// While listening: the agent this press will hand the task to.
+    #[serde(default)]
+    pub agent_target: Option<String>,
+    /// In the Agent state: what the panel shows.
+    #[serde(default)]
+    pub agent: Option<AgentView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPhase {
+    Starting,
+    Thinking,
+    Working,
+    Waiting,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl AgentPhase {
+    pub fn is_finished(self) -> bool {
+        matches!(self, AgentPhase::Done | AgentPhase::Failed | AgentPhase::Cancelled)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentToolView {
+    pub id: String,
+    pub title: String,
+    /// pending | in_progress | completed | failed
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentOptionView {
+    pub id: String,
+    pub label: String,
+    /// allow_once | allow_always | reject_once | reject_always
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentPermissionView {
+    pub request_id: u64,
+    pub title: String,
+    pub options: Vec<AgentOptionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanEntryView {
+    pub content: String,
+    pub status: String,
+}
+
+/// The agent panel: one task, from start to finish.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentView {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub instruction: String,
+    pub phase: AgentPhase,
+    pub text: String,
+    pub tools: Vec<AgentToolView>,
+    pub plan: Vec<PlanEntryView>,
+    pub permission: Option<AgentPermissionView>,
+    pub error: Option<String>,
 }
 
 impl Default for OverlayPayload {
@@ -531,6 +614,8 @@ impl Default for OverlayPayload {
             offer_rule: false,
             app_icon: None,
             rewrite: None,
+            agent_target: None,
+            agent: None,
         }
     }
 }
@@ -695,6 +780,7 @@ mod tests {
                 app_name: None,
                 style_name: None,
                 rewrite_source: None,
+                agent: None,
             }]),
             ..bundle_no_hist
         };

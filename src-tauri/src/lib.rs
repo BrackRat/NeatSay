@@ -159,6 +159,7 @@ pub fn run() {
                 overlay_hover_left_at: AtomicU64::new(0),
                 icons: app_icons::IconCache::new(icons_dir),
                 agents: std::sync::Mutex::new(Vec::new()),
+                agent: crate::agents::runtime::AgentRuntime::new(),
             });
 
             app.manage(shared.clone());

@@ -230,6 +230,7 @@ mod tests {
             app_name: exe.map(|e| e.trim_end_matches(".exe").to_string()),
             style_name: None,
             rewrite_source: None,
+            agent: None,
         }
     }
 

@@ -48,6 +48,8 @@ pub(crate) struct SharedState {
     pub(crate) icons: crate::app_icons::IconCache,
     /// What the last agent detection found (settings refresh it; the hotkey reads it).
     pub(crate) agents: std::sync::Mutex<Vec<crate::commands::agents::AgentSlot>>,
+    /// The agent process and the task it runs.
+    pub(crate) agent: crate::agents::runtime::AgentRuntime,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
