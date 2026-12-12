@@ -53,7 +53,12 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
         .unwrap()
         .as_ref()
         .map(|j| crate::rewrite::overlay_info(&j.source));
-    payload.agent_target = state.agent_job.lock().unwrap().as_ref().map(|j| j.entry.name.clone());
+    if let Some(job) = state.agent_job.lock().unwrap().as_ref() {
+        payload.agent_target = Some(job.entry.name.clone());
+        payload.agent_earlier = state.agent.continuation(&job.entry.id, &job.cwd);
+        payload.agent_continuing = job.interject || payload.agent_earlier.is_some();
+    }
+    payload.flip_refused = state.flip_refused.load(std::sync::atomic::Ordering::SeqCst);
     payload
 }
 

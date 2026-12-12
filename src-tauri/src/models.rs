@@ -531,6 +531,15 @@ pub struct OverlayPayload {
     /// While listening: the agent this press will hand the task to.
     #[serde(default)]
     pub agent_target: Option<String>,
+    /// With `agent_target`: the task continues a conversation (its session is reused).
+    #[serde(default)]
+    pub agent_continuing: bool,
+    /// With `agent_target`: the instruction of the turn it follows, when known.
+    #[serde(default)]
+    pub agent_earlier: Option<String>,
+    /// Counts refused right-Shift flips; the capsule shakes when it changes.
+    #[serde(default)]
+    pub flip_refused: u32,
     /// In the Agent state: what the panel shows.
     #[serde(default)]
     pub agent: Option<AgentView>,
@@ -670,6 +679,9 @@ impl Default for OverlayPayload {
             app_icon: None,
             rewrite: None,
             agent_target: None,
+            agent_continuing: false,
+            agent_earlier: None,
+            flip_refused: 0,
             agent: None,
         }
     }
