@@ -84,13 +84,7 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>) -> Re
     let Some((entry, launch)) = ready_agent(state) else { return Ok(()) };
     let scene = crate::platform::read_scene();
     match route_press(false, scene.kind, true, state.agent.is_busy()) {
-        PressRoute::Busy => {
-            // The panel already shows the running task; otherwise say so briefly.
-            if !state.agent_panel.load(Ordering::SeqCst) {
-                show_busy(app, state);
-            }
-            Err(BUSY_MESSAGE.to_string())
-        }
+        PressRoute::Busy => Err(BUSY_MESSAGE.to_string()),
         PressRoute::Agent => {
             let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("C:\\"));
             let cwd = view::task_cwd(&scene, &home);
@@ -99,11 +93,26 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>) -> Re
             // A new task replaces the last one's panel.
             state.agent_panel.store(false, Ordering::SeqCst);
             *state.agent_view.lock().unwrap() = None;
+            *state.agent_panel_px.lock().unwrap() = None;
             *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd });
             Ok(())
         }
         _ => Ok(()),
     }
+}
+
+/// A press while the agent still works: bring its panel back (a closed panel
+/// is the only way to answer its asks or cancel it), or say so if there is none.
+pub(crate) fn after_busy_press(app: &AppHandle, state: &Arc<SharedState>) {
+    state.agent_panel.store(true, Ordering::SeqCst);
+    let view = state.agent_view.lock().unwrap().clone();
+    match view {
+        Some(v) => {
+            show_overlay(app, state, panel_payload(state, &v), true);
+        }
+        None => show_busy(app, state),
+    }
+    refresh_esc(state);
 }
 
 fn show_busy(app: &AppHandle, state: &Arc<SharedState>) {
@@ -129,15 +138,62 @@ fn panel_visible(state: &SharedState) -> bool {
         && !state.is_processing.load(Ordering::SeqCst)
 }
 
-fn panel_payload(v: &AgentView) -> OverlayPayload {
-    OverlayPayload { state: OverlayState::Agent, agent: Some(v.clone()), ..Default::default() }
+fn panel_payload(state: &SharedState, v: &AgentView) -> OverlayPayload {
+    OverlayPayload {
+        state: OverlayState::Agent,
+        agent: Some(v.clone()),
+        panel_height: *state.agent_panel_px.lock().unwrap(),
+        ..Default::default()
+    }
+}
+
+/// The panel measured itself: resize the window to fit when it changed.
+pub(crate) fn panel_measured(app: &AppHandle, state: &Arc<SharedState>, px: f64) {
+    {
+        let mut cur = state.agent_panel_px.lock().unwrap();
+        if cur.is_some_and(|c| (c - px).abs() < 1.0) {
+            return;
+        }
+        *cur = Some(px);
+    }
+    if !panel_visible(state) {
+        return;
+    }
+    let view = state.agent_view.lock().unwrap().clone();
+    if let Some(v) = view {
+        show_overlay(app, state, panel_payload(state, &v), true);
+    }
+}
+
+/// Esc belongs to the app in front, except while the panel is up and is
+/// asking for permission or is under the pointer.
+pub fn esc_armed(panel_visible: bool, permission_pending: bool, hovered: bool) -> bool {
+    panel_visible && (permission_pending || hovered)
+}
+
+/// An ask needs an answer: a panel the user closed comes back for it.
+pub fn reopens_panel(v: &AgentView) -> bool {
+    v.permission.is_some()
+}
+
+/// Arms or releases Esc for the panel. Dictation owns Esc while it runs.
+pub(crate) fn refresh_esc(state: &SharedState) {
+    if state.is_recording.load(Ordering::SeqCst) || state.is_processing.load(Ordering::SeqCst) {
+        return;
+    }
+    let pending = state.agent_view.lock().unwrap().as_ref().is_some_and(|v| v.permission.is_some());
+    state.hotkey_ctrl.set_active(esc_armed(panel_visible(state), pending, state.overlay_hover.load(Ordering::SeqCst)));
 }
 
 fn push_view(app: &AppHandle, state: &Arc<SharedState>, v: &AgentView) {
     *state.agent_view.lock().unwrap() = Some(v.clone());
-    if panel_visible(state) {
-        show_overlay(app, state, panel_payload(v), true);
+    if reopens_panel(v) {
+        state.agent_panel.store(true, Ordering::SeqCst);
     }
+    if panel_visible(state) {
+        show_overlay(app, state, panel_payload(state, v), true);
+    }
+    refresh_esc(state);
 }
 
 /// When the capsule would hide and the panel is open behind it: the panel.
@@ -145,14 +201,14 @@ pub(crate) fn panel_to_restore(state: &SharedState) -> Option<OverlayPayload> {
     if !panel_visible(state) {
         return None;
     }
-    state.agent_view.lock().unwrap().as_ref().map(panel_payload)
+    state.agent_view.lock().unwrap().as_ref().map(|v| panel_payload(state, v))
 }
 
 /// Sends the polished instruction to the agent; the capsule becomes its panel.
 /// `item` is saved to history when the task ends, with the agent's reply.
 pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJob, instruction: String, mut item: HistoryItem) {
     state.agent_panel.store(true, Ordering::SeqCst);
-    state.hotkey_ctrl.set_active(true);
+    state.agent.set_auto_approve(state.config.lock().unwrap().agent_auto_approve);
     let (app, state) = (app.clone(), state.clone());
     tauri::async_runtime::spawn(async move {
         let prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref());
@@ -190,6 +246,7 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
 pub(crate) fn close_panel(app: &AppHandle, state: &Arc<SharedState>) {
     if state.agent_panel.swap(false, Ordering::SeqCst) {
         *state.agent_view.lock().unwrap() = None;
+        state.overlay_hover.store(false, Ordering::SeqCst);
         if !state.is_recording.load(Ordering::SeqCst) && !state.is_processing.load(Ordering::SeqCst) {
             state.hotkey_ctrl.set_active(false);
         }
@@ -200,7 +257,8 @@ pub(crate) fn close_panel(app: &AppHandle, state: &Arc<SharedState>) {
 /// Esc while the panel is up: stop the task, or close the panel once it ended.
 /// `false` when the panel is not up (Esc means what it always meant).
 pub(crate) fn on_escape(app: &AppHandle, state: &Arc<SharedState>) -> bool {
-    if !panel_visible(state) {
+    let pending = state.agent_view.lock().unwrap().as_ref().is_some_and(|v| v.permission.is_some());
+    if !esc_armed(panel_visible(state), pending, state.overlay_hover.load(Ordering::SeqCst)) {
         return false;
     }
     if state.agent.is_busy() {
@@ -262,6 +320,24 @@ mod tests {
             outcome: "done".into(),
         });
         assert!(!counts_in_stats(&item));
+    }
+
+    #[test]
+    fn esc_is_captured_only_for_an_ask_or_under_the_pointer() {
+        // Esc belongs to the app in front unless the panel is asking or being pointed at.
+        assert!(!esc_armed(true, false, false));
+        assert!(esc_armed(true, true, false));
+        assert!(esc_armed(true, false, true));
+        // A panel covered by a dictation or closed never takes Esc.
+        assert!(!esc_armed(false, true, true));
+    }
+
+    #[test]
+    fn a_permission_ask_reopens_a_closed_panel() {
+        let mut v = view::new_view("claude", "Claude Code", "x");
+        assert!(!reopens_panel(&v));
+        v.permission = Some(crate::models::AgentPermissionView { request_id: 1, title: String::new(), options: vec![] });
+        assert!(reopens_panel(&v));
     }
 
     #[test]

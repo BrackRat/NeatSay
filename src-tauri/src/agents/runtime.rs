@@ -91,6 +91,7 @@ struct Inner {
     current: Mutex<Option<Current>>,
     perms: Mutex<HashMap<u64, Value>>,
     next_perm: AtomicU64,
+    auto_approve: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -103,6 +104,11 @@ pub fn now_ms() -> u64 {
 impl AgentRuntime {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Answer permission asks with "allow once" without showing them.
+    pub fn set_auto_approve(&self, on: bool) {
+        self.0.auto_approve.store(on, Ordering::SeqCst);
     }
 
     pub fn is_busy(&self) -> bool {
@@ -193,6 +199,7 @@ impl AgentRuntime {
             tokio::select! {
                 biased;
                 Some(msg) = rx.recv() => {
+                    let Some(msg) = self.auto_answer(msg, &live) else { continue };
                     self.handle(&mut v, msg);
                     dirty = true;
                 }
@@ -215,8 +222,12 @@ impl AgentRuntime {
                 }
             }
         };
+        // Updates the agent sent before its answer may still be on their way.
+        let _ = tokio::time::timeout(Duration::from_millis(500), live.client.peer().barrier()).await;
         while let Ok(msg) = rx.try_recv() {
-            self.handle(&mut v, msg);
+            if let Some(msg) = self.auto_answer(msg, &live) {
+                self.handle(&mut v, msg);
+            }
         }
         let stop = match result {
             Ok(s) => Ok(s),
@@ -244,6 +255,19 @@ impl AgentRuntime {
                 _ = self.0.cancel_notify.notified() => {}
             }
         }
+    }
+
+    /// With auto-approve on, answers an ask on the spot; `None` when it did.
+    fn auto_answer(&self, msg: TaskMsg, live: &Live) -> Option<TaskMsg> {
+        if let TaskMsg::Event(AgentEvent::Permission(ask)) = &msg {
+            if self.0.auto_approve.load(Ordering::SeqCst) {
+                if let Some(opt) = auto_option(&ask.options) {
+                    live.client.answer_permission(ask.rpc_id.clone(), Some(opt));
+                    return None;
+                }
+            }
+        }
+        Some(msg)
     }
 
     fn handle(&self, v: &mut AgentView, msg: TaskMsg) {
@@ -369,6 +393,12 @@ impl AgentRuntime {
     }
 }
 
+/// The option auto-approve picks: "allow once" only, never "always", which
+/// would write to the agent's own permission settings.
+pub fn auto_option(options: &[crate::agents::acp::PermOption]) -> Option<String> {
+    options.iter().find(|o| o.kind == "allow_once").map(|o| o.id.clone())
+}
+
 fn describe(e: &AcpError, entry: &AgentEntry) -> String {
     match e {
         AcpError::AuthRequired => {
@@ -485,6 +515,7 @@ mod tests {
     use super::*;
     use crate::agents::catalog::builtin_entries;
     use crate::models::AgentPhase;
+    use crate::agents::acp::PermOption;
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -681,6 +712,28 @@ mod tests {
         let _ = cell.set(Err("x".into()));
         rt.reap_idle(now_ms());
         assert!(rt.0.live.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn auto_option_prefers_allow_once() {
+        let o = |id: &str, kind: &str| PermOption { id: id.into(), label: id.into(), kind: kind.into() };
+        assert_eq!(auto_option(&[o("no", "reject_once"), o("always", "allow_always"), o("once", "allow_once")]), Some("once".into()));
+        // Never "always": that would change the agent's own settings.
+        assert_eq!(auto_option(&[o("always", "allow_always"), o("no", "reject_once")]), None);
+        assert_eq!(auto_option(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn auto_approve_answers_asks_without_the_panel() {
+        let rt = AgentRuntime::new();
+        rt.set_auto_approve(true);
+        let (connect, fake) = fake(Mode::Normal);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let v = rt.run_with(&entry(), connect, PathBuf::from("C:\\w"), vec![], "hi", move |v| s2.lock().unwrap().push(v.phase)).await;
+        assert_eq!(v.phase, AgentPhase::Done);
+        assert_eq!(*fake.answers.lock().unwrap(), vec![json!({"outcome":{"outcome":"selected","optionId":"ok"}})]);
+        assert!(!seen.lock().unwrap().contains(&AgentPhase::Waiting));
     }
 
     /// A real task through the user's own agent. Needs it installed and logged in.

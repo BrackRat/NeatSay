@@ -124,6 +124,10 @@ impl System for MacOs {
             .map(|_| ())
             .map_err(|e| format!("无法打开浏览器: {e}"))
     }
+
+    fn reveal_path(_path: &Path) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
 }
 
 impl SelfUpdate for MacOs {

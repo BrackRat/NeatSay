@@ -56,6 +56,8 @@ pub(crate) struct SharedState {
     pub(crate) agent_panel: AtomicBool,
     /// What the panel last showed, to bring it back after a dictation.
     pub(crate) agent_view: std::sync::Mutex<Option<crate::models::AgentView>>,
+    /// The panel's measured height (CSS px), once it reported one.
+    pub(crate) agent_panel_px: std::sync::Mutex<Option<f64>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

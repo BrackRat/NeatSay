@@ -140,6 +140,15 @@ export function AgentSection({ config, onSaveConfig }: AgentSectionProps) {
           />
         </div>
 
+        <div className="flex items-center justify-between gap-4 py-3.5">
+          <div className="text-xs font-medium text-foreground">自动允许 Agent 的操作</div>
+          <Switch
+            checked={config.agent_auto_approve}
+            onCheckedChange={(checked) => onSaveConfig({ ...config, agent_auto_approve: checked })}
+            aria-label="自动允许 Agent 的操作"
+          />
+        </div>
+
         {visible.map((a) => {
           const id = a.entry.id;
           const isReady = !a.disabled && a.status.state === "ready";

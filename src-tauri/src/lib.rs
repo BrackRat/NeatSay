@@ -163,6 +163,7 @@ pub fn run() {
                 agent_job: std::sync::Mutex::new(None),
                 agent_panel: AtomicBool::new(false),
                 agent_view: std::sync::Mutex::new(None),
+                agent_panel_px: std::sync::Mutex::new(None),
             });
 
             app.manage(shared.clone());
@@ -344,6 +345,8 @@ pub fn run() {
             commands::agents::agent_answer_permission,
             commands::agents::agent_cancel,
             commands::agents::agent_close,
+            commands::agents::set_agent_panel_height,
+            commands::misc::reveal_file,
             commands::config::get_bootstrap_state,
             commands::config::list_microphones,
             commands::config::save_config,

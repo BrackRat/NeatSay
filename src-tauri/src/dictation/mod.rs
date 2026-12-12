@@ -138,10 +138,9 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         if let Err(busy) = agent::route_agent_press(app, state) {
             state.is_recording.store(false, Ordering::SeqCst);
             state.hotkey_ctrl.set_listening(false);
-            if !state.agent_panel.load(Ordering::SeqCst) {
-                state.hotkey_ctrl.set_active(false);
-            }
+            state.hotkey_ctrl.set_active(false);
             *state.rewrite.lock().unwrap() = None;
+            agent::after_busy_press(app, state);
             return Err(busy);
         }
     } else {

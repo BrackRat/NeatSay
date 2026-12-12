@@ -130,6 +130,8 @@ pub trait System {
     fn wait_for_pid_exit(pid: u32, timeout_ms: u32);
     /// Opens an http(s) URL in the default browser.
     fn open_url(url: &str) -> Result<(), String>;
+    /// Shows `path` selected in the file manager, without opening it.
+    fn reveal_path(path: &Path) -> Result<(), String>;
 }
 
 /// Replacing the running program with a downloaded update.
@@ -264,6 +266,10 @@ pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
 
 pub fn open_url(url: &str) -> Result<(), String> {
     <Current as System>::open_url(url)
+}
+
+pub fn reveal_path(path: &Path) -> Result<(), String> {
+    <Current as System>::reveal_path(path)
 }
 
 pub fn fresh_path() -> std::ffi::OsString {
