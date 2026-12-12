@@ -95,6 +95,8 @@ struct Current {
     session: String,
     cwd: PathBuf,
     tx: mpsc::UnboundedSender<TaskMsg>,
+    /// What the user asked this task.
+    instruction: String,
 }
 
 type Cell = Arc<OnceCell<Result<Arc<Live>, String>>>;
@@ -137,6 +139,33 @@ impl AgentRuntime {
     /// The folder of the task running now, once its session is open.
     pub fn current_cwd(&self) -> Option<PathBuf> {
         self.0.current.lock().unwrap().as_ref().map(|c| c.cwd.clone())
+    }
+
+    /// The instruction of the turn the next task (to `agent_id` in `cwd`) would follow:
+    /// the running task's, or the last turn of a session that would be reused.
+    /// `None` when the next task opens a new conversation (or the session is busy being opened).
+    pub fn continuation(&self, agent_id: &str, cwd: &Path) -> Option<String> {
+        if self.is_busy() {
+            if let Some(c) = self.0.current.lock().unwrap().as_ref() {
+                return Some(c.instruction.clone());
+            }
+        }
+        let slot = self.0.live.lock().unwrap();
+        let (id, cell) = slot.as_ref()?;
+        if id != agent_id {
+            return None;
+        }
+        let live = cell.get()?.as_ref().ok()?;
+        let session = live.session.try_lock().ok()?;
+        let s = session.as_ref()?;
+        let reusable = match s.ended_ms {
+            None => s.cwd == cwd,
+            Some(ended) => view::should_reuse(Some(("", &s.cwd, ended)), "", cwd, now_ms()),
+        };
+        if !reusable {
+            return None;
+        }
+        s.turns.last().map(|t| t.instruction.clone())
     }
 
     /// Stops the task running now, if any, and returns once it has ended.
@@ -192,6 +221,7 @@ impl AgentRuntime {
         let inner = &self.0;
         // An interjection: the task still running is stopped first, in the same session.
         self.interrupt().await;
+        let instruction = head.instruction.clone();
         let mut v = view::new_view(&entry.id, &entry.name, &head.instruction);
         v.attention_thumb = head.thumb;
         inner.busy.store(true, Ordering::SeqCst);
@@ -229,7 +259,7 @@ impl AgentRuntime {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         *live.task_tx.lock().unwrap() = Some(tx.clone());
-        *inner.current.lock().unwrap() = Some(Current { live: live.clone(), session: session.clone(), cwd: cwd.clone(), tx });
+        *inner.current.lock().unwrap() = Some(Current { live: live.clone(), session: session.clone(), cwd: cwd.clone(), tx, instruction });
         if inner.cancelled.load(Ordering::SeqCst) {
             return self.end(&mut v, Ok(StopReason::Cancelled), Some(&live), &mut on_view);
         }
@@ -777,6 +807,19 @@ mod tests {
         let unused: Connect = Box::new(|| Box::pin(async { Err("should not reconnect".to_string()) }));
         let third = rt.run_with(&entry(), unused, PathBuf::from("D:\\x"), vec![], "c", answering(&rt, Some("ok"), seen)).await;
         assert!(third.earlier.is_empty());
+    }
+
+    #[tokio::test]
+    async fn continuation_names_the_turn_a_reused_session_follows() {
+        let rt = AgentRuntime::new();
+        let cwd = PathBuf::from("C:\\w");
+        assert_eq!(rt.continuation(&entry().id, &cwd), None);
+        let (connect, _fake) = fake(Mode::Normal);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        rt.run_with(&entry(), connect, cwd.clone(), vec![], "a", answering(&rt, Some("ok"), seen)).await;
+        assert_eq!(rt.continuation(&entry().id, &cwd).as_deref(), Some("a"));
+        assert_eq!(rt.continuation(&entry().id, &PathBuf::from("D:\\x")), None);
+        assert_eq!(rt.continuation("someone-else", &cwd), None);
     }
 
     #[tokio::test]

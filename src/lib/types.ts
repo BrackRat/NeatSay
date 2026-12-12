@@ -188,6 +188,12 @@ export interface OverlayPayload {
   rewrite?: RewriteInfo | null;
   /** While listening or polishing: the agent this press hands the task to. */
   agent_target?: string | null;
+  /** With agent_target: the task continues a conversation. */
+  agent_continuing?: boolean;
+  /** With agent_target: the instruction of the turn it follows. */
+  agent_earlier?: string | null;
+  /** Counts refused right-Shift flips; the capsule shakes when it changes. */
+  flip_refused?: number;
   /** In the agent state: what the panel shows. */
   agent?: AgentView | null;
 }
