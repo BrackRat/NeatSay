@@ -1,4 +1,5 @@
 import type { AppConfig } from "@/lib/types";
+import { AgentSection } from "./AgentSection";
 import { AiServiceSection } from "./AiServiceSection";
 import { DataSection } from "./DataSection";
 import { DeviceSection } from "./DeviceSection";
@@ -31,6 +32,7 @@ export function SettingsView({
 
       <AiServiceSection config={config} isReady={isReady} onSaveConfig={onSaveConfig} />
       <TriggerSection config={config} onSaveConfig={onSaveConfig} />
+      <AgentSection config={config} onSaveConfig={onSaveConfig} />
       <DeviceSection config={config} microphones={microphones} onSaveConfig={onSaveConfig} />
       <DataSection
         config={config}

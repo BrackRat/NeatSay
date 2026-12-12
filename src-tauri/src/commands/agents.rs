@@ -15,6 +15,8 @@ pub struct AgentInfo {
     pub status: AgentStatus,
     pub version: Option<String>,
     pub adapter_source: Option<String>,
+    /// A built-in agent the user turned off (listed so it can be turned back on).
+    pub disabled: bool,
 }
 
 /// What the last detection found, kept for the hotkey (which never probes).
@@ -34,7 +36,14 @@ pub fn adapters_root(app: &AppHandle) -> PathBuf {
 
 /// Detects every agent again (versions included) and stores the result.
 pub async fn refresh_agents(app: &AppHandle, state: &Arc<SharedState>) -> Vec<AgentInfo> {
-    let entries = effective_entries(&state.config.lock().unwrap());
+    let (entries, disabled) = {
+        let cfg = state.config.lock().unwrap();
+        let disabled: Vec<AgentEntry> = crate::agents::catalog::builtin_entries()
+            .into_iter()
+            .filter(|e| cfg.disabled_agents.contains(&e.id) && !cfg.custom_agents.iter().any(|c| c.id == e.id))
+            .collect();
+        (effective_entries(&cfg), disabled)
+    };
     let root = adapters_root(app);
     let detected = tauri::async_runtime::spawn_blocking(move || {
         entries
@@ -61,7 +70,14 @@ pub async fn refresh_agents(app: &AppHandle, state: &Arc<SharedState>) -> Vec<Ag
     for ((entry, detected), version) in detected.into_iter().zip(versions) {
         slots.push(AgentSlot { entry, detected, version });
     }
-    let infos = slots.iter().map(info_of).collect();
+    let mut infos: Vec<AgentInfo> = slots.iter().map(info_of).collect();
+    infos.extend(disabled.into_iter().map(|entry| AgentInfo {
+        entry,
+        status: AgentStatus::Missing,
+        version: None,
+        adapter_source: None,
+        disabled: true,
+    }));
     *state.agents.lock().unwrap() = slots;
     infos
 }
@@ -72,6 +88,7 @@ fn info_of(slot: &AgentSlot) -> AgentInfo {
         status: slot.detected.status.clone(),
         version: slot.version.clone(),
         adapter_source: slot.detected.adapter_source.clone(),
+        disabled: false,
     }
 }
 

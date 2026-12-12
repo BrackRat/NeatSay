@@ -22,9 +22,14 @@ pub struct AgentEntry {
     pub quirks: Quirks,
     #[serde(default)]
     pub experimental: bool,
-    /// Set by the loader for shipped entries; never stored.
-    #[serde(default, skip_serializing)]
+    /// Set by the loader for shipped entries; sent to the UI, never stored
+    /// (custom entries are always false).
+    #[serde(default, skip_deserializing, skip_serializing_if = "is_false")]
     pub builtin: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// How an agent speaks ACP on stdio.
@@ -191,4 +196,14 @@ mod tests {
         assert_eq!(ids(&back.custom_agents), ids(&config.custom_agents));
         assert_eq!(back.custom_agents[0].env, config.custom_agents[0].env);
     }
+
+    #[test]
+    fn builtin_flag_reaches_the_ui_but_is_not_stored_for_custom() {
+        let b = builtin_entries().remove(0);
+        assert_eq!(serde_json::to_value(&b).unwrap()["builtin"], serde_json::json!(true));
+        let mut c = b.clone();
+        c.builtin = false;
+        assert!(serde_json::to_value(&c).unwrap().get("builtin").is_none());
+    }
+
 }

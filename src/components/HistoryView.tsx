@@ -109,6 +109,8 @@ const HistoryRow = React.memo(function HistoryRow({
   const { item, timeText, durationText, charCount, hasDiff, rawSearchText } = entry;
   const isFailed = item.status === "failed";
   const isRewrite = item.rewrite_source != null;
+  // An agent task: nothing to retry or restyle (no audio, the reply is the agent's).
+  const isAgent = item.agent != null;
   const before = item.rewrite_source ?? item.raw_text;
   const rawMatched =
     tokens.length > 0 && tokens.some((t) => rawSearchText.includes(t));
@@ -144,9 +146,11 @@ const HistoryRow = React.memo(function HistoryRow({
               <WarningCircle size={16} className="shrink-0 text-err" />
               {item.error_message || "处理过程中遇到网络或接口异常"}
             </p>
-            <p className="mt-1 text-xs text-ink-3">
-              {item.audio_file ? "录音已保留在本机，可以重新整理。" : "可以重新整理。"}
-            </p>
+            {isAgent ? null : (
+              <p className="mt-1 text-xs text-ink-3">
+                {item.audio_file ? "录音已保留在本机，可以重新整理。" : "可以重新整理。"}
+              </p>
+            )}
             {item.raw_text?.trim() ? (
               <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
                 <span className="mr-1.5 text-xs text-ink-3">已识别：</span>
@@ -216,18 +220,20 @@ const HistoryRow = React.memo(function HistoryRow({
                     复制原文
                   </Button>
                 ) : null}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isRetrying}
-                  onClick={() => onRetry(item.id)}
-                >
-                  <ArrowClockwise
-                    size={14}
-                    className={isRetrying ? "animate-spin" : undefined}
-                  />
-                  {isRetrying ? "重试中" : "重新整理"}
-                </Button>
+                {isAgent ? null : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isRetrying}
+                    onClick={() => onRetry(item.id)}
+                  >
+                    <ArrowClockwise
+                      size={14}
+                      className={isRetrying ? "animate-spin" : undefined}
+                    />
+                    {isRetrying ? "重试中" : "重新整理"}
+                  </Button>
+                )}
               </>
             ) : (
               <>
@@ -239,7 +245,7 @@ const HistoryRow = React.memo(function HistoryRow({
                   <Copy size={14} />
                   复制
                 </Button>
-                {isRewrite ? null : (
+                {isRewrite || isAgent ? null : (
                   <MenuRoot>
                     <MenuTrigger
                       disabled={isRepolishing}

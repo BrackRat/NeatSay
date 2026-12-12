@@ -559,28 +559,33 @@ const mockAgents: AgentInfo[] = [
   {
     entry: { id: "claude", name: "Claude Code", requires: "claude", builtin: true,
       launch: { kind: "npm_adapter", package: "@agentclientprotocol/claude-agent-acp", version: "0.117.1", bin: "claude-agent-acp", args: [] } },
-    status: { state: "adapter_missing" }, version: "2.1.332 (Claude Code)", adapter_source: null,
+    status: { state: "adapter_missing" }, version: "2.1.332 (Claude Code)", adapter_source: null, disabled: false,
   },
   {
     entry: { id: "codex", name: "Codex", requires: "codex", builtin: true,
       launch: { kind: "npm_adapter", package: "@agentclientprotocol/codex-acp", version: "2.14.0", bin: "codex-acp", args: [] } },
-    status: { state: "missing" }, version: null, adapter_source: null,
+    status: { state: "missing" }, version: null, adapter_source: null, disabled: false,
   },
   {
     entry: { id: "antigravity", name: "Antigravity", requires: "agy", builtin: true,
       launch: { kind: "command", program: "agy", args: ["acp"] } },
-    status: { state: "ready" }, version: "1.5.27", adapter_source: null,
+    status: { state: "ready" }, version: "1.5.27", adapter_source: null, disabled: false,
   },
   {
     entry: { id: "pi", name: "Pi", requires: "pi", builtin: true, experimental: true,
       launch: { kind: "npm_adapter", package: "pi-acp", version: "0.0.36", bin: "pi-acp", args: [] } },
-    status: { state: "adapter_missing" }, version: "0.9.1", adapter_source: null,
+    status: { state: "adapter_missing" }, version: "0.9.1", adapter_source: null, disabled: false,
   },
 ];
 let mockAdapterBytes = 0;
 
 export async function listAgents(): Promise<AgentInfo[]> {
-  return mockAgents.map((a) => ({ ...a }));
+  const cfg = mockState.config;
+  const builtins = mockAgents.map((a) => ({ ...a, disabled: cfg.disabled_agents.includes(a.entry.id) }));
+  const custom: AgentInfo[] = cfg.custom_agents.map((entry) => ({
+    entry, status: { state: "ready" }, version: null, adapter_source: null, disabled: false,
+  }));
+  return [...builtins.filter((a) => !a.disabled), ...custom, ...builtins.filter((a) => a.disabled)];
 }
 
 export async function prepareAgentAdapter(id: string): Promise<AgentInfo[]> {

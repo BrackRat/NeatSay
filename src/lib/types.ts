@@ -297,4 +297,6 @@ export interface AgentInfo {
   version: string | null;
   /** "user": the user's own adapter on PATH; "neatsay": prepared by NeatSay. */
   adapter_source: string | null;
+  /** A built-in agent the user turned off. */
+  disabled: boolean;
 }
