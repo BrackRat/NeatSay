@@ -221,6 +221,11 @@ pub fn build_prompt(instruction: &str, scene: &SceneInfo, app_name: Option<&str>
     blocks
 }
 
+/// The user spoke up while the agent worked; its turn was stopped for this.
+pub fn mark_interjection(blocks: &mut Vec<ContentBlock>) {
+    blocks.insert(0, ContentBlock::Text("（用户插话：你上一轮的工作已被中断，请按下面这句话调整后继续。）".into()));
+}
+
 /// `file:///C:/a%20b.txt`: backslashes become slashes, everything outside the
 /// unreserved set (and `/`, `:`) is percent-encoded as UTF-8.
 pub fn file_uri(path: &Path) -> String {
@@ -456,6 +461,15 @@ mod tests {
             build_prompt("查天气", &scene, Some("Chrome"))[1],
             ContentBlock::Text("（场景：用户在「Chrome」；窗口标题：新标签页）".into())
         );
+    }
+
+    #[test]
+    fn an_interjection_is_marked_before_the_words() {
+        let mut blocks = vec![ContentBlock::Text("不是 Data，是 Date".into())];
+        mark_interjection(&mut blocks);
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(&blocks[0], ContentBlock::Text(t) if t.contains("插话") && t.contains("中断")));
+        assert_eq!(blocks[1], ContentBlock::Text("不是 Data，是 Date".into()));
     }
 
     #[test]

@@ -15,26 +15,20 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const BUSY_MESSAGE: &str = "上一个任务还在进行";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PressRoute {
     Rewrite,
     Agent,
     Dictate,
-    /// The agent still works on the last task and this press is outside a text field.
-    Busy,
 }
 
-pub fn route_press(has_selection: bool, scene: FocusKind, agent_ready: bool, agent_busy: bool) -> PressRoute {
+pub fn route_press(has_selection: bool, scene: FocusKind, agent_ready: bool) -> PressRoute {
     if has_selection {
         PressRoute::Rewrite
     } else if scene == FocusKind::NotEditable && agent_ready {
-        if agent_busy {
-            PressRoute::Busy
-        } else {
-            PressRoute::Agent
-        }
+        // Also while the agent works: then it is an interjection (`AgentJob::interject`).
+        PressRoute::Agent
     } else {
         PressRoute::Dictate
     }
@@ -47,6 +41,8 @@ pub struct AgentJob {
     pub launch: Launchable,
     pub scene: SceneInfo,
     pub cwd: PathBuf,
+    /// Said while the agent still worked: it stops that turn and goes to the same session.
+    pub interject: bool,
 }
 
 /// Agent tasks are not dictation: they don't count toward the typing stats.
@@ -96,57 +92,33 @@ pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable
 }
 
 /// For a press with no selection: decides whether it goes to the agent.
-/// `Err` means nothing should be recorded (the agent is busy; the user was told).
 /// `scene` was read at the press (only when an agent is ready).
-pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene: Option<SceneInfo>) -> Result<(), String> {
+pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene: Option<SceneInfo>) {
     *state.agent_job.lock().unwrap() = None;
-    let Some((entry, launch)) = ready_agent(state) else { return Ok(()) };
-    let Some(scene) = scene else { return Ok(()) };
-    match route_press(false, scene.kind, true, state.agent.is_busy()) {
-        PressRoute::Busy => Err(BUSY_MESSAGE.to_string()),
-        PressRoute::Agent => {
+    let Some((entry, launch)) = ready_agent(state) else { return };
+    let Some(scene) = scene else { return };
+    if route_press(false, scene.kind, true) != PressRoute::Agent {
+        return;
+    }
+    // While the agent works the words go to its session, wherever the press was.
+    let interject = state.agent.is_busy();
+    let cwd = match state.agent.current_cwd().filter(|_| interject) {
+        Some(cwd) => cwd,
+        None => {
             let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("C:\\"));
-            let cwd = view::task_cwd(&scene, &home);
-            crate::hotkey::log_hotkey(state, &format!("press goes to agent {} in {}", entry.id, cwd.display()));
-            state.agent.prewarm(&entry, launch.clone(), cwd.clone());
-            // A new task replaces the last one's panel.
-            state.agent_panel.store(false, Ordering::SeqCst);
-            *state.agent_view.lock().unwrap() = None;
-            *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd });
-            Ok(())
+            view::task_cwd(&scene, &home)
         }
-        _ => Ok(()),
-    }
-}
-
-/// A press while the agent still works: bring its panel back (a closed panel
-/// is the only way to answer its asks or cancel it), or say so if there is none.
-pub(crate) fn after_busy_press(app: &AppHandle, state: &Arc<SharedState>) {
-    state.agent_panel.store(true, Ordering::SeqCst);
-    let view = state.agent_view.lock().unwrap().clone();
-    match view {
-        Some(v) => {
-            show_overlay(app, state, panel_payload(&v), true);
-        }
-        None => show_busy(app, state),
-    }
-    refresh_esc(state);
-}
-
-fn show_busy(app: &AppHandle, state: &Arc<SharedState>) {
-    let gen = show_overlay(
-        app,
+    };
+    crate::hotkey::log_hotkey(
         state,
-        OverlayPayload { state: OverlayState::Silent, error: Some(BUSY_MESSAGE.to_string()), ..Default::default() },
-        false,
+        &format!("press goes to agent {} in {}{}", entry.id, cwd.display(), if interject { " (interjection)" } else { "" }),
     );
-    let (app, state) = (app.clone(), state.clone());
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(2200)).await;
-        if state.overlay_gen.load(Ordering::SeqCst) == gen {
-            hide_overlay(&app, &state);
-        }
-    });
+    if !interject {
+        state.agent.prewarm(&entry, launch.clone(), cwd.clone());
+    }
+    // A new task replaces the last one's panel; the capsule takes over while listening.
+    state.agent_panel.store(false, Ordering::SeqCst);
+    *state.agent_job.lock().unwrap() = Some(AgentJob { entry, launch, scene, cwd, interject });
 }
 
 /// The panel is open and nothing else uses the capsule right now.
@@ -242,7 +214,11 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
     state.agent.set_auto_approve(state.config.lock().unwrap().agent_auto_approve);
     let (app, state) = (app.clone(), state.clone());
     tauri::async_runtime::spawn(async move {
-        let prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref());
+        let mut prompt = view::build_prompt(&instruction, &job.scene, item.app_name.as_deref());
+        // Said while the agent worked, and it still does: that turn stops for these words.
+        if job.interject && state.agent.is_busy() {
+            view::mark_interjection(&mut prompt);
+        }
         let (app_v, state_v) = (app.clone(), state.clone());
         let v = state
             .agent
@@ -303,19 +279,15 @@ mod tests {
     fn route_press_table() {
         use FocusKind::*;
         // A selection is always a rewrite.
-        assert_eq!(route_press(true, NotEditable, true, false), PressRoute::Rewrite);
-        assert_eq!(route_press(true, NotEditable, true, true), PressRoute::Rewrite);
-        // Outside a text field with a ready agent.
-        assert_eq!(route_press(false, NotEditable, true, false), PressRoute::Agent);
-        // ...while it still works on the last task: no recording.
-        assert_eq!(route_press(false, NotEditable, true, true), PressRoute::Busy);
+        assert_eq!(route_press(true, NotEditable, true), PressRoute::Rewrite);
+        // Outside a text field with a ready agent (also while it works: an interjection).
+        assert_eq!(route_press(false, NotEditable, true), PressRoute::Agent);
         // In a text field dictation works even while the agent is busy.
-        assert_eq!(route_press(false, Editable, true, true), PressRoute::Dictate);
+        assert_eq!(route_press(false, Editable, true), PressRoute::Dictate);
         // Not sure where we are: dictate.
-        assert_eq!(route_press(false, Unknown, true, false), PressRoute::Dictate);
+        assert_eq!(route_press(false, Unknown, true), PressRoute::Dictate);
         // Agent mode off or not ready: dictate everywhere.
-        assert_eq!(route_press(false, NotEditable, false, false), PressRoute::Dictate);
-        assert_eq!(route_press(false, NotEditable, false, true), PressRoute::Dictate);
+        assert_eq!(route_press(false, NotEditable, false), PressRoute::Dictate);
     }
 
     #[test]
@@ -345,6 +317,7 @@ mod tests {
             launch: crate::agents::detect::Launchable { program: "x".into(), args: vec![], env: vec![] },
             scene: Default::default(),
             cwd: PathBuf::from("C:\\w"),
+            interject: false,
         };
         let r = record(&job, "failed");
         assert_eq!(r.agent_id, job.entry.id);

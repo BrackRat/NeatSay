@@ -77,6 +77,7 @@ impl Live {
 struct Current {
     live: Arc<Live>,
     session: String,
+    cwd: PathBuf,
     tx: mpsc::UnboundedSender<TaskMsg>,
 }
 
@@ -88,6 +89,8 @@ struct Inner {
     busy: AtomicBool,
     cancelled: AtomicBool,
     cancel_notify: Notify,
+    /// Signalled when a task ends and `busy` drops.
+    idle_notify: Notify,
     current: Mutex<Option<Current>>,
     perms: Mutex<HashMap<u64, Value>>,
     next_perm: AtomicU64,
@@ -113,6 +116,24 @@ impl AgentRuntime {
 
     pub fn is_busy(&self) -> bool {
         self.0.busy.load(Ordering::SeqCst)
+    }
+
+    /// The folder of the task running now, once its session is open.
+    pub fn current_cwd(&self) -> Option<PathBuf> {
+        self.0.current.lock().unwrap().as_ref().map(|c| c.cwd.clone())
+    }
+
+    /// Stops the task running now, if any, and returns once it has ended.
+    async fn interrupt(&self) {
+        let inner = &self.0;
+        loop {
+            let ended = inner.idle_notify.notified();
+            if !inner.busy.load(Ordering::SeqCst) {
+                return;
+            }
+            self.cancel();
+            ended.await;
+        }
     }
 
     /// Starts the agent and opens a session in `cwd` in the background, so the
@@ -152,16 +173,19 @@ impl AgentRuntime {
         mut on_view: impl FnMut(&AgentView),
     ) -> AgentView {
         let inner = &self.0;
+        // An interjection: the task still running is stopped first, in the same session.
+        self.interrupt().await;
         let mut v = view::new_view(&entry.id, &entry.name, instruction);
         inner.busy.store(true, Ordering::SeqCst);
         inner.cancelled.store(false, Ordering::SeqCst);
-        struct Idle<'a>(&'a AtomicBool);
+        struct Idle<'a>(&'a Inner);
         impl Drop for Idle<'_> {
             fn drop(&mut self) {
-                self.0.store(false, Ordering::SeqCst);
+                self.0.busy.store(false, Ordering::SeqCst);
+                self.0.idle_notify.notify_waiters();
             }
         }
-        let _idle = Idle(&inner.busy);
+        let _idle = Idle(inner);
         on_view(&v);
 
         let cell = self.cell_for(&entry.id);
@@ -184,7 +208,7 @@ impl AgentRuntime {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         *live.task_tx.lock().unwrap() = Some(tx.clone());
-        *inner.current.lock().unwrap() = Some(Current { live: live.clone(), session: session.clone(), tx });
+        *inner.current.lock().unwrap() = Some(Current { live: live.clone(), session: session.clone(), cwd: cwd.clone(), tx });
         if inner.cancelled.load(Ordering::SeqCst) {
             return self.end(&mut v, Ok(StopReason::Cancelled), Some(&live), &mut on_view);
         }
@@ -671,6 +695,45 @@ mod tests {
         let unused: Connect = Box::new(|| Box::pin(async { Err("should not reconnect".to_string()) }));
         rt.run_with(&entry(), unused, PathBuf::from("D:\\x"), vec![], "c", answering(&rt, Some("ok"), seen)).await;
         assert_eq!(fake.new_sessions.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn interjection_cancels_then_runs_in_same_session() {
+        let rt = AgentRuntime::new();
+        let (connect, fake) = fake(Mode::Cancel);
+        let cwd = PathBuf::from("C:\\w");
+        let log: Arc<Mutex<Vec<(&'static str, AgentPhase)>>> = Arc::new(Mutex::new(Vec::new()));
+        let (rt_a, log_a, cwd_a) = (rt.clone(), log.clone(), cwd.clone());
+        let first = tokio::spawn(async move {
+            rt_a.run_with(&entry(), connect, cwd_a, vec![], "a", move |v| log_a.lock().unwrap().push(("a", v.phase))).await
+        });
+        // The first task is now waiting on its permission ask.
+        while !log.lock().unwrap().iter().any(|(_, p)| *p == AgentPhase::Waiting) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(rt.current_cwd(), Some(cwd.clone()));
+        let unused: Connect = Box::new(|| Box::pin(async { Err("should not reconnect".to_string()) }));
+        let (rt_b, log_b) = (rt.clone(), log.clone());
+        let second = rt
+            .run_with(&entry(), unused, cwd, vec![], "b", move |v| {
+                log_b.lock().unwrap().push(("b", v.phase));
+                if v.permission.is_some() {
+                    rt_b.cancel();
+                }
+            })
+            .await;
+        let first = first.await.unwrap();
+        assert_eq!(first.phase, AgentPhase::Cancelled);
+        assert_eq!(second.phase, AgentPhase::Cancelled);
+        assert_eq!(second.instruction, "b");
+        assert_eq!(fake.new_sessions.load(Ordering::SeqCst), 1);
+        // The first task's ask was refused when the interjection stopped it.
+        assert_eq!(fake.answers.lock().unwrap()[0], json!({"outcome":{"outcome":"cancelled"}}));
+        // Everything the first task drew came before the second one's first frame.
+        let log = log.lock().unwrap();
+        let first_b = log.iter().position(|(w, _)| *w == "b").unwrap();
+        assert!(log[first_b..].iter().all(|(w, _)| *w == "b"));
+        assert!(log[first_b..].iter().any(|(_, p)| *p == AgentPhase::Waiting));
     }
 
     #[tokio::test]

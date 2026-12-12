@@ -137,14 +137,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     };
     // No selection: outside a text field the spoken task may go to the agent.
     if rewrite.is_none() {
-        if let Err(busy) = agent::route_agent_press(app, state, scene) {
-            state.is_recording.store(false, Ordering::SeqCst);
-            state.hotkey_ctrl.set_listening(false);
-            state.hotkey_ctrl.set_active(false);
-            *state.rewrite.lock().unwrap() = None;
-            agent::after_busy_press(app, state);
-            return Err(busy);
-        }
+        agent::route_agent_press(app, state, scene);
     } else {
         *state.agent_job.lock().unwrap() = None;
     }
