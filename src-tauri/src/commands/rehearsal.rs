@@ -1,0 +1,26 @@
+//! Commands from the onboarding playground.
+
+use crate::dictation::{agent, rehearsal};
+use crate::models::AgentView;
+use crate::state::SharedState;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::{AppHandle, State};
+
+/// The beat showing (1–3), or none once the playground is left.
+#[tauri::command]
+pub fn set_rehearsal(beat: Option<u8>, state: State<'_, Arc<SharedState>>) {
+    *state.rehearsal.lock().unwrap() = beat.and_then(rehearsal::start);
+}
+
+/// A frame of the scripted agent, drawn in the real panel.
+#[tauri::command]
+pub fn rehearsal_show(view: AgentView, app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    state.agent_panel.store(true, Ordering::SeqCst);
+    agent::push_view(&app, state.inner(), &view);
+}
+
+#[tauri::command]
+pub fn rehearsal_close(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    agent::close_panel(&app, state.inner());
+}

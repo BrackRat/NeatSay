@@ -65,7 +65,7 @@ const TAIL_RADIUS: f64 = 2.5;
 
 /// Captures the monitor under the pointer now, then follows the pointer until recording
 /// stops, drawing its faint tail; on release the area it covered glows once.
-fn start_capture(state: &Arc<SharedState>) -> crate::agents::attention::SharedCapture {
+pub(crate) fn start_capture(state: &Arc<SharedState>) -> crate::agents::attention::SharedCapture {
     use crate::agents::attention::{self, Capture, Sample};
     let gen = CAPTURE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let cap: attention::SharedCapture = Arc::new(std::sync::Mutex::new(Capture::default()));
@@ -225,7 +225,7 @@ pub(crate) fn flip_outcome(recording: bool, rewriting: bool, has_job: bool, agen
 }
 
 /// Ends the pointer capture of a press that no longer goes to the agent.
-fn stop_capture() {
+pub(crate) fn stop_capture() {
     let stopped = CAPTURE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     CAPTURE_STOPPED.store(stopped, Ordering::SeqCst);
     crate::platform::hide_trail();
@@ -320,7 +320,7 @@ pub fn push_wait(now: u64, last: u64) -> u64 {
     }
 }
 
-fn push_view(app: &AppHandle, state: &Arc<SharedState>, v: &AgentView) {
+pub(crate) fn push_view(app: &AppHandle, state: &Arc<SharedState>, v: &AgentView) {
     *state.agent_view.lock().unwrap() = Some(v.clone());
     if reopens_panel(v) {
         state.agent_panel.store(true, Ordering::SeqCst);
