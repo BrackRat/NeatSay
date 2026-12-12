@@ -308,6 +308,17 @@
   .ns-incoming.is-out { animation: ns-incoming-out 0.3s var(--ease-out-quint) both; }
   /* The agent panel scrolls with a thin rail and no arrow buttons. */
   .ns-agent-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent; }
+  /* Live status text: a soft highlight sweeps across it. */
+  .ns-shimmer {
+    background: linear-gradient(90deg, #6E6E74 0%, #6E6E74 38%, #EDEDEB 50%, #6E6E74 62%, #6E6E74 100%);
+    background-size: 250% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: ns-shimmer 2.2s linear infinite;
+  }
+  /* A new timeline step rises in. */
+  .ns-rise { animation: ns-rise 0.32s var(--ease-out-quint) both; }
 
   /* Live caption box above the capsule: sized per frame, enters like the capsule. */
   .ns-caption {
@@ -337,6 +348,8 @@
 @keyframes ns-roll-in-down { from { opacity: 0; transform: translateY(-55%); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ns-roll-out-down { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(55%); } }
 @keyframes ns-blink { 50% { opacity: 0; } }
+@keyframes ns-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes ns-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes ns-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.75); } 50% { opacity: 1; transform: scale(1); } }
 @keyframes ns-ellip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0.25; } }
 

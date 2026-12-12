@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createCapsuleMotion, fakeSpeech } from "@/lib/capsuleMotion";
 import { isTauriRuntime, DEV_WECHAT_ICON } from "@/lib/tauri";
-import type { AgentToolView, AgentView, OverlayPayload } from "@/lib/types";
+import type { AgentStep, AgentToolView, AgentView, OverlayPayload } from "@/lib/types";
 
 /**
  * Dev only, outside Tauri: loops through a dictation so the capsule can be
@@ -59,29 +59,63 @@ export function useDevCapsuleLoop(
     // ?agent: a task handed to an agent, from the press to its reply.
     const agentMode = new URLSearchParams(window.location.search).has("agent");
     const view = (v: Partial<AgentView>): AgentView => ({
-      agent_id: "claude", agent_name: "Claude Code", instruction: "把桌面上的截图都移到“截图”文件夹里",
-      phase: "working", text: "", tools: [], plan: [], permission: null, error: null, ...v,
+      agent_id: "claude", agent_name: "Claude Code", instruction: "把这里的 PNG 图片都转成 JPG 格式",
+      phase: "working", text: "", entries: [], dropped: 0, plan: [], permission: null, error: null, ...v,
     });
     const agentAt = (v: Partial<AgentView>, ms: number): [OverlayPayload, number] => [{ ...base, state: "agent", agent: view(v) }, ms];
-    const tools = (n: number, last: AgentToolView["status"]): AgentToolView[] =>
-      ["列出桌面文件", "创建文件夹 截图", "移动 7 个文件"].slice(0, n).map((title, i) => ({ id: String(i), title, status: i === n - 1 ? last : "completed" }));
-    const reply = "好的。桌面上有 7 张截图（Screenshot 开头的 PNG），我会新建“截图”文件夹并把它们移进去。";
+    const dir = "C:\\Users\\me\\Downloads\\testcase";
+    const tool = (id: string, kind: string, status: string, extra: Partial<AgentToolView> = {}): AgentStep => ({
+      type: "tool",
+      tool: { id, title: kind, kind, status, locations: [], command: null, content: [], output: null, ...extra },
+    });
+    const ls = (status: string) => tool("1", "execute", status, {
+      command: `cd "${dir}" && ls -la`,
+      output: status === "completed" ? "icon_showcase.png      741K\nicon_showcase_v2.png   734K\nblender53_optical_concepts.png  263K" : null,
+    });
+    const read = tool("2", "read", "completed", { title: "Read", locations: [`${dir}\\blender53_optical_concepts.png`] });
+    const ffmpeg = (status: string) => tool("3", "execute", status, {
+      command: "for f in *.png; do ffmpeg -y -i \"$f\" -q:v 2 -pix_fmt yuvj420p \"${f%.png}.jpg\"; done",
+      output: status === "completed" ? "frame=    1 fps=0.0 q=2.0 Lsize=  124kB\nframe=    1 fps=0.0 q=2.0 Lsize=  134kB\nframe=    1 fps=0.0 q=2.0 Lsize=   76kB" : null,
+    });
+    const edit = tool("4", "edit", "completed", {
+      title: "Edit convert.ps1",
+      content: [{ type: "diff", path: `${dir}\\convert.ps1`, old_text: "$q = 5\nGet-ChildItem *.png\n", new_text: "$q = 2\nGet-ChildItem *.png\n$fmt = \"yuvj420p\"\n" }],
+    });
+    const rm = (status: string) => tool("5", "delete", status, { title: "Delete 3 PNG files", command: "rm -f *.png", locations: [`${dir}\\icon_showcase.png`, `${dir}\\icon_showcase_v2.png`] });
+    const thought: AgentStep = { type: "thought", text: "用户在资源管理器的 testcase 文件夹里。先列出文件，确认哪些是 PNG，再决定用 ffmpeg 还是 Pillow。带透明通道的图要用白底压平。" };
+    const intro: AgentStep = { type: "text", text: "我先看看这个文件夹里有哪些图片。" };
+    const mid: AgentStep = { type: "text", text: "找到 3 张 PNG。其中 `blender53_optical_concepts.png` 带透明通道，转换时会用**白色背景**压平。" };
+    const plan = (n: number) => ["列出图片", "转换为 JPG", "检查结果", "删除原 PNG"].map((content, i) => ({ content, status: i < n ? "completed" : i === n ? "in_progress" : "pending" }));
+    const summary = [
+      "已完成，3 张图片都已转成 JPG，原来的 PNG 已删除：",
+      "",
+      "| 文件 | 原大小 | JPG 大小 | 尺寸 |",
+      "|---|---:|---:|---|",
+      "| blender53_optical_concepts.jpg | 263 KB | 76 KB | 1320×740 |",
+      "| icon_showcase.jpg | 741 KB | 124 KB | 1560×1080 |",
+      "| icon_showcase_v2.jpg | 734 KB | 134 KB | 1560×1080 |",
+      "",
+      "处理细节：",
+      "- 质量参数 `-q:v 2`，像素格式 `yuvj420p`（避免转成 JPG 后颜色发灰）",
+      "- 打开 [blender53_optical_concepts.jpg](file:///C:/Users/me/Downloads/testcase/blender53_optical_concepts.jpg) 确认过，没有出现黑底",
+      "",
+      "> 没有做备份，原 PNG 已直接删除，无法回滚。",
+    ].join("\n");
+    const done: AgentStep = { type: "text", text: summary };
+    const permission = { request_id: 1, title: `rm -f "${dir}\\*.png"`, options: [
+      { id: "once", label: "允许", kind: "allow_once" }, { id: "always", label: "总是允许", kind: "allow_always" }, { id: "no", label: "拒绝", kind: "reject_once" }] };
     const agentSteps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
       [{ ...base, state: "listening", agent_target: "Claude Code" }, 3200],
       [{ ...base, state: "polishing" }, 1200],
       agentAt({ phase: "starting" }, 900),
-      agentAt({ phase: "thinking" }, 1100),
-      agentAt({ text: reply.slice(0, 14) }, 400),
-      agentAt({ text: reply, tools: tools(1, "in_progress") }, 900),
-      agentAt({ text: reply, tools: tools(2, "completed") }, 700),
-      agentAt({
-        phase: "waiting", text: reply, tools: tools(3, "pending"),
-        permission: { request_id: 1, title: "New-Item -ItemType Directory -Path \"$env:USERPROFILE\\Desktop\\截图\" -Force; Get-ChildItem \"$env:USERPROFILE\\Desktop\" -Filter \"Screenshot*.png\" | Move-Item -Destination \"$env:USERPROFILE\\Desktop\\截图\"", options: [
-          { id: "once", label: "允许", kind: "allow_once" }, { id: "always", label: "总是允许", kind: "allow_always" }, { id: "no", label: "拒绝", kind: "reject_once" }] },
-      }, 3000),
-      agentAt({ text: reply, tools: tools(3, "in_progress") }, 900),
-      agentAt({ phase: "done", text: `${reply}\n\n已完成，移动了这些文件：\n- [Screenshot 2026-12-01.png](file:///C:/Users/me/Desktop/%E6%88%AA%E5%9B%BE/Screenshot%202026-12-01.png)（1560×1080，169.7 KB）\n- [Screenshot 2026-12-03.png](file:///C:/Users/me/Desktop/%E6%88%AA%E5%9B%BE/Screenshot%202026-12-03.png)\n- 另外 5 个，见 \`C:\\Users\\me\\Desktop\\截图\`\n\n如果需要**同时删除**原来的文件，告诉我即可。`, tools: tools(3, "completed") }, 3600),
+      agentAt({ phase: "thinking", entries: [thought] }, 1400),
+      agentAt({ entries: [thought, intro, ls("in_progress")], text: intro.text }, 1100),
+      agentAt({ entries: [thought, intro, ls("completed"), read, mid], plan: plan(1), text: mid.text }, 1300),
+      agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("in_progress")], plan: plan(1) }, 1600),
+      agentAt({ phase: "waiting", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("pending")], plan: plan(3), permission }, 3000),
+      agentAt({ entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("in_progress")], plan: plan(3) }, 900),
+      agentAt({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }, 4200),
       [{ ...base, state: "hidden" }, 900],
       agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
     ];

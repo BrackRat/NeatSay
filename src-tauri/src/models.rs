@@ -557,12 +557,40 @@ impl AgentPhase {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AgentToolView {
     pub id: String,
     pub title: String,
+    /// ACP's kind: read | edit | delete | move | search | execute | think | fetch | other
+    pub kind: String,
     /// pending | in_progress | completed | failed
     pub status: String,
+    /// `path` or `path:line`.
+    #[serde(default)]
+    pub locations: Vec<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub content: Vec<AgentToolContent>,
+    #[serde(default)]
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentToolContent {
+    Text { text: String },
+    Diff { path: String, old_text: Option<String>, new_text: String },
+}
+
+/// One step of the panel's timeline, in the order the agent sent them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentStep {
+    Text { text: String },
+    Thought { text: String },
+    Image { mime: String, data: String },
+    Tool { tool: AgentToolView },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -593,8 +621,12 @@ pub struct AgentView {
     pub agent_name: String,
     pub instruction: String,
     pub phase: AgentPhase,
+    /// The whole reply as text (copy, history): the text entries joined.
     pub text: String,
-    pub tools: Vec<AgentToolView>,
+    pub entries: Vec<AgentStep>,
+    /// Oldest entries dropped to keep the panel light.
+    #[serde(default)]
+    pub dropped: u32,
     pub plan: Vec<PlanEntryView>,
     pub permission: Option<AgentPermissionView>,
     /// Asks that came while another was showing; shown one by one, oldest first.

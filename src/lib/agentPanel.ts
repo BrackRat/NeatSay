@@ -36,3 +36,14 @@ export function tailLines(text: string, n: number): string {
   const lines = text.trim().split("\n");
   return lines.slice(Math.max(0, lines.length - n)).join("\n");
 }
+
+/** "12 秒", "1 分 5 秒". */
+export function formatElapsed(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+}
+
+/** `C:\a b.txt:12` -> `file:///C:/a%20b.txt`, for revealing it in Explorer. */
+export function fileUrl(path: string): string {
+  return "file:///" + encodeURI(path.replace(/:\d+$/, "").replace(/\\/g, "/"));
+}
