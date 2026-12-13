@@ -367,6 +367,34 @@
   .ns-cap-g { display: inline-block; opacity: 0; }
   .ns-cap-g.show { opacity: 1; animation: ns-incoming-in 0.32s var(--ease-out-quint) both; }
   .ns-cap-g.snap { animation: none; }
+
+  /* Floating popups (Select, Menu, ModelPicker, Tooltip): direction-aware smooth entry/exit. */
+  .ns-popup {
+    transform-origin: var(--transform-origin);
+    will-change: opacity, scale, translate;
+    transition:
+      opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      scale 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      translate 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .ns-popup[data-starting-style] {
+    opacity: 0;
+    scale: 0.96;
+  }
+  .ns-popup[data-ending-style] {
+    opacity: 0;
+    scale: 0.97;
+    transition-duration: 130ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
+  .ns-popup[data-side="bottom"][data-starting-style] { translate: 0 -6px; }
+  .ns-popup[data-side="bottom"][data-ending-style]   { translate: 0 -4px; }
+  .ns-popup[data-side="top"][data-starting-style]    { translate: 0 6px; }
+  .ns-popup[data-side="top"][data-ending-style]      { translate: 0 4px; }
+  .ns-popup[data-side="left"][data-starting-style]   { translate: 6px 0; }
+  .ns-popup[data-side="left"][data-ending-style]     { translate: 4px 0; }
+  .ns-popup[data-side="right"][data-starting-style]  { translate: -6px 0; }
+  .ns-popup[data-side="right"][data-ending-style]    { translate: -4px 0; }
 }
 
 @keyframes ns-incoming-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
@@ -448,6 +476,22 @@
   .ns-collapse { transition: none; }
   .ns-incoming { animation: none; }
   .ns-incoming.is-out { animation: none; opacity: 0; }
+  .ns-popup {
+    transition-property: opacity;
+    transition-duration: 100ms;
+  }
+  .ns-popup[data-starting-style],
+  .ns-popup[data-ending-style] {
+    scale: 1;
+    translate: 0 0;
+  }
+  dialog.ns-dialog,
+  dialog.ns-dialog::backdrop {
+    transition-property: opacity, display, overlay;
+    transition-duration: 100ms;
+    scale: 1;
+    translate: 0 0;
+  }
 }
 
 html.overlay-root,
@@ -456,8 +500,39 @@ body.overlay-root {
   overflow: hidden !important;
 }
 
+dialog.ns-dialog {
+  opacity: 0;
+  scale: 0.97;
+  translate: 0 6px;
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+    scale 150ms cubic-bezier(0.4, 0, 1, 1),
+    translate 150ms cubic-bezier(0.4, 0, 1, 1),
+    display 150ms,
+    overlay 150ms;
+  transition-behavior: allow-discrete;
+}
+
 dialog.ns-dialog:modal {
   overscroll-behavior: contain;
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  transition:
+    opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    scale 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    translate 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    display 220ms,
+    overlay 220ms;
+  transition-behavior: allow-discrete;
+}
+
+@starting-style {
+  dialog.ns-dialog:modal {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 8px;
+  }
 }
 
 dialog.ns-dialog::backdrop {
@@ -465,6 +540,22 @@ dialog.ns-dialog::backdrop {
   backdrop-filter: blur(4px);
   overflow: hidden;
   overscroll-behavior: contain;
+  opacity: 0;
+  transition:
+    opacity 180ms ease-out,
+    display 180ms,
+    overlay 180ms;
+  transition-behavior: allow-discrete;
+}
+
+dialog.ns-dialog:modal::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.ns-dialog:modal::backdrop {
+    opacity: 0;
+  }
 }
 
 .dark dialog.ns-dialog::backdrop {

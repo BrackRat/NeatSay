@@ -1,11 +1,11 @@
 import * as React from "react";
 import { Microphone } from "@phosphor-icons/react";
 import { Card } from "@/components/ui/card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { listMicrophones } from "@/lib/tauri";
 import type { AppConfig, ThemeMode } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 interface DeviceSectionProps {
   config: AppConfig;
@@ -63,29 +63,18 @@ export function DeviceSection({ config, microphones: initialMics, onSaveConfig }
               界面主题
             </div>
           </div>
-          <div className="inline-flex gap-0.5 rounded-md bg-mod-2 p-0.5">
-            {(
+          <SegmentedControl
+            aria-label="界面主题"
+            value={config.theme}
+            onChange={(theme) => onSaveConfig({ ...config, theme })}
+            options={
               [
-                { id: "light", label: "浅色" },
-                { id: "dark", label: "深色" },
-                { id: "system", label: "跟随系统" },
-              ] as { id: ThemeMode; label: string }[]
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onSaveConfig({ ...config, theme: t.id })}
-                className={cn(
-                  "cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                  config.theme === t.id
-                    ? "bg-mod text-ink shadow-[inset_0_0_0_1px_var(--line-2)]"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+                { value: "light", label: "浅色" },
+                { value: "dark", label: "深色" },
+                { value: "system", label: "跟随系统" },
+              ] as { value: ThemeMode; label: string }[]
+            }
+          />
         </div>
 
         <div className="flex items-center justify-between gap-4 py-3.5">
