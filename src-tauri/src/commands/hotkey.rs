@@ -23,6 +23,25 @@ pub fn trigger_webview_hotkey(app: AppHandle, state: State<'_, Arc<SharedState>>
         "start" => HotkeyEvent::Start,
         "stop" => HotkeyEvent::Stop,
         "cancel" => HotkeyEvent::Cancel,
+        // A right-Shift tap while recording, heard by the window (the hook can't see
+        // keys while a NeatSay window is in front). The window can't tell left from
+        // right Shift, so its press arms here from the key's physical state and its
+        // release flips only if it armed.
+        "flip-arm" => {
+            let armed = crate::state::window_flip_arms(
+                crate::platform::right_shift_down(),
+                state.is_recording.load(std::sync::atomic::Ordering::SeqCst),
+            );
+            state.window_flip_armed.store(armed, std::sync::atomic::Ordering::SeqCst);
+            log_hotkey(state.inner(), &format!("webview flip-arm armed={armed}"));
+            return;
+        }
+        "flip" => {
+            if !state.window_flip_armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            HotkeyEvent::FlipMode
+        }
         _ => return,
     };
     if needs_claim(&evt) && !claim_trigger(state.inner(), TriggerSource::Webview) {

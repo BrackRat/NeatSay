@@ -47,6 +47,9 @@ impl TextInput for super::Windows {
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
         input::paste_text_preserving_clipboard(text)
     }
+    fn right_shift_down() -> bool {
+        input::right_shift_down()
+    }
 }
 
 impl SelectedText for super::Windows {

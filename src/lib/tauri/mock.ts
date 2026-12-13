@@ -411,7 +411,7 @@ export async function listMicrophones(): Promise<string[]> {
 export async function setHotkeyCaptureMode(_capturing: boolean): Promise<void> {}
 
 export async function triggerWebviewHotkey(
-  _action: "toggle" | "start" | "stop" | "cancel"
+  _action: "toggle" | "start" | "stop" | "cancel" | "flip-arm" | "flip"
 ): Promise<void> {}
 
 export async function copyText(text: string): Promise<void> {

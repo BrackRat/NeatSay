@@ -102,7 +102,7 @@ export async function setHotkeyCaptureMode(capturing: boolean): Promise<void> {
 }
 
 export async function triggerWebviewHotkey(
-  action: "toggle" | "start" | "stop" | "cancel"
+  action: "toggle" | "start" | "stop" | "cancel" | "flip-arm" | "flip"
 ): Promise<void> {
   return invoke("trigger_webview_hotkey", { action });
 }

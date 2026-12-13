@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, GWL_STYLE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, GWL_STYLE,
     WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -67,16 +67,21 @@ pub fn apply_overlay_style_and_position(
     height_logical: f64,
     _clickable: bool,
 ) {
-    // Call show() first so tao's WindowFlags::VISIBLE stays true and uses SW_SHOWNOACTIVATE
-    // (overlay has `"focus": false`). Without this, tao may later hide or re-strip styles.
-    let _ = window.show();
+    // Never tao's show(): it honours `"focus": false` only at creation (tao clears its
+    // don't-focus marker right after), so every later show() is SW_SHOW and activates
+    // the overlay. With a NeatSay window in front Windows allows that, and the main
+    // window loses keyboard focus mid-press: neither its key listener nor the hook
+    // (which sees nothing while we're in front) hears the hotkey again. Show and hide
+    // stay raw Win32 below; nothing else changes tao's flags for this window after
+    // setup, so tao never re-applies them.
     let Ok(raw_hwnd) = window.hwnd() else {
         return;
     };
     let hwnd = raw_hwnd.0 as HWND;
     unsafe {
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
+            // SW_RESTORE would activate it.
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
 
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -173,7 +178,8 @@ pub fn ensure_overlay_topmost(window: &WebviewWindow) {
     let hwnd = raw_hwnd.0 as HWND;
     unsafe {
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
+            // SW_RESTORE would activate it.
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         SetWindowPos(
             hwnd,
@@ -188,7 +194,7 @@ pub fn ensure_overlay_topmost(window: &WebviewWindow) {
 }
 
 pub fn hide_overlay_window(window: &WebviewWindow) {
-    let _ = window.hide();
+    // Raw SW_HIDE only, never tao's hide(): see `apply_overlay_style_and_position`.
     if let Ok(raw_hwnd) = window.hwnd() {
         let hwnd = raw_hwnd.0 as HWND;
         unsafe {
