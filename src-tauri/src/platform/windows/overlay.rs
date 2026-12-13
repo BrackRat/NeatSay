@@ -7,9 +7,11 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow,
-    GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos,
+    GetWindowDisplayAffinity, GetWindowLongPtrW, IsIconic, SetWindowDisplayAffinity,
+    SetWindowLongPtrW, SetWindowPos,
     ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, GWL_STYLE,
+    WDA_EXCLUDEFROMCAPTURE,
     WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -61,6 +63,14 @@ pub(crate) fn frameless_style(style: u32) -> u32 {
     (style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP
 }
 
+/// Keep the capsule out of screenshots (both NeatSay's own agent capture and OS/third-party tools).
+unsafe fn ensure_excluded_from_capture(hwnd: HWND) {
+    let mut affinity = 0u32;
+    if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0 || affinity != WDA_EXCLUDEFROMCAPTURE {
+        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    }
+}
+
 pub fn apply_overlay_style_and_position(
     window: &WebviewWindow,
     width_logical: f64,
@@ -101,6 +111,7 @@ pub fn apply_overlay_style_and_position(
             SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
             style_changed = true;
         }
+        ensure_excluded_from_capture(hwnd);
 
         let scale = window.scale_factor().unwrap_or(1.0);
         let desired_w = (width_logical * scale).round() as i32;
@@ -220,5 +231,59 @@ mod tests {
         assert_eq!(s & (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX), 0);
         assert_eq!(s, 0x8400_0000);
         assert_eq!(frameless_style(s), s);
+    }
+
+    #[test]
+    fn capture_exclusion_sticks_across_style_and_region_changes() {
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WNDCLASSW,
+        };
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let class: Vec<u16> = "NeatSayOverlayAffinityTest\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(DefWindowProcW),
+                hInstance: hinst,
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                64,
+                64,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                hinst,
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+
+            ensure_excluded_from_capture(hwnd);
+            let rgn = CreateRectRgn(0, 0, 64, 64);
+            SetWindowRgn(hwnd, rgn, 0);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, frameless_style(WS_POPUP) as i32 as isize);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                64,
+                64,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+
+            let mut affinity = 0u32;
+            let ok = GetWindowDisplayAffinity(hwnd, &mut affinity);
+            DestroyWindow(hwnd);
+            assert_ne!(ok, 0);
+            assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE);
+        }
     }
 }
