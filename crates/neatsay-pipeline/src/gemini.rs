@@ -185,7 +185,7 @@ where
     }
     Ok(DictationSuccess {
         raw_text: String::new(),
-        polished_text: crate::rewrite::finish(source, &text),
+        polished_text: crate::text::finish(source, &text),
     })
 }
 
@@ -260,7 +260,7 @@ pub fn parse_gemini_interaction_text(val: &Value) -> Option<String> {
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::pipeline::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
+    use crate::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
 
     #[test]
     fn parses_gemini_interactions_steps_ignoring_thought() {

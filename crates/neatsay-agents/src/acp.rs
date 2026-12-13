@@ -2,7 +2,7 @@
 //! makes and the updates it reads. Types are hand-written and tolerant: an
 //! agent that sends more than we know is fine, one that sends less is too.
 
-use crate::agents::rpc::{Incoming, RpcError, RpcPeer};
+use crate::rpc::{Incoming, RpcError, RpcPeer};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -401,7 +401,7 @@ fn str_of(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::rpc::{Incoming, RpcPeer};
+    use crate::rpc::{Incoming, RpcPeer};
     use serde_json::json;
     use std::path::Path;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -647,7 +647,7 @@ mod tests {
         let p = tokio::spawn(async move { client.prompt("s1", vec![]).await });
         let _ = next_json(&mut lines).await;
         drop(w);
-        assert!(matches!(p.await.unwrap(), Err(AcpError::Rpc(crate::agents::rpc::RpcError::Closed))));
+        assert!(matches!(p.await.unwrap(), Err(AcpError::Rpc(crate::rpc::RpcError::Closed))));
     }
 
     #[test]

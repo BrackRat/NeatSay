@@ -199,7 +199,11 @@ fn make_job(app: &AppHandle, state: &Arc<SharedState>, entry: AgentEntry, launch
         &format!("press goes to agent {} in {}{}", entry.id, cwd.display(), if interject { " (interjection)" } else { "" }),
     );
     if !interject {
-        state.agent.prewarm(&entry, launch.clone(), cwd.clone());
+        let agent = state.agent.clone();
+        let (entry, launch, cwd) = (entry.clone(), launch.clone(), cwd.clone());
+        tauri::async_runtime::spawn(async move {
+            agent.prewarm(&entry, launch, cwd).await;
+        });
     }
     // A new task replaces the last one's panel; the capsule takes over while listening.
     let panel_before = state.agent_panel.swap(false, Ordering::SeqCst);

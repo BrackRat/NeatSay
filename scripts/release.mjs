@@ -19,7 +19,7 @@ const CHANGELOG_DIR = path.join(ROOT, "changelog");
 const PUBLIC_KEY_FILE = path.join(ROOT, "src-tauri", "src", "updater", "public_key.txt");
 const OUT_DIR = path.join(ROOT, "dist-release");
 const PAYLOAD = path.join(ROOT, "src-installer", "payload", "neatsay.exe.br");
-const BUNDLE_DIR = path.join(ROOT, "src-tauri", "target", "release", "bundle");
+const BUNDLE_DIR = path.join(ROOT, "target", "release", "bundle");
 const BUCKET = "neatsay-releases";
 const BASE_URL = "https://dl.neatsay.app";
 const SHORT_CACHE = "public, max-age=300";
@@ -117,9 +117,7 @@ function prepare(flags) {
     return;
   }
   setVersionInFiles(ROOT, version);
-  for (const crate of ["src-tauri", "src-installer"]) {
-    run(`cargo update --workspace --manifest-path ${crate}/Cargo.toml`);
-  }
+  run("cargo update --workspace");
   fs.mkdirSync(CHANGELOG_DIR, { recursive: true });
   const file = path.join(CHANGELOG_DIR, `${version}.md`);
   fs.writeFileSync(file, draft);
@@ -183,7 +181,7 @@ async function publish(flags) {
   if (!fs.existsSync(changelogFile)) fail(`找不到 changelog/${version}.md，请先运行 pnpm release prepare`);
   const notesByVersion = readAllChangelogs();
   const changelogRel = path.relative(ROOT, changelogFile).replaceAll("\\", "/");
-  const releaseFiles = [...VERSION_FILES, "src-tauri/Cargo.lock", "src-installer/Cargo.lock", changelogRel];
+  const releaseFiles = [...VERSION_FILES, "Cargo.lock", changelogRel];
   const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
   const payloadKey = `v/${version}/neatsay.exe.br`;
   const setupName = `NeatSay_${version}_x64-setup.exe`;
