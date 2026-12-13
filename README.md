@@ -123,6 +123,17 @@ Contributions are welcome. Please read [CONTRIBUTING.md](.github/CONTRIBUTING.md
 
 <img src="./.github/assets/qq-group.jpg" alt="QR code for QQ group 1140277330" width="200" />
 
+## Links
+
+* [Tauri](https://tauri.app)
+* [Rust](https://www.rust-lang.org)
+* [React](https://react.dev)
+* [Tailwind CSS](https://tailwindcss.com)
+* [Base UI](https://base-ui.com)
+* [Phosphor Icons](https://phosphoricons.com)
+* [Agent Client Protocol](https://agentclientprotocol.com)
+* [LINUX DO](https://linux.do)
+
 ## License
 
 NeatSay is licensed under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
