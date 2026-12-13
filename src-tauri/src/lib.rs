@@ -150,6 +150,7 @@ pub fn run() {
                 overlay_gen: AtomicU64::new(0),
                 overlay_acked_gen: AtomicU64::new(0),
                 overlay_payload: std::sync::Mutex::new(OverlayPayload::default()),
+                window_flip_armed: AtomicBool::new(false),
                 last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
                 dictation: std::sync::Mutex::new(DictationStyle::default()),
                 last_dictation: std::sync::Mutex::new(None),

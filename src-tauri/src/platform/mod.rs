@@ -76,6 +76,8 @@ pub trait TextInput {
     /// Types `text` into the foreground app, restoring the user's clipboard after.
     /// Returns a short diagnostic line.
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String>;
+    /// The right Shift key is physically held now.
+    fn right_shift_down() -> bool;
 }
 
 /// Text selected in another app, and where it was read.
@@ -260,6 +262,10 @@ pub fn start_hotkey_listener(
 
 pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
     <Current as TextInput>::paste_text_preserving_clipboard(text)
+}
+
+pub fn right_shift_down() -> bool {
+    <Current as TextInput>::right_shift_down()
 }
 
 pub fn read_selection() -> Option<Selection> {

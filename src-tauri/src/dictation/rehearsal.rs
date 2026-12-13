@@ -92,6 +92,22 @@ pub(crate) fn agent_name(state: &SharedState) -> String {
     .unwrap_or_else(|| "Agent".to_string())
 }
 
+/// A flip for the press in `slot`: None if it is not a rehearsal press (the real
+/// flip runs), Some(None) if it can't flip, Some(Some(next)) once switched.
+pub(crate) fn flip_press(slot: &std::sync::Mutex<Option<Rehearsal>>, recording: bool) -> Option<Option<Rehearsal>> {
+    // Copied out first: in edition 2021 a guard in an `if let` scrutinee lives to the
+    // end of the block, and locking again inside it deadlocks.
+    let current = *slot.lock().unwrap();
+    if let Some(r) = current {
+        let next = flipped(r).filter(|_| recording);
+        if let Some(next) = next {
+            *slot.lock().unwrap() = Some(next);
+        }
+        return Some(next);
+    }
+    None
+}
+
 /// Right Shift in a beat that teaches it switches the press; elsewhere it does nothing.
 pub fn flipped(r: Rehearsal) -> Option<Rehearsal> {
     route(r.beat)?.flip.then_some(Rehearsal { to_agent: !r.to_agent, ..r })
@@ -214,6 +230,24 @@ pub struct Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flip_reads_and_writes_the_press_without_deadlocking() {
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(start(3)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = slot.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(flip_press(&s, true));
+        });
+        let out = rx.recv_timeout(std::time::Duration::from_secs(2)).expect("flip_press deadlocked");
+        assert_eq!(out, Some(Some(Rehearsal { beat: 3, to_agent: true })));
+        assert_eq!(*slot.lock().unwrap(), Some(Rehearsal { beat: 3, to_agent: true }));
+        // Not a rehearsal press: the real flip path runs instead.
+        assert_eq!(flip_press(&std::sync::Mutex::new(None), true), None);
+        // A rehearsal press that can't flip (beat 1, or released) stays as it was.
+        assert_eq!(flip_press(&std::sync::Mutex::new(start(1)), true), Some(None));
+        assert_eq!(flip_press(&std::sync::Mutex::new(start(3)), false), Some(None));
+    }
 
     #[test]
     fn a_rehearsal_press_leaves_nothing_to_retry() {

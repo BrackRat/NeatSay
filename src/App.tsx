@@ -246,9 +246,25 @@ export function App() {
     const triggerMode = state.config.trigger_mode;
     const held = new Set<number>();
     let chordActive = false;
+    // Right Shift tapped alone while recording flips dictation and agent. The global
+    // hook does this in other apps; it can't see keys while this window is in front.
+    // WebView2 often reports Shift without a side (code "", location 0: the IME re-sends
+    // it), so any Shift arms here and the backend checks the right key is really down.
+    const RIGHT_SHIFT = 0xa1;
+    const flipKeyIsHotkey = keyBelongsToHotkey(bindingKeys, RIGHT_SHIFT);
+    let flipArmed = false;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (e.key === "Shift" && !flipKeyIsHotkey) {
+        if (!e.repeat) {
+          flipArmed = isRecordingRef.current;
+          if (flipArmed) void triggerWebviewHotkey("flip-arm");
+        }
+        if (flipArmed) e.preventDefault();
+        return;
+      }
+      if (!e.repeat) flipArmed = false;
       if (e.key === "Escape" && isRecordingRef.current) {
         e.preventDefault();
         void triggerWebviewHotkey("cancel");
@@ -270,6 +286,12 @@ export function App() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Shift" && flipArmed) {
+        flipArmed = false;
+        e.preventDefault();
+        if (isRecordingRef.current) void triggerWebviewHotkey("flip");
+        return;
+      }
       const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
       if (entry) held.delete(entry.vk);
       if (chordActive && !isHotkeyChordSatisfied(bindingKeys, held)) {
@@ -283,6 +305,7 @@ export function App() {
     // Only forget local state: focus can move to the overlay mid-press, and a
     // release outside this window is caught by the global hook.
     const onBlur = () => {
+      flipArmed = false;
       held.clear();
       chordActive = false;
     };

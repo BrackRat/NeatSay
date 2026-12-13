@@ -49,6 +49,9 @@ impl TextInput for MacOs {
     fn paste_text_preserving_clipboard(_text: &str) -> Result<String, String> {
         Err(UNSUPPORTED.to_string())
     }
+    fn right_shift_down() -> bool {
+        false
+    }
 }
 
 // No selection is ever read: every dictation stays plain dictation.
