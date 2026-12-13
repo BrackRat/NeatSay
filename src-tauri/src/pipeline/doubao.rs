@@ -5,12 +5,13 @@
 
 use super::asr_hotwords::{channel_for, pick};
 use super::doubao_proto::*;
+pub use super::stream::{LiveUpdate, Session};
+use super::stream::Rechunk;
 use crate::models::{ProviderCredential, ProviderId};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -18,20 +19,7 @@ pub const REALTIME_URL: &str = "wss://openspeech.bytedance.com/api/v3/speech-to-
 pub const OFFLINE_URL: &str = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream";
 pub const DEFAULT_RESOURCE: &str = "volc.seedasr.sauc.duration";
 
-/// 100 ms of 16 kHz s16le mono.
-const CHUNK: usize = 3200;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// What the capsule shows while listening.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LiveUpdate {
-    /// Everything recognised so far.
-    pub text: String,
-    /// Leading chars of `text` that will not change any more.
-    pub definite: usize,
-    /// Where in the recording the newest text ends, when the server says.
-    pub audio_end_ms: Option<u64>,
-}
 
 /// Defaults the advanced-parameters editor starts from.
 pub fn default_params() -> Value {
@@ -90,61 +78,6 @@ fn describe(e: tokio_tungstenite::tungstenite::Error) -> String {
             }
         }
         other => format!("豆包连接失败：{other}"),
-    }
-}
-
-/// Splits incoming audio into ~100 ms chunks.
-#[derive(Default)]
-struct Rechunk(Vec<u8>);
-
-impl Rechunk {
-    fn push(&mut self, pcm: &[u8]) -> Vec<Vec<u8>> {
-        self.0.extend_from_slice(pcm);
-        let mut out = Vec::new();
-        while self.0.len() >= CHUNK {
-            out.push(self.0.drain(..CHUNK).collect());
-        }
-        out
-    }
-    fn rest(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.0)
-    }
-}
-
-/// An open recognition session. Push audio while recording, then `finish`.
-pub struct Session {
-    audio: mpsc::UnboundedSender<Vec<u8>>,
-    task: JoinHandle<Result<String, String>>,
-}
-
-/// Another handle for pushing audio. The session's audio ends only when every
-/// pusher is dropped and `finish` is called.
-pub struct Pusher(mpsc::UnboundedSender<Vec<u8>>);
-
-impl Pusher {
-    pub fn push(&self, pcm: &[u8]) {
-        let _ = self.0.send(pcm.to_vec());
-    }
-}
-
-impl Session {
-    pub fn push(&self, pcm: &[u8]) {
-        let _ = self.audio.send(pcm.to_vec());
-    }
-
-    pub fn pusher(&self) -> Pusher {
-        Pusher(self.audio.clone())
-    }
-
-    /// Ends the audio and waits for the final text.
-    pub async fn finish(self) -> Result<String, String> {
-        drop(self.audio);
-        self.task.await.unwrap_or_else(|e| Err(format!("豆包识别中断：{e}")))
-    }
-
-    /// Drops the session without waiting.
-    pub fn abort(&self) {
-        self.task.abort();
     }
 }
 
@@ -438,22 +371,10 @@ pub async fn test_connection(cred: &ProviderCredential) -> Result<(), String> {
     result
 }
 
-/// 16 kHz mono s16le PCM out of a WAV file.
-pub fn pcm_from_wav(bytes: &[u8]) -> &[u8] {
-    let mut at = 12;
-    while at + 8 <= bytes.len() {
-        let size = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
-        if &bytes[at..at + 4] == b"data" {
-            return &bytes[at + 8..(at + 8 + size).min(bytes.len())];
-        }
-        at += 8 + size + (size & 1);
-    }
-    &bytes[44.min(bytes.len())..]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::stream::pcm_from_wav;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;

@@ -95,10 +95,10 @@ export const ASR_PROVIDERS: RoleProviderMeta[] = [
   {
     id: "dashscope",
     name: "阿里云百炼",
-    hint: "qwen3-asr-flash",
+    hint: "qwen3-asr-flash-realtime",
     keyPlaceholder: "sk-...",
     keyUrl: "https://bailian.console.aliyun.com/",
-    defaultModel: "qwen3-asr-flash",
+    defaultModel: "qwen3-asr-flash-realtime",
   },
   {
     id: "groq",
@@ -115,6 +115,30 @@ export const ASR_PROVIDERS: RoleProviderMeta[] = [
     keyPlaceholder: "xxxxxxxx-xxxx-…",
     keyUrl: "https://console.volcengine.com/speech/new/setting/apikeys",
     defaultModel: "volc.seedasr.sauc.duration",
+  },
+  {
+    id: "deepgram",
+    name: "Deepgram",
+    hint: "nova-3 · 实时流式",
+    keyPlaceholder: "Token ...",
+    keyUrl: "https://console.deepgram.com/",
+    defaultModel: "nova-3",
+  },
+  {
+    id: "zhipu",
+    name: "智谱 AI",
+    hint: "glm-asr-2512",
+    keyPlaceholder: "id.secret",
+    keyUrl: "https://open.bigmodel.cn/usercenter/apikeys",
+    defaultModel: "glm-asr-2512",
+  },
+  {
+    id: "xfyun",
+    name: "科大讯飞",
+    hint: "RTASR 实时转写",
+    keyPlaceholder: "APPID:APIKey",
+    keyUrl: "https://console.xfyun.cn/services/rta",
+    defaultModel: "rtasr",
   },
   {
     id: "custom",
@@ -176,6 +200,14 @@ export const LLM_PROVIDERS: RoleProviderMeta[] = [
     defaultModel: "llama-3.3-70b-versatile",
   },
   {
+    id: "zhipu",
+    name: "智谱 AI",
+    hint: "glm-4-plus / glm-4-flash",
+    keyPlaceholder: "id.secret",
+    keyUrl: "https://open.bigmodel.cn/usercenter/apikeys",
+    defaultModel: "glm-4-plus",
+  },
+  {
     id: "custom",
     name: "自定义接口",
     hint: "OpenAI 兼容对话接口",
@@ -189,11 +221,14 @@ export const DEFAULT_ASR_MODELS: Record<ProviderId, string> = {
   gemini: "gemini-3.5-transcribe",
   openai: "gpt-4o-mini-transcribe",
   siliconflow: "Qwen/Qwen3-ASR-1.7B",
-  dashscope: "qwen3-asr-flash",
+  dashscope: "qwen3-asr-flash-realtime",
   deepseek: "",
   groq: "whisper-large-v3-turbo",
   custom: "",
   doubao: "volc.seedasr.sauc.duration",
+  deepgram: "nova-3",
+  zhipu: "glm-asr-2512",
+  xfyun: "rtasr",
 };
 
 export const DEFAULT_LLM_MODELS: Record<ProviderId, string> = {
@@ -205,6 +240,9 @@ export const DEFAULT_LLM_MODELS: Record<ProviderId, string> = {
   groq: "llama-3.3-70b-versatile",
   custom: "",
   doubao: "",
+  deepgram: "",
+  zhipu: "glm-4-plus",
+  xfyun: "",
 };
 
 export const ALL_PROVIDER_LABELS: Record<ProviderId, string> = {
@@ -216,6 +254,9 @@ export const ALL_PROVIDER_LABELS: Record<ProviderId, string> = {
   groq: "Groq",
   custom: "自定义接口",
   doubao: "豆包",
+  deepgram: "Deepgram",
+  zhipu: "智谱 AI",
+  xfyun: "科大讯飞",
 };
 
 /** Card copy for the built-in styles. */

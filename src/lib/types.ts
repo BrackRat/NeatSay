@@ -6,7 +6,10 @@ export type ProviderId =
   | "deepseek"
   | "groq"
   | "custom"
-  | "doubao";
+  | "doubao"
+  | "deepgram"
+  | "zhipu"
+  | "xfyun";
 
 export type SpeedTier = "balanced" | "fast";
 /** A style id: "light" | "natural" | "concise" for the built-ins, anything else is the user's. */

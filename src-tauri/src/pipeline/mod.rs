@@ -2,13 +2,17 @@
 
 mod gemini;
 pub mod asr_hotwords;
+pub mod dashscope_ws;
+pub mod deepgram;
 pub mod doubao;
 mod doubao_proto;
 mod http;
 mod models_list;
 mod openai;
 mod prompts;
+pub mod stream;
 mod text;
+pub mod xfyun;
 
 use self::gemini::{
     dictate_gemini_single_step_streaming, normalize_gemini_base, rewrite_gemini_single_step_streaming,
@@ -33,6 +37,7 @@ pub(super) const GROQ_API_BASE: &str = "https://api.groq.com/openai/v1";
 pub(super) const SILICONFLOW_API_BASE: &str = "https://api.siliconflow.cn/v1";
 pub(super) const DASHSCOPE_API_BASE: &str = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 pub(super) const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com/v1";
+pub(super) const ZHIPU_API_BASE: &str = "https://open.bigmodel.cn/api/paas/v4";
 
 #[derive(Debug, Clone)]
 pub struct DictationSuccess {
@@ -89,6 +94,14 @@ pub async fn test_connection(
             doubao::test_connection(&cred).await?;
             Ok("豆包 连接成功，已就绪".to_string())
         }
+        ProviderId::Deepgram => {
+            deepgram::test_connection(&cred).await?;
+            Ok("Deepgram 连接成功，已就绪".to_string())
+        }
+        ProviderId::Xfyun => {
+            xfyun::test_connection(&cred).await?;
+            Ok("科大讯飞 连接成功，已就绪".to_string())
+        }
         ProviderId::Gemini => {
             let base = normalize_gemini_base(cred.custom_base_url.as_deref());
             let url = format!("{base}/v1beta/models?pageSize=1");
@@ -106,6 +119,7 @@ pub async fn test_connection(
         | ProviderId::Siliconflow
         | ProviderId::Dashscope
         | ProviderId::Deepseek
+        | ProviderId::Zhipu
         | ProviderId::Custom => {
             let base = resolve_openai_base(provider, cred.custom_base_url.as_deref())?;
             let url = format!("{base}/models");
@@ -382,11 +396,14 @@ pub fn resolve_asr_model(config: &AppConfig, provider: ProviderId) -> Result<Str
         ProviderId::Openai => Ok("gpt-4o-mini-transcribe".to_string()),
         ProviderId::Groq => Ok("whisper-large-v3-turbo".to_string()),
         ProviderId::Siliconflow => Ok("Qwen/Qwen3-ASR-1.7B".to_string()),
-        ProviderId::Dashscope => Ok("qwen3-asr-flash".to_string()),
+        ProviderId::Dashscope => Ok("qwen3-asr-flash-realtime".to_string()),
         ProviderId::Gemini => Ok("gemini-3.5-transcribe".to_string()),
         ProviderId::Deepseek => Err("DeepSeek 不支持语音识别".to_string()),
         ProviderId::Custom => Err("自定义接口需要填写语音识别模型名".to_string()),
         ProviderId::Doubao => Ok("volc.seedasr.sauc.duration".to_string()),
+        ProviderId::Deepgram => Ok(deepgram::DEFAULT_MODEL.to_string()),
+        ProviderId::Zhipu => Ok("glm-asr-2512".to_string()),
+        ProviderId::Xfyun => Ok("rtasr".to_string()),
     }
 }
 
@@ -411,7 +428,9 @@ pub fn resolve_llm_model(config: &AppConfig, provider: ProviderId) -> Option<Str
         (ProviderId::Gemini, SpeedTier::Balanced) => Some("gemini-4-hydrogen".to_string()),
         (ProviderId::Gemini, SpeedTier::Fast) => Some("gemini-3.5-flash-lite".to_string()),
         (ProviderId::Custom, _) => None,
-        (ProviderId::Doubao, _) => None,
+        (ProviderId::Doubao, _) | (ProviderId::Deepgram, _) | (ProviderId::Xfyun, _) => None,
+        (ProviderId::Zhipu, SpeedTier::Balanced) => Some("glm-4-plus".to_string()),
+        (ProviderId::Zhipu, SpeedTier::Fast) => Some("glm-4-flash".to_string()),
     }
 }
 
