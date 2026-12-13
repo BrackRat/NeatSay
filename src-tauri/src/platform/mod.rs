@@ -156,28 +156,7 @@ pub trait SelfUpdate {
     fn record_installed_version(version: &str, current_exe: &Path);
 }
 
-pub use scene_logic::{FocusKind, SceneInfo};
-
-/// One monitor's pixels: its place on the virtual screen (physical px) and BGRA rows.
-#[derive(Debug, Clone)]
-pub struct ScreenShot {
-    pub left: i32,
-    pub top: i32,
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
-}
-
-/// One frame of the pointer's on-screen tail: where it sits (physical px) and its
-/// premultiplied BGRA rows.
-#[derive(Debug, Clone)]
-pub struct TrailLayer {
-    pub left: i32,
-    pub top: i32,
-    pub w: u32,
-    pub h: u32,
-    pub bgra: Vec<u8>,
-}
+pub use neatsay_models::{FocusKind, SceneInfo, ScreenShot, TrailLayer};
 
 /// Where the hotkey was pressed: a text field or not, and in File Explorer
 /// which folder and files. `Unknown` (the default) when it cannot be told in time.

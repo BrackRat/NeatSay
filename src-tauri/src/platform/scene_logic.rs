@@ -5,8 +5,7 @@
 //! app treats like a text field (dictation), because starting an agent where
 //! the user meant to type is far worse than the reverse.
 
-use serde::Serialize;
-use std::path::PathBuf;
+pub use neatsay_models::{FocusKind, SceneInfo};
 
 // UIA control type ids (UIA_*ControlTypeId).
 pub const BUTTON: i32 = 50000;
@@ -24,15 +23,6 @@ pub const DOCUMENT: i32 = 50030;
 #[cfg(test)]
 pub const PANE: i32 = 50033;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FocusKind {
-    Editable,
-    NotEditable,
-    #[default]
-    Unknown,
-}
-
 /// What UI Automation reports about the focused element and its window.
 /// `class_name` and `keyboard_focusable` are not used by `classify` yet; they
 /// show in `Debug` output when a misclassified app is reported.
@@ -48,16 +38,6 @@ pub struct FocusFacts {
     pub value_read_only: Option<bool>,
     pub keyboard_focusable: bool,
     pub is_password: bool,
-}
-
-/// Where the hotkey was pressed.
-#[derive(Debug, Clone, Default)]
-pub struct SceneInfo {
-    pub kind: FocusKind,
-    pub window_title: String,
-    /// The folder shown, in File Explorer or on the desktop.
-    pub folder: Option<PathBuf>,
-    pub selected_files: Vec<PathBuf>,
 }
 
 const SHELL_WINDOWS: &[&str] = &["Progman", "WorkerW", "Shell_TrayWnd"];

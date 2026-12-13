@@ -2,7 +2,7 @@
 //! monitor they pressed on, the pointer's path, and a short note naming the files,
 //! so the agent decides itself whether to look.
 
-use crate::platform::ScreenShot;
+use neatsay_models::ScreenShot;
 use std::path::{Path, PathBuf};
 
 /// Longest side of the saved screenshot; models scale larger ones down anyway.
@@ -283,7 +283,7 @@ pub fn glow(samples: &[Sample], since_ms: u32) -> Option<((i32, i32, i32, i32), 
     Some(((l - pad, t - pad, r + pad, b + pad), GLOW_ALPHA * (1.0 - p).powi(2)))
 }
 
-pub use crate::platform::TrailLayer as Layer;
+pub use neatsay_models::TrailLayer as Layer;
 
 /// Draws the tail and the glow into a layer just big enough for them.
 pub fn render_layer(tail: &[(f64, f64, f64)], glow: Option<((i32, i32, i32, i32), f64)>, radius: f64) -> Option<Layer> {

@@ -2,16 +2,13 @@
 //! at real-time pace, both at once (as a dictation would).
 //!
 //!   $env:DOUBAO_API_KEY = "<key>"
-//!   cargo run --manifest-path src-tauri/Cargo.toml --example doubao_probe -- speech.wav
+//!   cargo run -p neatsay-pipeline --example doubao_probe -- speech.wav
 //!
 //! Optional: DOUBAO_RESOURCE (offline resource id), DOUBAO_HOTWORDS (comma list),
 //! DOUBAO_KEYWORDS_N (pad the realtime keywords to N entries, to probe its limit),
 //! DOUBAO_FAST=1 (send without real-time pacing).
 
-#[path = "../src/pipeline/doubao_proto.rs"]
-mod doubao_proto;
-
-use doubao_proto::*;
+use neatsay_pipeline::doubao_proto::*;
 use futures_util::{SinkExt, StreamExt};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;

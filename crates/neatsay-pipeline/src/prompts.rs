@@ -191,7 +191,7 @@ pub fn apply_thinking_param(provider: ProviderId, thinking_mode: ThinkingMode, b
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::pipeline::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
+    use crate::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
 
     fn user_style(id: &str, prompt: &str) -> StyleDef {
         StyleDef {

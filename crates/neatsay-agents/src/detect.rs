@@ -1,8 +1,8 @@
 //! Which agents can run on this computer, and the adapters NeatSay keeps for
 //! them. Nothing here starts an agent; it only works out how one would start.
 
-pub use crate::agents::catalog::{AgentEntry, Launch};
-use crate::agents::catalog::expand_env;
+pub use crate::catalog::{AgentEntry, Launch};
+use crate::catalog::expand_env;
 use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -119,8 +119,8 @@ pub fn version_line(out: &str) -> Option<String> {
 }
 
 /// Asks a program for its version; `None` if it does not answer within 3 s.
-pub async fn probe_version(program: &Path) -> Option<String> {
-    let mut cmd = crate::platform::agent_command(program, &["--version".to_string()]).ok()?;
+pub async fn probe_version(host: crate::ProcessHost, program: &Path) -> Option<String> {
+    let mut cmd = (host.agent_command)(program, &["--version".to_string()]).ok()?;
     cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
     let out = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await.ok()?.ok()?;
     version_line(&String::from_utf8_lossy(&out.stdout))
@@ -128,12 +128,17 @@ pub async fn probe_version(program: &Path) -> Option<String> {
 
 /// Installs the adapter of `entry` under `root` with npm, then removes other
 /// versions of it. `on_line` gets npm's output as it comes.
-pub async fn prepare_adapter(root: &Path, entry: &AgentEntry, on_line: impl Fn(&str)) -> Result<(), String> {
+pub async fn prepare_adapter(
+    host: crate::ProcessHost,
+    root: &Path,
+    entry: &AgentEntry,
+    on_line: impl Fn(&str),
+) -> Result<(), String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let Launch::NpmAdapter { package, version, .. } = &entry.launch else {
         return Err("这个 Agent 不需要适配器".into());
     };
-    let npm = crate::platform::find_command("npm").ok_or("没有找到 npm，请先安装 Node.js")?;
+    let npm = (host.find_command)("npm").ok_or("没有找到 npm，请先安装 Node.js")?;
     let dir = install_dir(root, &entry.id, version);
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建目录: {e}"))?;
     let args: Vec<String> = [
@@ -143,10 +148,10 @@ pub async fn prepare_adapter(root: &Path, entry: &AgentEntry, on_line: impl Fn(&
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let mut cmd = crate::platform::agent_command(&npm, &args)?;
+    let mut cmd = (host.agent_command)(&npm, &args)?;
     cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| format!("无法运行 npm: {e}"))?;
-    let _ = crate::platform::adopt_agent_child(&child);
+    let _ = (host.adopt_child)(&child);
     let mut err_tail = Vec::new();
     if let Some(stderr) = child.stderr.take() {
         let mut lines = BufReader::new(stderr).lines();
@@ -205,7 +210,7 @@ pub fn adapters_size_bytes(root: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::catalog::builtin_entries;
+    use crate::catalog::builtin_entries;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
 

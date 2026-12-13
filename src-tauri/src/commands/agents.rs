@@ -61,7 +61,7 @@ pub async fn refresh_agents(app: &AppHandle, state: &Arc<SharedState>) -> Vec<Ag
         let path = d.requires_path.clone();
         async move {
             match path {
-                Some(p) => detect::probe_version(&p).await,
+                Some(p) => detect::probe_version(crate::AGENT_HOST, &p).await,
                 None => None,
             }
         }
@@ -109,7 +109,7 @@ pub async fn prepare_agent_adapter(
         .ok_or("没有这个 Agent")?;
     let root = adapters_root(&app);
     let app_log = app.clone();
-    detect::prepare_adapter(&root, &entry, move |line| {
+    detect::prepare_adapter(crate::AGENT_HOST, &root, &entry, move |line| {
         let _ = app_log.emit_to("main", crate::events::AGENT_PREPARE_LOG, serde_json::json!({ "id": id, "line": line }));
     })
     .await?;

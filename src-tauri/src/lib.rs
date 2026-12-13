@@ -1,12 +1,11 @@
-mod agents;
+pub(crate) use neatsay_agents as agents;
 mod app_icons;
 mod audio;
-mod models;
-mod pipeline;
+pub(crate) use neatsay_models::{models, styles};
+pub(crate) use neatsay_pipeline as pipeline;
 mod platform;
 mod storage;
 mod style_select;
-mod styles;
 mod updater;
 mod commands;
 mod dictation;
@@ -37,6 +36,12 @@ use crate::storage::{
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+
+pub(crate) const AGENT_HOST: neatsay_agents::ProcessHost = neatsay_agents::ProcessHost {
+    find_command: platform::find_command,
+    agent_command: platform::agent_command,
+    adopt_child: platform::adopt_agent_child,
+};
 
 fn is_silent_launch<I, S>(args: I) -> bool
 where
@@ -163,7 +168,7 @@ pub fn run() {
                 overlay_hover_left_at: AtomicU64::new(0),
                 icons: app_icons::IconCache::new(icons_dir),
                 agents: std::sync::Mutex::new(Vec::new()),
-                agent: crate::agents::runtime::AgentRuntime::new(),
+                agent: crate::agents::runtime::AgentRuntime::with_host(AGENT_HOST),
                 agent_job: std::sync::Mutex::new(None),
                 agent_panel: AtomicBool::new(false),
                 agent_view: std::sync::Mutex::new(None),
