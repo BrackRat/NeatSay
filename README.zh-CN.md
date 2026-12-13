@@ -123,6 +123,17 @@ node src/lib/styleChip.test.ts                          # 运行独立的 TS 断
 
 <img src="./.github/assets/qq-group.jpg" alt="QQ 群 1140277330 的二维码" width="200" />
 
+## 友情链接
+
+* [Tauri](https://tauri.app)
+* [Rust](https://www.rust-lang.org)
+* [React](https://react.dev)
+* [Tailwind CSS](https://tailwindcss.com)
+* [Base UI](https://base-ui.com)
+* [Phosphor Icons](https://phosphoricons.com)
+* [Agent Client Protocol](https://agentclientprotocol.com)
+* [LINUX DO](https://linux.do)
+
 ## 许可证
 
 NeatSay 以 [GNU General Public License v3.0 or later](LICENSE)（GPL-3.0-or-later）授权。
