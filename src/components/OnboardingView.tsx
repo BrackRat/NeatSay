@@ -35,6 +35,8 @@ interface OnboardingViewProps {
   onSaveConfig: (next: AppConfig) => Promise<void>;
   /** Leave onboarding and enter the app. */
   onFinish: () => void;
+  /** Opened again from Settings: start at the first step, not where setup left off. */
+  replay?: boolean;
 }
 
 type Step = "theme" | "asr" | "llm" | "try" | "agent" | "playground";
@@ -51,10 +53,11 @@ export function OnboardingView({
   history,
   onSaveConfig,
   onFinish,
+  replay = false,
 }: OnboardingViewProps) {
   // Browser preview: ?playground opens the agent playground directly.
   const [step, setStep] = React.useState<Step>(() =>
-    new URLSearchParams(window.location.search).has("playground") ? "playground" : isReady ? "try" : "theme"
+    new URLSearchParams(window.location.search).has("playground") ? "playground" : isReady && !replay ? "try" : "theme"
   );
   const [selectedTheme, setSelectedTheme] = React.useState<HeroThemeChoice | null>(null);
   const stepIndex = STEPS.indexOf(step);
