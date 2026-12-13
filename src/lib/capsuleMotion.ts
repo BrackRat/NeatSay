@@ -1,5 +1,5 @@
 /**
- * NeatSay hero motion (ported from design/capsule-motion.js).
+ * NeatSay hero motion.
  *
  * One pool of dots (COLS × 7) lives for the whole dictation. Every state is a
  * different arrangement of the same dots, so a state change is never a cut:
