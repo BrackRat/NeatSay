@@ -5,14 +5,16 @@ pub mod asr_hotwords;
 pub mod dashscope_ws;
 pub mod deepgram;
 pub mod doubao;
-mod doubao_proto;
+pub mod doubao_proto;
 mod http;
 mod models_list;
 mod openai;
 mod prompts;
 pub mod stream;
-mod text;
+pub mod text;
 pub mod xfyun;
+
+pub(crate) use neatsay_models::{models, styles};
 
 use self::gemini::{
     dictate_gemini_single_step_streaming, normalize_gemini_base, rewrite_gemini_single_step_streaming,
@@ -30,14 +32,14 @@ use crate::models::{AppConfig, PolishStyle, ProviderId, SpeedTier};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub(super) const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com";
-pub(super) const GEMINI_API_REVISION: &str = "2026-05-20";
-pub(super) const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
-pub(super) const GROQ_API_BASE: &str = "https://api.groq.com/openai/v1";
-pub(super) const SILICONFLOW_API_BASE: &str = "https://api.siliconflow.cn/v1";
-pub(super) const DASHSCOPE_API_BASE: &str = "https://dashscope.aliyuncs.com/compatible-mode/v1";
-pub(super) const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com/v1";
-pub(super) const ZHIPU_API_BASE: &str = "https://open.bigmodel.cn/api/paas/v4";
+pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com";
+pub const GEMINI_API_REVISION: &str = "2026-05-20";
+pub const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
+pub const GROQ_API_BASE: &str = "https://api.groq.com/openai/v1";
+pub const SILICONFLOW_API_BASE: &str = "https://api.siliconflow.cn/v1";
+pub const DASHSCOPE_API_BASE: &str = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+pub const DEEPSEEK_API_BASE: &str = "https://api.deepseek.com/v1";
+pub const ZHIPU_API_BASE: &str = "https://open.bigmodel.cn/api/paas/v4";
 
 #[derive(Debug, Clone)]
 pub struct DictationSuccess {
@@ -326,7 +328,7 @@ where
         Ok(answer) if answer.trim().is_empty() => Err(fail("模型没有返回修改结果".into(), request)),
         Ok(answer) => Ok(DictationSuccess {
             raw_text: request,
-            polished_text: crate::rewrite::finish(source, &answer),
+            polished_text: crate::text::finish(source, &answer),
         }),
         Err(msg) => Err(fail(msg, request)),
     }
@@ -444,7 +446,7 @@ pub struct ConnectionCheckResult {
 mod tests {
 
     #[allow(unused_imports)]
-    use crate::pipeline::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
+    use crate::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
 
     #[test]
     fn parses_openai_and_gemini_sse_deltas() {

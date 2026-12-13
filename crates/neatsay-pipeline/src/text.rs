@@ -2,6 +2,29 @@
 
 use crate::models::{PolishStyle, StyleDef};
 
+/// The model's answer, made ready to replace `source`: wrappers the model may
+/// add are taken off, and the whitespace around the selection (a selected line
+/// break, say) is kept, so the text around it is left as it was.
+pub fn finish(source: &str, answer: &str) -> String {
+    let mut body = answer.trim();
+    // A fenced block around the whole answer.
+    if let Some(rest) = body.strip_prefix("```") {
+        if let Some(inner) = rest.strip_suffix("```") {
+            body = inner.split_once('\n').map_or("", |(_, b)| b).trim();
+        }
+    }
+    // Our own tags echoed back.
+    for tag in ["result", "selection", "rewritten"] {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        if let Some(inner) = body.strip_prefix(open.as_str()).and_then(|b| b.strip_suffix(close.as_str())) {
+            body = inner.trim();
+        }
+    }
+    let lead = &source[..source.len() - source.trim_start().len()];
+    let trail = &source[source.trim_end().len()..];
+    format!("{lead}{body}{trail}")
+}
+
 /// Strips ASR control tokens like `<|zh|>`, `<|nospeech|>`, `<|NEUTRAL|>` and trims whitespace.
 pub fn clean_asr_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -305,7 +328,7 @@ pub(super) fn finalize_polished_text(
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::pipeline::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
+    use crate::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
 
     #[test]
     fn light_and_natural_drop_the_final_full_stop_of_a_single_paragraph() {

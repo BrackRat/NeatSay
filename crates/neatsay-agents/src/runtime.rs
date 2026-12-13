@@ -2,11 +2,12 @@
 //! reused for follow-up tasks in the same folder, killed after 10 idle minutes.
 //! A task runs until the agent ends its turn; the panel follows its view.
 
-use crate::agents::acp::{AcpClient, AcpError, AgentEvent, ContentBlock, StopReason};
-use crate::agents::catalog::AgentEntry;
-use crate::agents::detect::Launchable;
-use crate::agents::rpc::{Incoming, RpcError, RpcPeer};
-use crate::agents::view::{self, AgentView, PastTurn, REUSE_MS};
+use crate::acp::{AcpClient, AcpError, AgentEvent, ContentBlock, StopReason};
+use crate::catalog::AgentEntry;
+use crate::detect::Launchable;
+use crate::rpc::{Incoming, RpcError, RpcPeer};
+use crate::view::{self, AgentView, PastTurn, REUSE_MS};
+use crate::ProcessHost;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -113,6 +114,7 @@ struct Inner {
     perms: Mutex<HashMap<u64, Value>>,
     next_perm: AtomicU64,
     auto_approve: AtomicBool,
+    host: ProcessHost,
 }
 
 #[derive(Clone, Default)]
@@ -125,6 +127,10 @@ pub fn now_ms() -> u64 {
 impl AgentRuntime {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_host(host: ProcessHost) -> Self {
+        Self(Arc::new(Inner { host, ..Inner::default() }))
     }
 
     /// Answer permission asks with "allow once" without showing them.
@@ -181,17 +187,13 @@ impl AgentRuntime {
         }
     }
 
-    /// Starts the agent and opens a session in `cwd` in the background, so the
-    /// task can be sent the moment the instruction is ready.
-    pub fn prewarm(&self, entry: &AgentEntry, launch: Launchable, cwd: PathBuf) {
-        let this = self.clone();
-        let entry = entry.clone();
-        tauri::async_runtime::spawn(async move {
-            let cell = this.cell_for(&entry.id);
-            if let Ok(live) = cell.get_or_init(|| start_live(&entry, process_connect(&entry, launch))).await {
-                let _ = live.session_for(&cwd).await;
-            }
-        });
+    /// Starts the agent and opens a session in `cwd`, so the task can be sent
+    /// the moment the instruction is ready.
+    pub async fn prewarm(&self, entry: &AgentEntry, launch: Launchable, cwd: PathBuf) {
+        let cell = self.cell_for(&entry.id);
+        if let Ok(live) = cell.get_or_init(|| start_live(entry, process_connect(self.0.host, entry, launch))).await {
+            let _ = live.session_for(&cwd).await;
+        }
     }
 
     /// Runs one task to its end with the user's agent.
@@ -204,7 +206,7 @@ impl AgentRuntime {
         head: impl Into<TurnHead>,
         on_view: impl FnMut(&AgentView),
     ) -> AgentView {
-        let connect = process_connect(entry, launch);
+        let connect = process_connect(self.0.host, entry, launch);
         self.run_with(entry, connect, cwd, prompt, head, on_view).await
     }
 
@@ -471,7 +473,7 @@ impl AgentRuntime {
 
 /// The option auto-approve picks: "allow once" only, never "always", which
 /// would write to the agent's own permission settings.
-pub fn auto_option(options: &[crate::agents::acp::PermOption]) -> Option<String> {
+pub fn auto_option(options: &[crate::acp::PermOption]) -> Option<String> {
     options.iter().find(|o| o.kind == "allow_once").map(|o| o.id.clone())
 }
 
@@ -508,7 +510,7 @@ async fn start_live(entry: &AgentEntry, connect: Connect) -> Result<Arc<Live>, S
         session: tokio::sync::Mutex::new(None),
         last_used_ms: AtomicU64::new(now_ms()),
     });
-    tauri::async_runtime::spawn(pump(
+    tokio::spawn(pump(
         Arc::downgrade(&live),
         incoming,
         live.task_tx.clone(),
@@ -528,7 +530,7 @@ async fn pump(
 ) {
     while let Some(msg) = incoming.recv().await {
         let Some(l) = live.upgrade() else { return };
-        let Some(ev) = crate::agents::acp::route_incoming(msg, l.client.peer()) else { continue };
+        let Some(ev) = crate::acp::route_incoming(msg, l.client.peer()) else { continue };
         let tx = task_tx.lock().unwrap().clone();
         match (tx, ev) {
             (Some(tx), ev) => {
@@ -551,26 +553,26 @@ fn last_line(tail: &Mutex<VecDeque<String>>) -> Option<String> {
 }
 
 /// Starts the agent program with piped stdio, inside the app's job.
-fn process_connect(entry: &AgentEntry, launch: Launchable) -> Connect {
+fn process_connect(host: ProcessHost, entry: &AgentEntry, launch: Launchable) -> Connect {
     let name = entry.name.clone();
     Box::new(move || {
         Box::pin(async move {
             use std::process::Stdio;
             use tokio::io::AsyncBufReadExt;
-            let mut cmd = crate::platform::agent_command(&launch.program, &launch.args)?;
+            let mut cmd = (host.agent_command)(&launch.program, &launch.args)?;
             cmd.envs(launch.env.iter().map(|(k, v)| (k, v)))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
             let mut child = cmd.spawn().map_err(|e| format!("无法启动 {name}：{e}"))?;
-            let _ = crate::platform::adopt_agent_child(&child);
+            let _ = (host.adopt_child)(&child);
             let stdout = child.stdout.take().ok_or("没有拿到 Agent 的输出")?;
             let stdin = child.stdin.take().ok_or("没有拿到 Agent 的输入")?;
             let tail = Arc::new(Mutex::new(VecDeque::new()));
             if let Some(stderr) = child.stderr.take() {
                 let tail = tail.clone();
-                tauri::async_runtime::spawn(async move {
+                tokio::spawn(async move {
                     let mut lines = tokio::io::BufReader::new(stderr).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
                         let mut t = tail.lock().unwrap();
@@ -589,9 +591,9 @@ fn process_connect(entry: &AgentEntry, launch: Launchable) -> Connect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::catalog::builtin_entries;
+    use crate::catalog::builtin_entries;
     use crate::models::AgentPhase;
-    use crate::agents::acp::PermOption;
+    use crate::acp::PermOption;
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -893,7 +895,19 @@ mod tests {
         let id = std::env::var("NEATSAY_LIVE_AGENT").unwrap_or_else(|_| "antigravity".into());
         let entry = builtin_entries().into_iter().find(|e| e.id == id).unwrap();
         let root = std::env::temp_dir().join("neatsay-live-adapters");
-        let d = crate::agents::detect::detect(&entry, &root, crate::platform::find_command);
+        let find_on_path = |cmd: &str| {
+            let paths = std::env::var_os("PATH")?;
+            std::env::split_paths(&paths)
+                .flat_map(|dir| {
+                    #[cfg(windows)]
+                    let names = [format!("{cmd}.exe"), format!("{cmd}.cmd"), cmd.to_string()];
+                    #[cfg(not(windows))]
+                    let names = [cmd.to_string()];
+                    names.into_iter().map(move |n| dir.join(n))
+                })
+                .find(|p| p.is_file())
+        };
+        let d = crate::detect::detect(&entry, &root, find_on_path);
         println!("{id}: {:?} via {:?}", d.status, d.launch.as_ref().map(|l| &l.program));
         let Some(launch) = d.launch else { panic!("{id} is not ready: {:?}", d.status) };
         let rt = AgentRuntime::new();

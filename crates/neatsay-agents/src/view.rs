@@ -1,12 +1,12 @@
 //! Turning what an agent reports into what the panel shows, and the prompt we
 //! send it. Pure functions; the runtime feeds them.
 
-use crate::agents::acp::{AgentEvent, ContentBlock, StopReason, ToolContent, ToolInfo};
+use crate::acp::{AgentEvent, ContentBlock, StopReason, ToolContent, ToolInfo};
 pub use crate::models::{
     AgentStep, AgentOptionView, AgentPermissionView, AgentPhase, AgentToolContent, AgentToolView, AgentView, PastTurn,
     PlanEntryView,
 };
-pub use crate::platform::SceneInfo;
+pub use neatsay_models::SceneInfo;
 use std::path::{Path, PathBuf};
 
 /// Timeline entries the panel keeps; older ones are dropped.
@@ -302,8 +302,8 @@ pub fn task_cwd(scene: &SceneInfo, home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::acp::{PermOption, PermissionAsk, PlanEntry, ToolContent, ToolInfo, ToolStatus};
-    use crate::platform::FocusKind;
+    use crate::acp::{PermOption, PermissionAsk, PlanEntry, ToolContent, ToolInfo, ToolStatus};
+    use neatsay_models::FocusKind;
     use serde_json::json;
 
     fn view() -> AgentView {

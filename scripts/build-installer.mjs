@@ -7,7 +7,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const tauriDir = path.join(repoRoot, "src-tauri");
 const installerDir = path.join(repoRoot, "src-installer");
 const payloadDir = path.join(installerDir, "payload");
-const targetDir = path.join(tauriDir, "target");
+const targetDir = path.join(repoRoot, "target");
 const releaseDir = path.join(targetDir, "release");
 const bundleDir = path.join(releaseDir, "bundle");
 
@@ -60,10 +60,8 @@ console.log(
   `Payload ready: ${mb(rawExe.length)} -> ${mb(compressed.length)} (${((compressed.length / rawExe.length) * 100).toFixed(1)}%)`
 );
 
-// 4. Compile standalone NeatSay Setup executable reusing src-tauri/target
-run("cargo build --release --manifest-path src-installer/Cargo.toml", repoRoot, {
-  CARGO_TARGET_DIR: targetDir,
-});
+// 4. Compile standalone NeatSay Setup executable in the shared workspace
+run("cargo build --release -p neatsay-setup", repoRoot);
 
 const builtSetupExe = path.join(releaseDir, "neatsay-setup.exe");
 if (!fs.existsSync(builtSetupExe)) {

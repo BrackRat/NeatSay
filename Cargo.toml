@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/neatsay-models",
+    "crates/neatsay-pipeline",
+    "crates/neatsay-agents",
+    "src-tauri",
+    "src-installer",
+]
+default-members = ["src-tauri"]
