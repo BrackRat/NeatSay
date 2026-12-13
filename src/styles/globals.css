@@ -6,7 +6,7 @@
 @source "../../overlay.html";
 
 /*
- * NeatSay art direction "印版 · 仪表" (see design/art-bible.html).
+ * NeatSay art direction "印版 · 仪表".
  * Grayscale structure + one signal orange. Radius by layer: window 14,
  * module 12, control 4–6, pixels 0. Separation by 8px gaps and 1px lines only.
  */
