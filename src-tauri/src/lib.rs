@@ -177,6 +177,7 @@ pub fn run() {
                 flip_refused: std::sync::atomic::AtomicU32::new(0),
                 rehearsal: std::sync::Mutex::new(None),
                 rehearsal_press: std::sync::Mutex::new(None),
+                pending_initial_show: AtomicBool::new(!is_silent_launch(std::env::args())),
             });
 
             app.manage(shared.clone());
@@ -197,8 +198,19 @@ pub fn run() {
             // builds config windows before this closure runs, and a page that invokes a
             // command before `SharedState` is managed gets "state not managed" and never
             // leaves its loading screen.
+            let initial_bg = {
+                if shared.config.lock().unwrap().theme == crate::models::ThemeMode::Light {
+                    tauri::window::Color(0xF3, 0xF4, 0xF6, 0xFF)
+                } else {
+                    tauri::window::Color(0x0A, 0x0A, 0x0B, 0xFF)
+                }
+            };
             for window_config in app.config().app.windows.clone() {
-                WebviewWindowBuilder::from_config(app.handle(), &window_config)?.build()?;
+                let mut builder = WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+                if window_config.label == "main" {
+                    builder = builder.background_color(initial_bg);
+                }
+                builder.build()?;
             }
             updater::runtime::spawn_update_loop(app.handle().clone());
             // Screenshots handed to agents last only for their session; none survive a restart.
@@ -265,9 +277,20 @@ pub fn run() {
                         let _ = win_clone.hide();
                     }
                 });
-                if !is_silent_launch(std::env::args()) {
-                    let _ = main_win.show();
-                    let _ = main_win.set_focus();
+                // Frontend calls `reveal_main_window` after its first painted frame to avoid
+                // flashing a blank WebView2 surface; fall back after 3s if it ever stalls.
+                if shared.pending_initial_show.load(Ordering::SeqCst) {
+                    let app_show = app.handle().clone();
+                    let state_show = shared.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        if state_show.pending_initial_show.swap(false, Ordering::SeqCst) {
+                            if let Some(win) = app_show.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                    });
                 }
             }
 
@@ -381,6 +404,7 @@ pub fn run() {
             commands::hotkey::set_hotkey_capture_mode,
             commands::hotkey::trigger_webview_hotkey,
             commands::misc::copy_text,
+            commands::misc::reveal_main_window,
             commands::overlay::dismiss_overlay,
             commands::overlay::get_overlay_state,
             commands::overlay::ack_overlay_state,
