@@ -41,6 +41,7 @@ import {
   removeDictionaryWord,
   repolishHistoryItem,
   retryHistoryItem,
+  revealMainWindow,
   saveConfig,
   triggerWebviewHotkey,
 } from "@/lib/tauri";
@@ -224,6 +225,23 @@ export function App() {
       unlistenRecording?.();
     };
   }, []);
+
+  const revealedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!state || revealedRef.current) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (revealedRef.current) return;
+        revealedRef.current = true;
+        void revealMainWindow();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [state]);
 
   React.useEffect(() => {
     if (!state) return;

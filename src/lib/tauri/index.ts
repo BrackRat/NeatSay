@@ -9,7 +9,7 @@ import * as mock from "./mock.ts";
 import { isTauriRuntime } from "./runtime.ts";
 
 export { isTauriRuntime };
-export { hideWindow, minimizeWindow } from "./window.ts";
+export { hideWindow, minimizeWindow, revealMainWindow } from "./window.ts";
 
 const api: typeof bridge = isTauriRuntime() ? bridge : mock;
 
