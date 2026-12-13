@@ -276,7 +276,7 @@ pub(super) fn gemini_rank(id: &str) -> u8 {
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::pipeline::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
+    use crate::{gemini::*, http::*, models_list::*, openai::*, prompts::*, text::*, *};
 
     #[test]
     fn builds_and_parses_provider_model_lists() {

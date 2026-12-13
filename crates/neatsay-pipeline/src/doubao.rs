@@ -374,7 +374,7 @@ pub async fn test_connection(cred: &ProviderCredential) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::stream::pcm_from_wav;
+    use crate::stream::pcm_from_wav;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;

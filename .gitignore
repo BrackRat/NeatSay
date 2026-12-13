@@ -6,6 +6,7 @@ dist/
 dist-installer/
 
 # Rust / Tauri build output
+target/
 src-tauri/target/
 src-installer/target/
 src-tauri/gen/schemas/

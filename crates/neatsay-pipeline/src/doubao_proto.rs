@@ -53,13 +53,13 @@ fn frame(msg_type: u8, flags: u8, serialization: u8, seq: i32, payload: &[u8]) -
 }
 
 /// The first frame of a session: the request JSON.
-pub(crate) fn encode_full_request(json: &Value, seq: i32) -> Vec<u8> {
+pub fn encode_full_request(json: &Value, seq: i32) -> Vec<u8> {
     let bytes = serde_json::to_vec(json).unwrap_or_default();
     frame(MSG_FULL_CLIENT_REQUEST, FLAG_POS_SEQUENCE, SER_JSON, seq, &bytes)
 }
 
 /// One chunk of 16 kHz mono s16le PCM. The last chunk carries the negated sequence.
-pub(crate) fn encode_audio(pcm: &[u8], seq: i32, last: bool) -> Vec<u8> {
+pub fn encode_audio(pcm: &[u8], seq: i32, last: bool) -> Vec<u8> {
     if last {
         frame(MSG_AUDIO_ONLY, FLAG_LAST_NEG_SEQUENCE, SER_NONE, -seq, pcm)
     } else {
@@ -68,7 +68,7 @@ pub(crate) fn encode_audio(pcm: &[u8], seq: i32, last: bool) -> Vec<u8> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ServerFrame {
+pub enum ServerFrame {
     Result { seq: i32, last: bool, json: Value },
     Error { code: u32, message: String },
 }
@@ -80,7 +80,7 @@ fn read_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
         .ok_or_else(|| "识别结果数据不完整".to_string())
 }
 
-pub(crate) fn decode_server(bytes: &[u8]) -> Result<ServerFrame, String> {
+pub fn decode_server(bytes: &[u8]) -> Result<ServerFrame, String> {
     if bytes.len() < 4 {
         return Err("识别结果数据不完整".to_string());
     }
@@ -134,7 +134,7 @@ pub(crate) fn decode_server(bytes: &[u8]) -> Result<ServerFrame, String> {
 }
 
 /// The offline request. `hotwords` go into `corpus.context` as a JSON *string*.
-pub(crate) fn offline_request_json(hotwords: &[String], extra: Option<&Value>) -> Value {
+pub fn offline_request_json(hotwords: &[String], extra: Option<&Value>) -> Value {
     let mut req = json!({
         "audio": { "format": "pcm", "rate": 16000, "bits": 16, "channel": 1 },
         "request": {
@@ -158,15 +158,15 @@ pub(crate) fn offline_request_json(hotwords: &[String], extra: Option<&Value>) -
 }
 
 /// Final text of an offline response: `result.text`.
-pub(crate) fn offline_text(json: &Value) -> Option<String> {
+pub fn offline_text(json: &Value) -> Option<String> {
     json.pointer("/result/text").and_then(|v| v.as_str()).map(str::to_string)
 }
 
 // ---------- realtime JSON events ----------
 
-pub(crate) const REALTIME_MODEL: &str = "seed-asr-realtime-2.0";
+pub const REALTIME_MODEL: &str = "seed-asr-realtime-2.0";
 
-pub(crate) fn realtime_session_create(event_id: &str, keywords: &[String], extra: Option<&Value>) -> Value {
+pub fn realtime_session_create(event_id: &str, keywords: &[String], extra: Option<&Value>) -> Value {
     let mut ev = json!({
         "type": "session.create",
         "event_id": event_id,
@@ -195,7 +195,7 @@ pub(crate) fn realtime_session_create(event_id: &str, keywords: &[String], extra
     ev
 }
 
-pub(crate) fn realtime_append(event_id: &str, pcm: &[u8]) -> Value {
+pub fn realtime_append(event_id: &str, pcm: &[u8]) -> Value {
     use base64::Engine as _;
     json!({
         "type": "input_audio_buffer.append",
@@ -204,12 +204,12 @@ pub(crate) fn realtime_append(event_id: &str, pcm: &[u8]) -> Value {
     })
 }
 
-pub(crate) fn realtime_close(event_id: &str) -> Value {
+pub fn realtime_close(event_id: &str) -> Value {
     json!({ "type": "session.close", "event_id": event_id })
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum RealtimeEvent {
+pub enum RealtimeEvent {
     Created,
     Partial { item: String, text: String, end_ms: Option<u64> },
     Completed { item: String, text: String, end_ms: Option<u64> },
@@ -226,7 +226,7 @@ fn last_word_end(ev: &Value) -> Option<u64> {
     }).map(|v| v as u64)
 }
 
-pub(crate) fn parse_realtime(text: &str) -> RealtimeEvent {
+pub fn parse_realtime(text: &str) -> RealtimeEvent {
     let Ok(ev) = serde_json::from_str::<Value>(text) else {
         return RealtimeEvent::Other;
     };
@@ -258,7 +258,7 @@ pub(crate) fn parse_realtime(text: &str) -> RealtimeEvent {
 }
 
 /// Recursively merges `patch` into `base` (objects merge, everything else replaces).
-pub(crate) fn merge(base: &mut Value, patch: &Value) {
+pub fn merge(base: &mut Value, patch: &Value) {
     match (base, patch) {
         (Value::Object(b), Value::Object(p)) => {
             for (k, v) in p {

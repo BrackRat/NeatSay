@@ -304,7 +304,7 @@ pub struct AppConfig {
     pub default_agent: Option<String>,
     /// The user's own agents; one with a built-in's id replaces it.
     #[serde(default)]
-    pub custom_agents: Vec<crate::agents::catalog::AgentEntry>,
+    pub custom_agents: Vec<crate::agent::AgentEntry>,
     /// Built-in agents turned off, by id.
     #[serde(default)]
     pub disabled_agents: Vec<String>,
