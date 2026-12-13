@@ -3,14 +3,24 @@
 //   pnpm release keygen                     once, before the first release
 //   pnpm release prepare [--major|--minor|--patch|--version x.y.z] [--dry-run]
 //   (rewrite changelog/<version>.md for users, remove the draft marker)
-//   pnpm release publish [--dry-run]
+//   pnpm release tag [--dry-run]            commit the release files, tag v<version>, push:
+//                                           GitHub Actions builds it and waits for your approval
+//   node scripts/release.mjs sign --payload <neatsay.exe.br> --setup <setup.exe> [--ref v<version>]
+//                                           CI only: sign releases.json, write the R2 upload plan
+//   pnpm release publish [--dry-run]        local fallback: build, sign, upload, tag and push here
 
 import { execFileSync, execSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, draftFromCommits, parseChangelog } from "./release/changelog.mjs";
-import { parsePorcelain, publishBlockers, releaseGitCommands } from "./release/publish.mjs";
+import {
+  parsePorcelain,
+  publishBlockers,
+  releaseGitCommands,
+  signBlockers,
+  uploadPlan,
+} from "./release/publish.mjs";
 import { generateKeyPair, keyPath, loadPrivateKey, publicFromPrivate, signBytes, verifyBytes } from "./release/sign.mjs";
 import { bumpLevel, nextVersion, parseSemver, setVersionInFiles, VERSION_FILES } from "./release/version.mjs";
 
@@ -22,8 +32,6 @@ const PAYLOAD = path.join(ROOT, "src-installer", "payload", "neatsay.exe.br");
 const BUNDLE_DIR = path.join(ROOT, "target", "release", "bundle");
 const BUCKET = "neatsay-releases";
 const BASE_URL = "https://dl.neatsay.app";
-const SHORT_CACHE = "public, max-age=300";
-const LONG_CACHE = "public, max-age=31536000, immutable";
 
 function fail(msg) {
   console.error(`\n✗ ${msg}`);
@@ -123,7 +131,7 @@ function prepare(flags) {
   fs.writeFileSync(file, draft);
   console.log(`\n已写入草稿 ${path.relative(ROOT, file)}。`);
   console.log("把它改写成面向用户的中文（小节只能是 新增 / 改进 / 修复），删除 <!-- draft --> 标记，");
-  console.log("然后运行：pnpm release publish");
+  console.log("然后运行：pnpm release tag（GitHub Actions 构建后等你批准再发布）");
 }
 
 function readAllChangelogs() {
@@ -157,6 +165,147 @@ async function fetchLiveManifest(dryRun) {
   fail(`读取线上 releases.json 失败：${problem}`);
 }
 
+function readPublicKey() {
+  const publicKey = fs.existsSync(PUBLIC_KEY_FILE) ? fs.readFileSync(PUBLIC_KEY_FILE, "utf8").trim() : "";
+  if (!publicKey) fail("public_key.txt 为空：请先运行 pnpm release keygen 并提交公钥");
+  return publicKey;
+}
+
+/** The private key, checked against the committed public key. */
+function loadSigningKey(publicKey) {
+  let privatePem;
+  try {
+    privatePem = loadPrivateKey().pem;
+  } catch (e) {
+    fail(e.message);
+  }
+  if (publicFromPrivate(privatePem) !== publicKey) fail("签名私钥与 public_key.txt 中的公钥不匹配");
+  return privatePem;
+}
+
+function tagExists(version) {
+  try {
+    git(["rev-parse", "-q", "--verify", `refs/tags/v${version}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function dirtyFiles() {
+  return parsePorcelain(execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: ROOT, encoding: "utf8" }));
+}
+
+/** Builds releases.json for `version` around `payloadFile`, signs it, writes both into dist-release/. */
+function writeSignedManifest({ version, payloadFile, notesByVersion, live, privatePem, publicKey }) {
+  const payloadBytes = fs.readFileSync(payloadFile);
+  let manifest;
+  try {
+    manifest = buildManifest(notesByVersion, live, {
+      version,
+      date: new Date().toISOString().slice(0, 10),
+      payload: {
+        url: `${BASE_URL}/v/${version}/neatsay.exe.br`,
+        size: payloadBytes.length,
+        sha256: crypto.createHash("sha256").update(payloadBytes).digest("hex"),
+      },
+    });
+  } catch (e) {
+    fail(e.message);
+  }
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
+  const sig = signBytes(privatePem, manifestBytes);
+  if (!verifyBytes(publicKey, manifestBytes, sig)) fail("签名自检失败");
+  const manifestFile = path.join(OUT_DIR, "releases.json");
+  const sigFile = path.join(OUT_DIR, "releases.json.sig");
+  fs.writeFileSync(manifestFile, manifestBytes);
+  fs.writeFileSync(sigFile, sig);
+  console.log(`\n已生成 ${path.relative(ROOT, manifestFile)}（${manifest.releases.length} 个版本）`);
+  return { manifestFile, sigFile };
+}
+
+/** Everything `tag` and `publish` refuse before touching git, the build or R2. */
+async function localBlockers(version, dryRun) {
+  const changelogFile = path.join(CHANGELOG_DIR, `${version}.md`);
+  if (!fs.existsSync(changelogFile)) fail(`找不到 changelog/${version}.md，请先运行 pnpm release prepare`);
+  const notesByVersion = readAllChangelogs();
+  const changelogRel = path.relative(ROOT, changelogFile).replaceAll("\\", "/");
+  const releaseFiles = [...VERSION_FILES, "Cargo.lock", changelogRel];
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
+  const live = await fetchLiveManifest(dryRun);
+  const dirty = dirtyFiles();
+  const blockers = publishBlockers({
+    version,
+    tagExists: tagExists(version),
+    liveVersions: (live?.releases ?? []).map((r) => r.version),
+    dirtyFiles: dirty,
+    allowedFiles: releaseFiles,
+  });
+  if (!dryRun && branch !== "main") blockers.push(`请在 main 分支上发版（当前：${branch}）`);
+  if (blockers.length) fail(blockers.join("\n  "));
+  const placeholder = { url: `${BASE_URL}/v/${version}/neatsay.exe.br`, size: 0, sha256: "" };
+  try {
+    buildManifest(notesByVersion, live, { version, date: "", payload: placeholder });
+  } catch (e) {
+    fail(e.message);
+  }
+  return { notesByVersion, releaseFiles, branch, live, dirty };
+}
+
+/** Local: commit the release files, tag, push. CI builds the tag and waits for approval. */
+async function tag(flags) {
+  const dryRun = flags.has("--dry-run");
+  const version = currentVersion();
+  readPublicKey();
+  const { releaseFiles, branch, dirty } = await localBlockers(version, dryRun);
+  if (dryRun) {
+    console.log(`\n（dry-run）v${version} 可以打 tag。`);
+    return;
+  }
+  if (dirty.length) {
+    git(["add", ...releaseFiles]);
+    git(["commit", "-m", `chore(release): v${version}`]);
+  }
+  const cmds = releaseGitCommands(version, branch);
+  git(cmds.tag);
+  run(`git ${cmds.push.join(" ")}`);
+  console.log(`\n✓ 已推送 v${version}。GitHub Actions 构建完成后会等待 production 环境审批，批准后才签名并发布。`);
+}
+
+/** CI: sign the manifest for the artifacts the build job produced and write the R2 upload plan. */
+async function sign(flags) {
+  const version = currentVersion();
+  const refName = flags.get("--ref") ?? process.env.GITHUB_REF_NAME ?? "";
+  const payloadFile = flags.get("--payload");
+  const setupFile = flags.get("--setup");
+  if (!payloadFile || !setupFile) fail("用法：sign --payload <neatsay.exe.br> --setup <setup.exe> [--ref v<version>]");
+  for (const f of [payloadFile, setupFile]) if (!fs.existsSync(f)) fail(`找不到文件：${f}`);
+  const expectedSetup = `NeatSay_${version}_x64-setup.exe`;
+  if (path.basename(setupFile) !== expectedSetup) fail(`安装包文件名应为 ${expectedSetup}`);
+
+  const publicKey = readPublicKey();
+  const privatePem = loadSigningKey(publicKey);
+  const notesByVersion = readAllChangelogs();
+  const live = await fetchLiveManifest(false);
+  const blockers = signBlockers({ version, refName, liveVersions: (live?.releases ?? []).map((r) => r.version) });
+  if (blockers.length) fail(blockers.join("\n  "));
+
+  const { manifestFile, sigFile } = writeSignedManifest({ version, payloadFile, notesByVersion, live, privatePem, publicKey });
+  const plan = uploadPlan(version, {
+    payload: path.resolve(payloadFile),
+    setup: path.resolve(setupFile),
+    manifest: manifestFile,
+    sig: sigFile,
+  });
+  const planFile = path.join(OUT_DIR, "uploads.tsv");
+  fs.writeFileSync(planFile, plan.map((u) => [u.key, u.file, u.contentType, u.cacheControl].join("\t")).join("\n") + "\n");
+  console.log(`上传清单：${path.relative(ROOT, planFile)}（${plan.length} 个对象）`);
+  if (process.env.GITHUB_OUTPUT) {
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nbucket=${BUCKET}\nplan=${planFile}\n`);
+  }
+}
+
 function upload(key, file, contentType, cacheControl) {
   run(
     `pnpm exec wrangler r2 object put "${BUCKET}/${key}" --file "${file}" ` +
@@ -167,103 +316,30 @@ function upload(key, file, contentType, cacheControl) {
 async function publish(flags) {
   const dryRun = flags.has("--dry-run");
   const version = currentVersion();
-  const publicKey = fs.existsSync(PUBLIC_KEY_FILE) ? fs.readFileSync(PUBLIC_KEY_FILE, "utf8").trim() : "";
-  if (!publicKey) fail("public_key.txt 为空：请先运行 pnpm release keygen 并提交公钥");
-  let privatePem;
-  try {
-    privatePem = loadPrivateKey().pem;
-  } catch (e) {
-    fail(e.message);
-  }
-  if (publicFromPrivate(privatePem) !== publicKey) fail("签名私钥与 public_key.txt 中的公钥不匹配");
-
-  const changelogFile = path.join(CHANGELOG_DIR, `${version}.md`);
-  if (!fs.existsSync(changelogFile)) fail(`找不到 changelog/${version}.md，请先运行 pnpm release prepare`);
-  const notesByVersion = readAllChangelogs();
-  const changelogRel = path.relative(ROOT, changelogFile).replaceAll("\\", "/");
-  const releaseFiles = [...VERSION_FILES, "Cargo.lock", changelogRel];
-  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
-  const payloadKey = `v/${version}/neatsay.exe.br`;
-  const setupName = `NeatSay_${version}_x64-setup.exe`;
-  const setupFile = path.join(BUNDLE_DIR, setupName);
-  const date = new Date().toISOString().slice(0, 10);
-
-  // Every check runs before anything is built, committed or uploaded, so a
-  // failure leaves nothing to undo.
-  const live = await fetchLiveManifest(dryRun);
-  const tagExists = (() => {
-    try {
-      git(["rev-parse", "-q", "--verify", `refs/tags/v${version}`]);
-      return true;
-    } catch {
-      return false;
-    }
-  })();
-  const dirtyFiles = parsePorcelain(
-    execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: ROOT, encoding: "utf8" })
-  );
-  const blockers = publishBlockers({
-    version,
-    tagExists,
-    liveVersions: (live?.releases ?? []).map((r) => r.version),
-    dirtyFiles,
-    allowedFiles: releaseFiles,
-  });
-  if (!dryRun && branch !== "main") blockers.push(`请在 main 分支上发版（当前：${branch}）`);
-  if (blockers.length) fail(blockers.join("\n  "));
-  const placeholder = { url: `${BASE_URL}/${payloadKey}`, size: 0, sha256: "" };
-  try {
-    buildManifest(notesByVersion, live, { version, date, payload: placeholder });
-  } catch (e) {
-    fail(e.message);
-  }
+  const publicKey = readPublicKey();
+  const privatePem = loadSigningKey(publicKey);
+  const { notesByVersion, releaseFiles, branch, live } = await localBlockers(version, dryRun);
+  const setupFile = path.join(BUNDLE_DIR, `NeatSay_${version}_x64-setup.exe`);
   if (!dryRun) {
     try {
       execSync("pnpm exec wrangler whoami", { cwd: ROOT, stdio: "pipe" });
     } catch {
       fail("wrangler 未登录：请先运行 pnpm exec wrangler login");
     }
-  }
-
-  if (!dryRun) {
     run("node scripts/build-installer.mjs");
-    const cmds = releaseGitCommands(version, branch);
     git(["add", ...releaseFiles]);
     git(["commit", "-m", `chore(release): v${version}`]);
-    git(cmds.tag);
+    git(releaseGitCommands(version, branch).tag);
   }
   if (!fs.existsSync(PAYLOAD)) fail(`找不到更新包：${PAYLOAD}`);
-
-  const payloadBytes = fs.readFileSync(PAYLOAD);
-  const manifest = buildManifest(notesByVersion, live, {
-    version,
-    date,
-    payload: {
-      url: `${BASE_URL}/${payloadKey}`,
-      size: payloadBytes.length,
-      sha256: crypto.createHash("sha256").update(payloadBytes).digest("hex"),
-    },
-  });
-
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
-  const sig = signBytes(privatePem, manifestBytes);
-  if (!verifyBytes(publicKey, manifestBytes, sig)) fail("签名自检失败");
-  const manifestFile = path.join(OUT_DIR, "releases.json");
-  const sigFile = path.join(OUT_DIR, "releases.json.sig");
-  fs.writeFileSync(manifestFile, manifestBytes);
-  fs.writeFileSync(sigFile, sig);
-  console.log(`\n已生成 ${path.relative(ROOT, manifestFile)}（${manifest.releases.length} 个版本）`);
+  const { manifestFile, sigFile } = writeSignedManifest({ version, payloadFile: PAYLOAD, notesByVersion, live, privatePem, publicKey });
   if (dryRun) return;
 
   if (!fs.existsSync(setupFile)) fail(`找不到安装包：${setupFile}`);
   // Payloads first, manifest last: a client never sees a manifest whose files are missing.
-  upload(payloadKey, PAYLOAD, "application/octet-stream", LONG_CACHE);
-  upload(`v/${version}/${setupName}`, setupFile, "application/vnd.microsoft.portable-executable", LONG_CACHE);
-  upload("NeatSay_x64-setup.exe", setupFile, "application/vnd.microsoft.portable-executable", SHORT_CACHE);
-  upload("releases.json.sig", sigFile, "text/plain", SHORT_CACHE);
-  upload("releases.json", manifestFile, "application/json", SHORT_CACHE);
-
+  for (const u of uploadPlan(version, { payload: PAYLOAD, setup: setupFile, manifest: manifestFile, sig: sigFile })) {
+    upload(u.key, u.file, u.contentType, u.cacheControl);
+  }
   git(releaseGitCommands(version, branch).push);
   console.log(`\n✓ v${version} 已发布`);
 }
@@ -272,7 +348,7 @@ function parseFlags(argv) {
   const flags = new Map();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--version") flags.set(a, argv[++i]);
+    if (["--version", "--payload", "--setup", "--ref"].includes(a)) flags.set(a, argv[++i]);
     else flags.set(a, true);
   }
   return flags;
@@ -282,5 +358,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 const flags = parseFlags(rest);
 if (cmd === "keygen") keygen();
 else if (cmd === "prepare") prepare(flags);
+else if (cmd === "tag") await tag(flags);
+else if (cmd === "sign") await sign(flags);
 else if (cmd === "publish") await publish(flags);
-else fail("用法：pnpm release <keygen|prepare|publish> [选项]");
+else fail("用法：pnpm release <keygen|prepare|tag|sign|publish> [选项]");
