@@ -150,7 +150,7 @@ pub fn rewrite_user_text(source: &str, instruction: Option<&str>) -> String {
 
 pub fn apply_thinking_param(provider: ProviderId, thinking_mode: ThinkingMode, body: &mut Value) {
     match provider {
-        ProviderId::Deepseek => match thinking_mode {
+        ProviderId::Deepseek | ProviderId::Zhipu => match thinking_mode {
             ThinkingMode::Off => {
                 body["thinking"] = json!({ "type": "disabled" });
             }
@@ -183,7 +183,7 @@ pub fn apply_thinking_param(provider: ProviderId, thinking_mode: ThinkingMode, b
                 body["reasoning_effort"] = json!("low");
             }
         }
-        ProviderId::Groq | ProviderId::Doubao => {}
+        ProviderId::Groq | ProviderId::Doubao | ProviderId::Deepgram | ProviderId::Xfyun => {}
     }
 }
 

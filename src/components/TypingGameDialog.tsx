@@ -8,6 +8,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   charsMatch,
   evaluateTyping,
@@ -313,32 +314,18 @@ export function TypingGameDialog({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div
-            role="group"
+          <SegmentedControl
             aria-label="测速语言"
-            className="inline-flex rounded-md border border-line bg-mod-2 p-0.5 text-[11px] font-medium"
-          >
-            {(
+            size="sm"
+            value={lang}
+            onChange={handleLangChange}
+            options={
               [
-                { id: "zh", label: "中文" },
-                { id: "en", label: "English" },
+                { value: "zh", label: "中文" },
+                { value: "en", label: "English" },
               ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handleLangChange(opt.id)}
-                className={cn(
-                  "h-6 rounded-[4px] px-2.5 transition-colors",
-                  lang === opt.id
-                    ? "bg-mod text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                    : "text-ink-3 hover:text-ink"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+            }
+          />
 
           <Button
             variant="ghost"
@@ -547,7 +534,7 @@ export function TypingGameDialog({
                   <span
                     key={k.code}
                     className={cn(
-                      "inline-flex h-6 items-center justify-center rounded-[4px] border font-mono text-[10px] font-medium transition-[transform,background-color,border-color,color] duration-75",
+                      "inline-flex h-6 items-center justify-center rounded-[4px] border font-mono text-[10px] font-medium transition-[translate,background-color,border-color,color] duration-75",
                       k.wide ? "px-2.5" : "w-7",
                       pressed
                         ? "translate-y-[1px] border-acc bg-acc text-on-acc"

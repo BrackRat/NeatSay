@@ -163,7 +163,7 @@ export function beatId(b: Beat): number {
  */
 export function rewriteReady(config: AppConfig): boolean {
   const p = config.split_providers ? (config.llm_provider ?? config.active_provider) : config.active_provider;
-  if (p === "doubao") return false;
+  if (p === "doubao" || p === "deepgram" || p === "xfyun") return false;
   const c = config.credentials[p];
   const filled = (v?: string | null) => !!v && v.trim() !== "";
   if (!c || !filled(c.api_key)) return false;

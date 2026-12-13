@@ -1,11 +1,12 @@
-//! Recognition that runs while the user speaks (Doubao): feeds the growing
-//! recording to the sessions, pushes live text to the capsule, and hands the
-//! final text to the pipeline when the recording stops.
+//! Recognition that runs while the user speaks (Doubao, DashScope realtime,
+//! Deepgram, iFlytek RTASR): feeds the growing recording to the streaming
+//! session, pushes live text to the capsule, and hands the final text to the
+//! pipeline when the recording stops.
 
 use crate::audio::AudioSnapshotHandle;
 use crate::models::{AppConfig, ProviderId};
-use crate::pipeline::doubao::{self, LiveUpdate, Session};
-use crate::pipeline::LiveAsr;
+use crate::pipeline::stream::{LiveUpdate, Session};
+use crate::pipeline::{dashscope_ws, deepgram, doubao, resolve_asr_model, xfyun, LiveAsr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +26,18 @@ pub(crate) struct LiveDictation {
 /// Whether this configuration recognises while recording.
 pub(crate) fn wants_live(config: &AppConfig) -> bool {
     let provider = config.effective_asr_provider();
-    provider == ProviderId::Doubao && !config.credential_for(provider).api_key.trim().is_empty()
+    let key = config.credential_for(provider).api_key;
+    if key.trim().is_empty() {
+        return false;
+    }
+    match provider {
+        ProviderId::Doubao | ProviderId::Deepgram => true,
+        ProviderId::Xfyun => xfyun::parse_credentials(&key).is_ok(),
+        ProviderId::Dashscope => resolve_asr_model(config, ProviderId::Dashscope)
+            .map(|m| dashscope_ws::is_realtime_model(&m))
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -45,10 +57,11 @@ pub(crate) fn start(
     audio: AudioSnapshotHandle,
     rec_gen: u64,
 ) -> LiveDictation {
-    let cred = config.credential_for(ProviderId::Doubao);
+    let provider = config.effective_asr_provider();
+    let cred = config.credential_for(provider);
     let started = Instant::now();
     let app_for_updates = app.clone();
-    let stream = doubao::start_stream(doubao::REALTIME_URL, &cred, dictionary, move |u: LiveUpdate| {
+    let emit_update = move |u: LiveUpdate| {
         let _ = app_for_updates.emit_to(
             "overlay",
             LIVE_EVENT,
@@ -60,10 +73,28 @@ pub(crate) fn start(
                 rec_gen,
             },
         );
-    });
-    let offline = cred
-        .asr_offline_final
-        .then(|| doubao::start_offline(doubao::OFFLINE_URL, &cred, dictionary));
+    };
+
+    let (stream, offline) = match provider {
+        ProviderId::Doubao => {
+            let s = doubao::start_stream(doubao::REALTIME_URL, &cred, dictionary, emit_update);
+            let o = cred
+                .asr_offline_final
+                .then(|| doubao::start_offline(doubao::OFFLINE_URL, &cred, dictionary));
+            (s, o)
+        }
+        ProviderId::Dashscope => {
+            let model = resolve_asr_model(config, ProviderId::Dashscope)
+                .unwrap_or_else(|_| "qwen3-asr-flash-realtime".to_string());
+            (
+                dashscope_ws::start_stream(&cred, &model, dictionary, emit_update),
+                None,
+            )
+        }
+        ProviderId::Deepgram => (deepgram::start_stream(&cred, dictionary, emit_update), None),
+        ProviderId::Xfyun => (xfyun::start_stream(&cred, emit_update), None),
+        _ => unreachable!("wants_live() gated non-streaming provider"),
+    };
 
     // The feeder holds the only extra senders; when it ends, the sessions see the end of audio.
     let mut pushers = vec![stream.pusher()];

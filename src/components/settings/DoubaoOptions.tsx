@@ -2,6 +2,7 @@ import * as React from "react";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { CaretDown } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { doubaoDefaultParams } from "@/lib/tauri";
 import { parseAdvancedParams } from "@/lib/doubaoParams";
@@ -16,28 +17,15 @@ export function DoubaoModeRow({ cred, onSave }: { cred: ProviderCredential; onSa
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="text-xs font-medium text-foreground">识别方式</div>
-      <div className="inline-flex gap-0.5 rounded-md bg-mod-2 p-0.5">
-        {(
-          [
-            { off: false, label: "流式识别" },
-            { off: true, label: "离线识别" },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.label}
-            type="button"
-            onClick={() => item.off !== offline && onSave({ asr_offline_final: item.off })}
-            className={cn(
-              "cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-              offline === item.off
-                ? "bg-mod text-ink shadow-[inset_0_0_0_1px_var(--line-2)]"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        aria-label="识别方式"
+        value={offline ? "offline" : "stream"}
+        onChange={(next) => onSave({ asr_offline_final: next === "offline" })}
+        options={[
+          { value: "stream", label: "流式识别" },
+          { value: "offline", label: "离线识别" },
+        ]}
+      />
     </div>
   );
 }

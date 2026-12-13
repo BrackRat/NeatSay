@@ -21,20 +21,39 @@ pub async fn fetch_provider_models(
         ));
     }
 
-    // Doubao has no model list endpoint; these are its offline resource IDs.
-    if provider == ProviderId::Doubao {
-        return Ok(if role == "asr" {
-            [
-                "volc.seedasr.sauc.duration",
-                "volc.seedasr.sauc.concurrent",
-                "volc.bigasr.sauc.duration",
-                "volc.bigasr.sauc.concurrent",
-            ]
-            .map(str::to_string)
-            .to_vec()
-        } else {
-            Vec::new()
-        });
+    // Providers without a standard /models endpoint (or ASR-only static catalogs).
+    match provider {
+        ProviderId::Doubao => {
+            return Ok(if role == "asr" {
+                [
+                    "volc.seedasr.sauc.duration",
+                    "volc.seedasr.sauc.concurrent",
+                    "volc.bigasr.sauc.duration",
+                    "volc.bigasr.sauc.concurrent",
+                ]
+                .map(str::to_string)
+                .to_vec()
+            } else {
+                Vec::new()
+            });
+        }
+        ProviderId::Deepgram => {
+            return Ok(if role == "asr" {
+                ["nova-3", "nova-2", "nova-2-general", "enhanced", "base"]
+                    .map(str::to_string)
+                    .to_vec()
+            } else {
+                Vec::new()
+            });
+        }
+        ProviderId::Xfyun => {
+            return Ok(if role == "asr" {
+                vec!["rtasr".to_string()]
+            } else {
+                Vec::new()
+            });
+        }
+        _ => {}
     }
 
     let client = http_client().map_err(|e| e.message)?;
@@ -52,6 +71,25 @@ pub async fn fetch_provider_models(
         let fallback_url = format!("{base}/models?type=audio");
         if let Ok(val) = request_models_json(&client, provider, api_key, &fallback_url).await {
             models = parse_models_response(provider, role, &val);
+        }
+    }
+
+    // Ensure DashScope realtime WebSocket ASR models and Zhipu GLM-ASR appear even if `/models` omits them.
+    if role == "asr" {
+        let builtins: &[&str] = match provider {
+            ProviderId::Dashscope => &[
+                "qwen3-asr-flash-realtime",
+                "qwen3-asr-flash",
+                "fun-asr-realtime",
+                "paraformer-realtime-v2",
+            ],
+            ProviderId::Zhipu => &["glm-asr-2512"],
+            _ => &[],
+        };
+        for &m in builtins.iter().rev() {
+            if !models.iter().any(|x| x == m) {
+                models.insert(0, m.to_string());
+            }
         }
     }
 

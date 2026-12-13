@@ -3,9 +3,9 @@ import { Database } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { exportBackup } from "@/lib/tauri";
 import type { AppConfig, BackupBundle } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 const RETENTION_OPTIONS: { days: number; label: string }[] = [
   { days: 7, label: "7天" },
@@ -158,25 +158,17 @@ export function DataSection({
           <div className="text-xs font-medium text-foreground">
             历史保留时长
           </div>
-          <div className="inline-flex gap-0.5 rounded-md bg-mod-2 p-0.5">
-            {RETENTION_OPTIONS.map((opt) => (
-              <button
-                key={opt.days}
-                type="button"
-                onClick={() =>
-                  onSaveConfig({ ...config, history_retention_days: opt.days })
-                }
-                className={cn(
-                  "cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                  config.history_retention_days === opt.days
-                    ? "bg-mod text-ink shadow-[inset_0_0_0_1px_var(--line-2)]"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            aria-label="历史保留时长"
+            value={config.history_retention_days}
+            onChange={(days) =>
+              onSaveConfig({ ...config, history_retention_days: days })
+            }
+            options={RETENTION_OPTIONS.map((opt) => ({
+              value: opt.days,
+              label: opt.label,
+            }))}
+          />
         </div>
 
         <div className="flex items-center justify-between gap-4 py-3.5">
