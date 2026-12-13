@@ -99,6 +99,8 @@ function BrandContent({ version }: { version?: string }) {
 
 export function App() {
   const [tab, setTab] = React.useState<NavTab>("dashboard");
+  /** Onboarding reopened from Settings (starts at its first step). */
+  const [replayingOnboarding, setReplayingOnboarding] = React.useState(false);
   const [updateStatus, setUpdateStatus] = React.useState<UpdateStatus | null>(null);
   const [releases, setReleases] = React.useState<Release[]>([]);
   const [whatsNewOpen, setWhatsNewOpen] = React.useState(false);
@@ -315,7 +317,15 @@ export function App() {
   const handleFinishOnboarding = async () => {
     if (!state) return;
     await handleSaveConfig({ ...state.config, onboarding_completed: true });
+    setReplayingOnboarding(false);
     setTab("dashboard");
+  };
+
+  // Replaying clears the flag again, so the real agent stays off while the guide shows.
+  const handleReplayOnboarding = async () => {
+    if (!state) return;
+    setReplayingOnboarding(true);
+    await handleSaveConfig({ ...state.config, onboarding_completed: false });
   };
 
   const handleAddWords = async (words: string[]) => {
@@ -435,6 +445,7 @@ export function App() {
               await handleSaveConfig(next);
             }}
             onFinish={handleFinishOnboarding}
+            replay={replayingOnboarding}
           />
           {toaster}
         </div>
@@ -640,6 +651,7 @@ export function App() {
                       historyCount={state.history.length}
                       onSaveConfig={handleSaveConfig}
                       onClearHistory={handleClearHistory}
+                      onReplayOnboarding={() => void handleReplayOnboarding()}
                       onImportBackup={async (json, includeHistory) => {
                         const next = await importBackup(json, includeHistory);
                         setState(next);
