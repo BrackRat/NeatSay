@@ -1,5 +1,6 @@
 //! Windows implementation of every platform capability.
 
+mod agent_host;
 mod autostart;
 mod foreground;
 mod hotkey;
@@ -7,6 +8,9 @@ mod input;
 pub(crate) mod install;
 mod overlay;
 mod secrets;
+mod scene;
+mod screen;
+mod trail;
 mod selection;
 mod system;
 mod update;
@@ -43,6 +47,9 @@ impl TextInput for super::Windows {
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
         input::paste_text_preserving_clipboard(text)
     }
+    fn right_shift_down() -> bool {
+        input::right_shift_down()
+    }
 }
 
 impl SelectedText for super::Windows {
@@ -75,6 +82,9 @@ impl Windowing for super::Windows {
     }
     fn hide_overlay_window(window: &WebviewWindow) {
         overlay::hide_overlay_window(window)
+    }
+    fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
+        overlay::set_overlay_region(window, region)
     }
 }
 
@@ -112,6 +122,17 @@ impl System for super::Windows {
             .map(|_| ())
             .map_err(|e| format!("无法打开浏览器: {e}"))
     }
+    fn reveal_path(path: &Path) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let mut arg = std::ffi::OsString::from("/select,\"");
+        arg.push(path.as_os_str());
+        arg.push("\"");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(arg)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开文件夹: {e}"))
+    }
 }
 
 impl SelfUpdate for super::Windows {
@@ -126,5 +147,44 @@ impl SelfUpdate for super::Windows {
     }
     fn record_installed_version(version: &str, current_exe: &Path) {
         update::record_installed_version(version, current_exe)
+    }
+}
+
+impl super::AgentHost for super::Windows {
+    fn fresh_path() -> std::ffi::OsString {
+        agent_host::fresh_path()
+    }
+    fn extra_bin_dirs() -> Vec<std::path::PathBuf> {
+        agent_host::extra_bin_dirs()
+    }
+    fn prepare_child(cmd: &mut tokio::process::Command) -> Result<(), String> {
+        agent_host::prepare_child(cmd)
+    }
+    fn adopt_child(child: &tokio::process::Child) -> Result<(), String> {
+        agent_host::adopt_child(child)
+    }
+}
+
+impl super::Pointer for super::Windows {
+    fn cursor_pos() -> Option<(i32, i32)> {
+        screen::cursor_pos()
+    }
+    fn capture_monitor_at(x: i32, y: i32) -> Option<super::ScreenShot> {
+        screen::capture_monitor_at(x, y)
+    }
+    fn show_trail(layer: super::TrailLayer) {
+        trail::show(layer)
+    }
+    fn hide_trail() {
+        trail::hide()
+    }
+}
+
+impl super::Scene for super::Windows {
+    fn read_scene() -> super::SceneInfo {
+        scene::read_scene()
+    }
+    fn warm_up() {
+        scene::warm_up()
     }
 }

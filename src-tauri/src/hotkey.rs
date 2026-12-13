@@ -38,7 +38,9 @@ pub(crate) fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, e
             });
         }
         HotkeyEvent::Cancel => {
-            cancel_active_dictation(app, state);
+            if !crate::dictation::agent::on_escape(app, state) {
+                cancel_active_dictation(app, state);
+            }
         }
         HotkeyEvent::SelectSlot(slot) => {
             let style = {
@@ -49,6 +51,7 @@ pub(crate) fn dispatch_hotkey_event(app: &AppHandle, state: &Arc<SharedState>, e
                 apply_dictation_style(app, state, style);
             }
         }
+        HotkeyEvent::FlipMode => crate::dictation::agent::flip_mode(app, state),
         HotkeyEvent::Diag(_) => {}
     }
 }

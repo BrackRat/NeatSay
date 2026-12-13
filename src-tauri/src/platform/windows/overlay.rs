@@ -3,14 +3,15 @@
 use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    CreateRectRgn, SetWindowRgn, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, GWL_STYLE,
+    WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 use crate::platform::overlay_geometry::compute_overlay_rect;
 
@@ -53,22 +54,34 @@ unsafe fn active_monitor_work_area() -> Option<RECT> {
     }
 }
 
+/// tao keeps title-bar styles on frameless windows and puts them back on every show.
+/// Once the overlay has a window region, DWM stops drawing its frame and Windows
+/// paints that title bar itself, a classic caption flashing over the capsule.
+pub(crate) fn frameless_style(style: u32) -> u32 {
+    (style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP
+}
+
 pub fn apply_overlay_style_and_position(
     window: &WebviewWindow,
     width_logical: f64,
     height_logical: f64,
     _clickable: bool,
 ) {
-    // Call show() first so tao's WindowFlags::VISIBLE stays true and uses SW_SHOWNOACTIVATE
-    // (overlay has `"focus": false`). Without this, tao may later hide or re-strip styles.
-    let _ = window.show();
+    // Never tao's show(): it honours `"focus": false` only at creation (tao clears its
+    // don't-focus marker right after), so every later show() is SW_SHOW and activates
+    // the overlay. With a NeatSay window in front Windows allows that, and the main
+    // window loses keyboard focus mid-press: neither its key listener nor the hook
+    // (which sees nothing while we're in front) hears the hotkey again. Show and hide
+    // stay raw Win32 below; nothing else changes tao's flags for this window after
+    // setup, so tao never re-applies them.
     let Ok(raw_hwnd) = window.hwnd() else {
         return;
     };
     let hwnd = raw_hwnd.0 as HWND;
     unsafe {
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
+            // SW_RESTORE would activate it.
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
 
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -78,9 +91,15 @@ pub fn apply_overlay_style_and_position(
         let desired = (ex_style
             | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize)
             & !((WS_EX_TRANSPARENT | WS_EX_LAYERED) as isize);
-        let style_changed = desired != ex_style;
+        let mut style_changed = desired != ex_style;
         if style_changed {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let frameless = frameless_style(style as u32) as i32 as isize;
+        if frameless != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
+            style_changed = true;
         }
 
         let scale = window.scale_factor().unwrap_or(1.0);
@@ -106,6 +125,9 @@ pub fn apply_overlay_style_and_position(
         let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
         if !need_resize {
             flags |= SWP_NOSIZE;
+        } else {
+            // The page measured its region for the old size; it reports a new one.
+            SetWindowRgn(hwnd, std::ptr::null_mut(), 0);
         }
         if !have_work_area {
             flags |= SWP_NOMOVE;
@@ -128,6 +150,27 @@ pub fn apply_overlay_style_and_position(
     }
 }
 
+pub fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
+    let Ok(raw_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = raw_hwnd.0 as HWND;
+    unsafe {
+        match region {
+            // The system owns the region once it is set.
+            Some((x, y, w, h)) => {
+                let rgn = CreateRectRgn(x, y, x + w, y + h);
+                if !rgn.is_null() {
+                    SetWindowRgn(hwnd, rgn, 1);
+                }
+            }
+            None => {
+                SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
+            }
+        }
+    }
+}
+
 pub fn ensure_overlay_topmost(window: &WebviewWindow) {
     let Ok(raw_hwnd) = window.hwnd() else {
         return;
@@ -135,7 +178,8 @@ pub fn ensure_overlay_topmost(window: &WebviewWindow) {
     let hwnd = raw_hwnd.0 as HWND;
     unsafe {
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
+            // SW_RESTORE would activate it.
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         SetWindowPos(
             hwnd,
@@ -150,11 +194,31 @@ pub fn ensure_overlay_topmost(window: &WebviewWindow) {
 }
 
 pub fn hide_overlay_window(window: &WebviewWindow) {
-    let _ = window.hide();
+    // Raw SW_HIDE only, never tao's hide(): see `apply_overlay_style_and_position`.
     if let Ok(raw_hwnd) = window.hwnd() {
         let hwnd = raw_hwnd.0 as HWND;
         unsafe {
             ShowWindow(hwnd, SW_HIDE);
+            // The next show starts without the last page's region (see `frameless_style`).
+            SetWindowRgn(hwnd, std::ptr::null_mut(), 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    };
+
+    #[test]
+    fn overlay_style_has_no_title_bar() {
+        // What tao gives the frameless overlay (read from the running window).
+        let tao = 0x04CB_0000u32;
+        let s = frameless_style(tao);
+        assert_eq!(s & (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX), 0);
+        assert_eq!(s, 0x8400_0000);
+        assert_eq!(frameless_style(s), s);
     }
 }

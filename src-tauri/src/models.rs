@@ -281,6 +281,20 @@ pub struct AppConfig {
     /// With text selected in the app in front, the hotkey rewrites it by voice.
     #[serde(default = "default_true")]
     pub rewrite_selection: bool,
+    /// Outside a text field, the hotkey hands the spoken task to `default_agent`.
+    #[serde(default)]
+    pub agent_mode: bool,
+    /// Answer the agent's permission asks with "allow once" without showing them.
+    #[serde(default = "default_true")]
+    pub agent_auto_approve: bool,
+    #[serde(default)]
+    pub default_agent: Option<String>,
+    /// The user's own agents; one with a built-in's id replaces it.
+    #[serde(default)]
+    pub custom_agents: Vec<crate::agents::catalog::AgentEntry>,
+    /// Built-in agents turned off, by id.
+    #[serde(default)]
+    pub disabled_agents: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -333,6 +347,11 @@ impl Default for AppConfig {
             last_seen_version: String::new(),
             wheel_style_hint_count: 0,
             rewrite_selection: true,
+            agent_mode: false,
+            agent_auto_approve: true,
+            default_agent: None,
+            custom_agents: Vec::new(),
+            disabled_agents: Vec::new(),
         }
     }
 }
@@ -435,6 +454,20 @@ pub struct HistoryItem {
     /// then the spoken instruction and `polished_text` the replacement.
     #[serde(default)]
     pub rewrite_source: Option<String>,
+    /// Set when this was a task handed to an agent: `raw_text` is the spoken
+    /// task and `polished_text` the agent's final reply.
+    #[serde(default)]
+    pub agent: Option<AgentRecord>,
+}
+
+/// The agent task a history item records.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentRecord {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub cwd: String,
+    /// done | failed | cancelled
+    pub outcome: String,
 }
 
 /// What the capsule shows of a selection being rewritten.
@@ -456,6 +489,8 @@ pub enum OverlayState {
     /// Recording held no speech; nothing was sent or typed.
     Silent,
     Error,
+    /// A task handed to an agent: the capsule is the agent panel.
+    Agent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -493,6 +528,137 @@ pub struct OverlayPayload {
     /// Set when this dictation rewrites the text selected in the target app.
     #[serde(default)]
     pub rewrite: Option<RewriteInfo>,
+    /// While listening: the agent this press will hand the task to.
+    #[serde(default)]
+    pub agent_target: Option<String>,
+    /// Right Shift can flip this press to the agent: it is drawn in the agent window
+    /// from the start, so a flip never resizes the window.
+    #[serde(default)]
+    pub agent_window: bool,
+    /// With `agent_target`: the task continues a conversation (its session is reused).
+    #[serde(default)]
+    pub agent_continuing: bool,
+    /// With `agent_target`: the instruction of the turn it follows, when known.
+    #[serde(default)]
+    pub agent_earlier: Option<String>,
+    /// Counts refused right-Shift flips; the capsule shakes when it changes.
+    #[serde(default)]
+    pub flip_refused: u32,
+    /// In the Agent state: what the panel shows.
+    #[serde(default)]
+    pub agent: Option<AgentView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPhase {
+    Starting,
+    Thinking,
+    Working,
+    Waiting,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl AgentPhase {
+    pub fn is_finished(self) -> bool {
+        matches!(self, AgentPhase::Done | AgentPhase::Failed | AgentPhase::Cancelled)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AgentToolView {
+    pub id: String,
+    pub title: String,
+    /// ACP's kind: read | edit | delete | move | search | execute | think | fetch | other
+    pub kind: String,
+    /// pending | in_progress | completed | failed
+    pub status: String,
+    /// `path` or `path:line`.
+    #[serde(default)]
+    pub locations: Vec<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub content: Vec<AgentToolContent>,
+    #[serde(default)]
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentToolContent {
+    Text { text: String },
+    Diff { path: String, old_text: Option<String>, new_text: String },
+}
+
+/// One step of the panel's timeline, in the order the agent sent them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentStep {
+    Text { text: String },
+    Thought { text: String },
+    Image { mime: String, data: String },
+    Tool { tool: AgentToolView },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentOptionView {
+    pub id: String,
+    pub label: String,
+    /// allow_once | allow_always | reject_once | reject_always
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentPermissionView {
+    pub request_id: u64,
+    pub title: String,
+    pub options: Vec<AgentOptionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanEntryView {
+    pub content: String,
+    pub status: String,
+}
+
+/// A finished turn of the same session, shown above the current one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PastTurn {
+    pub instruction: String,
+    pub entries: Vec<AgentStep>,
+    pub phase: AgentPhase,
+    pub error: Option<String>,
+    pub attention_thumb: Option<String>,
+}
+
+/// The agent panel: one task, from start to finish.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentView {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub instruction: String,
+    pub phase: AgentPhase,
+    /// The whole reply as text (copy, history): the text entries joined.
+    pub text: String,
+    pub entries: Vec<AgentStep>,
+    /// Oldest entries dropped to keep the panel light.
+    #[serde(default)]
+    pub dropped: u32,
+    pub plan: Vec<PlanEntryView>,
+    pub permission: Option<AgentPermissionView>,
+    /// Earlier turns of this session, oldest first.
+    #[serde(default)]
+    pub earlier: Vec<PastTurn>,
+    /// Where the pointer went while the instruction was spoken (PNG, base64).
+    #[serde(default)]
+    pub attention_thumb: Option<String>,
+    /// Asks that came while another was showing; shown one by one, oldest first.
+    #[serde(skip)]
+    pub queued: Vec<AgentPermissionView>,
+    pub error: Option<String>,
 }
 
 impl Default for OverlayPayload {
@@ -516,6 +682,12 @@ impl Default for OverlayPayload {
             offer_rule: false,
             app_icon: None,
             rewrite: None,
+            agent_target: None,
+            agent_window: false,
+            agent_continuing: false,
+            agent_earlier: None,
+            flip_refused: 0,
+            agent: None,
         }
     }
 }
@@ -680,6 +852,7 @@ mod tests {
                 app_name: None,
                 style_name: None,
                 rewrite_source: None,
+                agent: None,
             }]),
             ..bundle_no_hist
         };

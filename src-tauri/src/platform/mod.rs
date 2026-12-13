@@ -9,11 +9,13 @@
 //! type-checks it too: when a trait changes, the Mac side fails to compile
 //! instead of silently falling behind.
 
+mod agent_host_logic;
 mod hotkey_logic;
 // Only the tests use it on Windows; it exists to be type-checked.
 #[cfg_attr(windows, allow(dead_code))]
 mod macos;
-mod overlay_geometry;
+pub(crate) mod overlay_geometry;
+mod scene_logic;
 #[cfg(windows)]
 pub(crate) mod windows;
 
@@ -41,6 +43,8 @@ pub enum HotkeyEvent {
     Cancel,
     /// Key 1-4 while listening: pick quick-switch slot 0-3.
     SelectSlot(usize),
+    /// Right Shift tapped while listening: switch the press between dictation and the agent.
+    FlipMode,
     /// Diagnostic line emitted by the hook thread for hotkey.log.
     Diag(String),
 }
@@ -56,6 +60,8 @@ pub trait HotkeyControl: Send + Sync + 'static {
     fn set_style_keys_enabled(&self, enabled: bool);
     /// A recording is in progress (not polishing), so style keys apply.
     fn set_listening(&self, listening: bool);
+    /// An agent is ready, so a right-Shift tap while listening may flip the press to it.
+    fn set_flip_enabled(&self, enabled: bool);
 }
 
 pub trait Hotkeys {
@@ -70,6 +76,8 @@ pub trait TextInput {
     /// Types `text` into the foreground app, restoring the user's clipboard after.
     /// Returns a short diagnostic line.
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String>;
+    /// The right Shift key is physically held now.
+    fn right_shift_down() -> bool;
 }
 
 /// Text selected in another app, and where it was read.
@@ -108,6 +116,9 @@ pub trait Windowing {
     fn apply_overlay_style_and_position(window: &WebviewWindow, width_logical: f64, height_logical: f64, clickable: bool);
     fn ensure_overlay_topmost(window: &WebviewWindow);
     fn hide_overlay_window(window: &WebviewWindow);
+    /// Limits where the overlay draws and takes clicks to `region` (physical px from
+    /// the window's top-left); None makes the whole window count again.
+    fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>);
 }
 
 pub trait Autostart {
@@ -128,6 +139,8 @@ pub trait System {
     fn wait_for_pid_exit(pid: u32, timeout_ms: u32);
     /// Opens an http(s) URL in the default browser.
     fn open_url(url: &str) -> Result<(), String>;
+    /// Shows `path` selected in the file manager, without opening it.
+    fn reveal_path(path: &Path) -> Result<(), String>;
 }
 
 /// Replacing the running program with a downloaded update.
@@ -141,6 +154,85 @@ pub trait SelfUpdate {
     fn discard_backup(current_exe: &Path);
     /// Tells the OS which version is installed now.
     fn record_installed_version(version: &str, current_exe: &Path);
+}
+
+pub use scene_logic::{FocusKind, SceneInfo};
+
+/// One monitor's pixels: its place on the virtual screen (physical px) and BGRA rows.
+#[derive(Debug, Clone)]
+pub struct ScreenShot {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// One frame of the pointer's on-screen tail: where it sits (physical px) and its
+/// premultiplied BGRA rows.
+#[derive(Debug, Clone)]
+pub struct TrailLayer {
+    pub left: i32,
+    pub top: i32,
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Where the hotkey was pressed: a text field or not, and in File Explorer
+/// which folder and files. `Unknown` (the default) when it cannot be told in time.
+pub trait Scene {
+    fn read_scene() -> SceneInfo;
+    /// Blocking: loads what the first read needs, so later reads are fast.
+    fn warm_up();
+}
+
+pub fn read_scene() -> SceneInfo {
+    <Current as Scene>::read_scene()
+}
+
+pub fn warm_up_scene() {
+    <Current as Scene>::warm_up()
+}
+
+/// The pointer and the screen under it: what the user points at while speaking.
+pub trait Pointer {
+    /// Physical pixels on the virtual screen.
+    fn cursor_pos() -> Option<(i32, i32)>;
+    /// The whole monitor that holds this point.
+    fn capture_monitor_at(x: i32, y: i32) -> Option<ScreenShot>;
+    /// Shows this frame of the tail above everything, letting clicks through.
+    fn show_trail(layer: TrailLayer);
+    fn hide_trail();
+}
+
+pub fn show_trail(layer: TrailLayer) {
+    <Current as Pointer>::show_trail(layer)
+}
+
+pub fn hide_trail() {
+    <Current as Pointer>::hide_trail()
+}
+
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    <Current as Pointer>::cursor_pos()
+}
+
+pub fn capture_monitor_at(x: i32, y: i32) -> Option<ScreenShot> {
+    <Current as Pointer>::capture_monitor_at(x, y)
+}
+
+/// Finding and starting the user's agent programs (ACP agents and adapters).
+pub trait AgentHost {
+    /// PATH as a new terminal would see it now (programs installed after NeatSay
+    /// started are on it), followed by what this process inherited.
+    fn fresh_path() -> std::ffi::OsString;
+    /// Where agent CLIs are commonly installed even when PATH misses them.
+    fn extra_bin_dirs() -> Vec<std::path::PathBuf>;
+    /// Child setup before spawn: no console window.
+    fn prepare_child(cmd: &mut tokio::process::Command) -> Result<(), String>;
+    /// Ties a spawned child to NeatSay, so it ends when NeatSay does.
+    fn adopt_child(child: &tokio::process::Child) -> Result<(), String>;
 }
 
 /// Marker for the Windows implementation (see `windows/`).
@@ -170,6 +262,10 @@ pub fn start_hotkey_listener(
 
 pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
     <Current as TextInput>::paste_text_preserving_clipboard(text)
+}
+
+pub fn right_shift_down() -> bool {
+    <Current as TextInput>::right_shift_down()
 }
 
 pub fn read_selection() -> Option<Selection> {
@@ -204,6 +300,10 @@ pub fn hide_overlay_window(window: &WebviewWindow) {
     <Current as Windowing>::hide_overlay_window(window)
 }
 
+pub fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
+    <Current as Windowing>::set_overlay_region(window, region)
+}
+
 #[cfg_attr(debug_assertions, allow(dead_code))]
 pub fn is_autostart_enabled() -> bool {
     <Current as Autostart>::is_enabled()
@@ -231,6 +331,40 @@ pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
 
 pub fn open_url(url: &str) -> Result<(), String> {
     <Current as System>::open_url(url)
+}
+
+pub fn reveal_path(path: &Path) -> Result<(), String> {
+    <Current as System>::reveal_path(path)
+}
+
+pub fn fresh_path() -> std::ffi::OsString {
+    <Current as AgentHost>::fresh_path()
+}
+
+/// Program extensions tried, in order, when a command name has none.
+#[cfg(windows)]
+const PROGRAM_EXTS: &[&str] = &[".exe", ".cmd", ".bat", ""];
+#[cfg(not(windows))]
+const PROGRAM_EXTS: &[&str] = &[""];
+
+/// A command by name, on the fresh PATH or in the usual install folders.
+pub fn find_command(name: &str) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&fresh_path()).collect();
+    dirs.extend(<Current as AgentHost>::extra_bin_dirs());
+    agent_host_logic::find_in_dirs(name, &dirs, PROGRAM_EXTS)
+}
+
+/// A command for `program` with the fresh PATH, ready for an agent child.
+/// Batch files (`.cmd`) run through cmd.exe; std escapes their arguments.
+pub fn agent_command(program: &Path, args: &[String]) -> Result<tokio::process::Command, String> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args).env("PATH", fresh_path());
+    <Current as AgentHost>::prepare_child(&mut cmd)?;
+    Ok(cmd)
+}
+
+pub fn adopt_agent_child(child: &tokio::process::Child) -> Result<(), String> {
+    <Current as AgentHost>::adopt_child(child)
 }
 
 pub mod update {
@@ -274,6 +408,19 @@ mod tests {
         assert!(!<MacOs as SelectedText>::selection_still_there(&SelectionTarget { window: 1 }, "x"));
         assert!(<MacOs as Foreground>::app_icon_png("a").is_none());
         assert_eq!(<MacOs as System>::system_idle_ms(), 0);
+        let mut cmd = tokio::process::Command::new("x");
+        assert_eq!(<MacOs as AgentHost>::prepare_child(&mut cmd).unwrap_err(), UNSUPPORTED);
+        assert!(<MacOs as AgentHost>::extra_bin_dirs().is_empty());
+        assert_eq!(<MacOs as Scene>::read_scene().kind, FocusKind::Unknown);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_finds_cmd_on_fresh_path() {
+        // cmd.exe is on every Windows PATH (System32).
+        let found = find_command("cmd").expect("cmd on PATH");
+        assert!(found.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+        assert!(find_command("neatsay-no-such-program").is_none());
     }
 
     #[test]

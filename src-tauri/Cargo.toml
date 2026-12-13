@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "process"] }
 reqwest = { version = "0.12", features = ["json", "multipart"] }
 cpal = "0.15"
 base64 = "0.22"
@@ -43,6 +43,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Com",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_System_Ole",
   "Win32_UI_Accessibility",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
@@ -58,6 +60,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_Security_Cryptography",
   "Win32_Graphics_Gdi",
   "Win32_System_Threading",
+  "Win32_System_JobObjects",
   "Win32_System_SystemInformation",
   "Win32_Storage_FileSystem"
 ] }

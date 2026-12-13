@@ -1,0 +1,63 @@
+[
+  {
+    "id": "claude",
+    "name": "Claude Code",
+    "requires": "claude",
+    "launch": {
+      "kind": "npm_adapter",
+      "package": "@agentclientprotocol/claude-agent-acp",
+      "version": "0.117.1",
+      "bin": "claude-agent-acp"
+    },
+    "env": { "CLAUDE_CODE_EXECUTABLE": "${requires_path}" }
+  },
+  {
+    "id": "codex",
+    "name": "Codex",
+    "requires": "codex",
+    "launch": {
+      "kind": "npm_adapter",
+      "package": "@agentclientprotocol/codex-acp",
+      "version": "2.14.0",
+      "bin": "codex-acp"
+    }
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "requires": "opencode",
+    "launch": { "kind": "command", "program": "opencode", "args": ["acp"] }
+  },
+  {
+    "id": "pi",
+    "name": "Pi",
+    "requires": "pi",
+    "launch": {
+      "kind": "npm_adapter",
+      "package": "pi-acp",
+      "version": "0.0.36",
+      "bin": "pi-acp"
+    },
+    "experimental": true
+  },
+  {
+    "id": "omp",
+    "name": "Oh My Pi",
+    "requires": "omp",
+    "launch": { "kind": "command", "program": "omp", "args": ["acp"] },
+    "experimental": true
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "requires": "agy",
+    "launch": { "kind": "command", "program": "agy", "args": ["acp"] }
+  },
+  {
+    "id": "muse",
+    "name": "Muse Code",
+    "requires": "muse",
+    "launch": { "kind": "command", "program": "muse", "args": ["acp"] },
+    "experimental": true
+  }
+]
