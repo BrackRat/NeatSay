@@ -144,6 +144,7 @@ export function App() {
   const [isRecording, setIsRecording] = React.useState(false);
   const isRecordingRef = React.useRef(isRecording);
   isRecordingRef.current = isRecording;
+  const mainRef = React.useRef<HTMLElement>(null);
 
   React.useEffect(() => {
     let disposed = false;
@@ -534,7 +535,7 @@ export function App() {
                   <span className="relative z-10 flex items-center gap-2.5">
                     <NavIcon
                       size={16}
-                      weight={active ? "fill" : "regular"}
+                      weight={active ? "fill" : "bold"}
                       className={cn(active ? "text-acc" : "text-ink-3 transition-colors group-hover:text-ink")}
                     />
                     {item.label}
@@ -605,9 +606,17 @@ export function App() {
         {/* Main Content Canvas */}
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
-          <main className="flex-1 overflow-y-auto overflow-x-clip px-5 pb-5 [scrollbar-gutter:stable]">
+          <main
+            ref={mainRef}
+            className="flex-1 overflow-y-auto overflow-x-clip px-5 pb-5 [scrollbar-gutter:stable]"
+          >
             {state ? (
-              <AnimatePresence mode="wait">
+              <AnimatePresence
+                mode="wait"
+                onExitComplete={() => {
+                  if (mainRef.current) mainRef.current.scrollTop = 0;
+                }}
+              >
                 <motion.div
                   key={tab}
                   initial={{ opacity: 0, y: 6 }}

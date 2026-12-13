@@ -13,6 +13,12 @@ pub enum ProviderId {
     Custom,
     /// Volcengine Doubao: speech recognition only.
     Doubao,
+    /// Deepgram: streaming speech recognition only.
+    Deepgram,
+    /// Zhipu AI (BigModel): GLM-ASR + GLM LLM.
+    Zhipu,
+    /// iFlytek RTASR: streaming speech recognition only.
+    Xfyun,
 }
 
 impl ProviderId {
@@ -26,7 +32,14 @@ impl ProviderId {
             Self::Groq => "Groq",
             Self::Custom => "自定义接口",
             Self::Doubao => "豆包",
+            Self::Deepgram => "Deepgram",
+            Self::Zhipu => "智谱 AI",
+            Self::Xfyun => "科大讯飞",
         }
+    }
+
+    pub fn is_asr_only(&self) -> bool {
+        matches!(self, Self::Doubao | Self::Deepgram | Self::Xfyun)
     }
 }
 
@@ -381,7 +394,7 @@ impl AppConfig {
         if for_asr && provider == ProviderId::Deepseek {
             return false;
         }
-        if !for_asr && provider == ProviderId::Doubao {
+        if !for_asr && provider.is_asr_only() {
             return false;
         }
         let cred = self.credential_for(provider);

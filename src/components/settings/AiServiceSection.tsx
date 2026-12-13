@@ -15,6 +15,7 @@ import { DoubaoAdvanced, DoubaoModeRow } from "@/components/settings/DoubaoOptio
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import {
@@ -46,29 +47,18 @@ function ThinkingModeRow({
           深度思考（推理）
         </div>
       </div>
-      <div className="inline-flex gap-0.5 rounded-md bg-mod-2 p-0.5">
-        {(
+      <SegmentedControl
+        aria-label="深度思考（推理）"
+        value={value}
+        onChange={onChange}
+        options={
           [
-            { id: "off", label: "关闭 · 更快" },
-            { id: "auto", label: "跟随默认" },
-            { id: "on", label: "开启" },
-          ] as { id: ThinkingMode; label: string }[]
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onChange(item.id)}
-            className={cn(
-              "cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-              value === item.id
-                ? "bg-mod text-ink shadow-[inset_0_0_0_1px_var(--line-2)]"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+            { value: "off", label: "关闭 · 更快" },
+            { value: "auto", label: "跟随默认" },
+            { value: "on", label: "开启" },
+          ] as { value: ThinkingMode; label: string }[]
+        }
+      />
     </div>
   );
 }
