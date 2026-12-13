@@ -7,6 +7,8 @@ function assertEq<T>(actual: T, expected: T, msg: string): void {
 }
 
 assertEq(hotwordLimit("doubao"), 5000, "doubao limit");
+assertEq(hotwordLimit("deepgram"), 100, "deepgram limit");
+assertEq(hotwordLimit("zhipu"), 100, "zhipu limit");
 assertEq(hotwordLimit("openai"), null, "no limit elsewhere");
 
 assertEq(overflowCount(5000, 5000), 0, "exactly at the limit");

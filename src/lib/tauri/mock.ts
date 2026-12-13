@@ -179,7 +179,7 @@ function isProviderReady(
   forAsr: boolean
 ): boolean {
   if (forAsr && provider === "deepseek") return false;
-  if (!forAsr && provider === "doubao") return false;
+  if (!forAsr && (provider === "doubao" || provider === "deepgram" || provider === "xfyun")) return false;
   const cred = cfg.credentials[provider];
   if (!cred?.api_key?.trim()) return false;
   if (provider === "custom") {
@@ -221,7 +221,7 @@ const MOCK_MODELS: Record<ProviderId, { asr: string[]; llm: string[] }> = {
     ],
   },
   dashscope: {
-    asr: ["qwen3-asr-flash", "paraformer-v2"],
+    asr: ["qwen3-asr-flash-realtime", "qwen3-asr-flash", "fun-asr-realtime", "paraformer-realtime-v2"],
     llm: ["qwen-plus", "qwen-turbo", "qwen-max"],
   },
   deepseek: {
@@ -242,6 +242,18 @@ const MOCK_MODELS: Record<ProviderId, { asr: string[]; llm: string[] }> = {
   },
   doubao: {
     asr: ["volc.seedasr.sauc.duration", "volc.seedasr.sauc.concurrent", "volc.bigasr.sauc.duration", "volc.bigasr.sauc.concurrent"],
+    llm: [],
+  },
+  deepgram: {
+    asr: ["nova-3", "nova-2", "nova-2-general"],
+    llm: [],
+  },
+  zhipu: {
+    asr: ["glm-asr-2512"],
+    llm: ["glm-4-plus", "glm-4-flash"],
+  },
+  xfyun: {
+    asr: ["rtasr"],
     llm: [],
   },
 };

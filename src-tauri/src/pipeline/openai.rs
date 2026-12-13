@@ -1,14 +1,17 @@
 //! OpenAI-compatible providers: transcription and chat-completions polish.
 
+use super::asr_hotwords::{channel_for, pick, HotwordChannel};
 use super::gemini::{normalize_gemini_base, parse_gemini_interaction_text};
 use super::http::{consume_sse_or_json, format_http_error, map_reqwest_error, parse_ok_json};
 use super::prompts::{
     apply_thinking_param, build_polish_instruction, build_rewrite_instruction, rewrite_user_text,
 };
+use super::stream::pcm_from_wav;
 use super::text::{clean_asr_text, has_meaningful_speech_text};
 use super::{
     resolve_asr_model, resolve_llm_model, PipelineFailure, DASHSCOPE_API_BASE, DEEPSEEK_API_BASE,
     GEMINI_API_BASE, GEMINI_API_REVISION, GROQ_API_BASE, OPENAI_API_BASE, SILICONFLOW_API_BASE,
+    ZHIPU_API_BASE,
 };
 use crate::models::{AppConfig, PolishStyle, ProviderCredential, ProviderId, ThinkingMode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -31,8 +34,32 @@ pub(super) async fn transcribe_audio(
             "DeepSeek 仅支持文本润色，请在语音识别中选择硅基流动、百炼或其他服务商",
         )),
         ProviderId::Doubao => {
-            let pcm = super::doubao::pcm_from_wav(wav_bytes);
+            let pcm = pcm_from_wav(wav_bytes);
             let text = super::doubao::recognize_pcm(cred, dictionary, pcm)
+                .await
+                .map_err(PipelineFailure::err)?;
+            let text = clean_asr_text(&text);
+            if has_meaningful_speech_text(&text) {
+                Ok(text)
+            } else {
+                Err(PipelineFailure::silent())
+            }
+        }
+        ProviderId::Deepgram => {
+            let pcm = pcm_from_wav(wav_bytes);
+            let text = super::deepgram::recognize_pcm(cred, dictionary, pcm)
+                .await
+                .map_err(PipelineFailure::err)?;
+            let text = clean_asr_text(&text);
+            if has_meaningful_speech_text(&text) {
+                Ok(text)
+            } else {
+                Err(PipelineFailure::silent())
+            }
+        }
+        ProviderId::Xfyun => {
+            let pcm = pcm_from_wav(wav_bytes);
+            let text = super::xfyun::recognize_pcm(cred, pcm)
                 .await
                 .map_err(PipelineFailure::err)?;
             let text = clean_asr_text(&text);
@@ -100,25 +127,47 @@ pub(super) async fn transcribe_audio(
                 .ok_or_else(PipelineFailure::silent)
         }
         ProviderId::Dashscope => {
-            let base = resolve_openai_base(ProviderId::Dashscope, cred.custom_base_url.as_deref())
-                .map_err(PipelineFailure::err)?;
             let model =
                 resolve_asr_model(config, ProviderId::Dashscope).map_err(PipelineFailure::err)?;
+            if super::dashscope_ws::is_realtime_model(&model) {
+                let pcm = pcm_from_wav(wav_bytes);
+                let text = super::dashscope_ws::recognize_pcm(cred, &model, dictionary, pcm)
+                    .await
+                    .map_err(PipelineFailure::err)?;
+                let text = clean_asr_text(&text);
+                return if has_meaningful_speech_text(&text) {
+                    Ok(text)
+                } else {
+                    Err(PipelineFailure::silent())
+                };
+            }
+            let base = resolve_openai_base(ProviderId::Dashscope, cred.custom_base_url.as_deref())
+                .map_err(PipelineFailure::err)?;
             let data_uri = format!("data:audio/wav;base64,{}", BASE64.encode(wav_bytes));
             let asr_url = format!("{base}/chat/completions");
+            let mut messages = Vec::new();
+            let channel = channel_for(ProviderId::Dashscope, &model);
+            if channel == HotwordChannel::SystemMessage {
+                let picked = pick(dictionary, channel);
+                if !picked.words.is_empty() {
+                    messages.push(json!({
+                        "role": "system",
+                        "content": picked.words.join("、")
+                    }));
+                }
+            }
+            messages.push(json!({
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": { "data": data_uri }
+                    }
+                ]
+            }));
             let asr_body = json!({
                 "model": model,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "input_audio",
-                                "input_audio": { "data": data_uri }
-                            }
-                        ]
-                    }
-                ],
+                "messages": messages,
                 "stream": false
             });
 
@@ -139,7 +188,11 @@ pub(super) async fn transcribe_audio(
                 .filter(|s| has_meaningful_speech_text(s))
                 .ok_or_else(PipelineFailure::silent)
         }
-        ProviderId::Openai | ProviderId::Groq | ProviderId::Siliconflow | ProviderId::Custom => {
+        ProviderId::Openai
+        | ProviderId::Groq
+        | ProviderId::Siliconflow
+        | ProviderId::Zhipu
+        | ProviderId::Custom => {
             let base = resolve_openai_base(provider, cred.custom_base_url.as_deref())
                 .map_err(PipelineFailure::err)?;
             let asr_model = resolve_asr_model(config, provider).map_err(PipelineFailure::err)?;
@@ -149,15 +202,22 @@ pub(super) async fn transcribe_audio(
                 .mime_str("audio/wav")
                 .map_err(|e| PipelineFailure::err(format!("构造音频请求失败: {e}")))?;
 
+            let channel = channel_for(provider, &asr_model);
+            let picked = pick(dictionary, channel);
             let mut form = Form::new().text("model", asr_model).part("file", part);
 
-            let dict_hint: Vec<&str> = dictionary
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !dict_hint.is_empty() && provider != ProviderId::Siliconflow {
-                form = form.text("prompt", dict_hint.join(", "));
+            if !picked.words.is_empty() {
+                match channel {
+                    HotwordChannel::ZhipuHotwords { .. } => {
+                        if let Ok(json_words) = serde_json::to_string(&picked.words) {
+                            form = form.text("hotwords", json_words);
+                        }
+                    }
+                    HotwordChannel::Prompt => {
+                        form = form.text("prompt", picked.words.join(", "));
+                    }
+                    _ => {}
+                }
             }
 
             let asr_url = format!("{base}/audio/transcriptions");
@@ -405,9 +465,12 @@ pub(super) fn resolve_openai_base(
         ProviderId::Siliconflow => Ok(SILICONFLOW_API_BASE.to_string()),
         ProviderId::Dashscope => Ok(DASHSCOPE_API_BASE.to_string()),
         ProviderId::Deepseek => Ok(DEEPSEEK_API_BASE.to_string()),
+        ProviderId::Zhipu => Ok(ZHIPU_API_BASE.to_string()),
         ProviderId::Custom => Err("自定义接口需要填写 Base URL".to_string()),
         ProviderId::Gemini => Ok(GEMINI_API_BASE.to_string()),
-        ProviderId::Doubao => Err("豆包只提供语音识别".to_string()),
+        ProviderId::Doubao | ProviderId::Deepgram | ProviderId::Xfyun => {
+            Err(format!("{}只提供语音识别", provider.display_name()))
+        }
     }
 }
 

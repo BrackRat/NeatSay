@@ -2,7 +2,9 @@ import type { ProviderId } from "./types.ts";
 
 /** Words a speech provider takes as hotwords; null when there is no hard limit. */
 export function hotwordLimit(asrProvider: ProviderId): number | null {
-  return asrProvider === "doubao" ? 5000 : null;
+  if (asrProvider === "doubao") return 5000;
+  if (asrProvider === "deepgram" || asrProvider === "zhipu") return 100;
+  return null;
 }
 
 /** Words past the limit. The dictionary is stored newest first, so these are the oldest. */
