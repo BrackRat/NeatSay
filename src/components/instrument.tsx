@@ -4,7 +4,6 @@
  * odometer). Every graphic shows the trend; the exact value is always text (C5).
  */
 import * as React from "react";
-import katex from "katex";
 import { useOdometer } from "@/lib/countUp";
 import { rollColumns } from "@/lib/rollingDigits";
 import { cn } from "@/lib/utils";
@@ -89,15 +88,6 @@ export function Readout({
 }
 
 /* ---------------- Formula ---------------- */
-
-/** KaTeX inline formula rendered synchronously with zero layout flash. */
-export function MathTex({ tex, className }: { tex: string; className?: string }) {
-  const html = React.useMemo(
-    () => katex.renderToString(tex, { throwOnError: false, strict: false }),
-    [tex]
-  );
-  return <span className={cn("ns-math", className)} dangerouslySetInnerHTML={{ __html: html }} />;
-}
 
 /** Formula line. Children: <S>Δ</S><W>今日</W><Op>▸</Op><R>+168</R><W>字</W>. */
 export function Fx({ className, children }: { className?: string; children: React.ReactNode }) {

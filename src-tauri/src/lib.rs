@@ -23,7 +23,7 @@ use crate::models::{
     OverlayPayload, OverlayState,
 };
 use crate::platform::{
-    ensure_overlay_topmost, hide_overlay_window, start_hotkey_listener, HotkeyControl,
+    ensure_overlay_topmost, start_hotkey_listener, HotkeyControl,
     HotkeyEvent,
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -182,9 +182,11 @@ pub fn run() {
 
             app.manage(shared.clone());
             {
-                // Agents are detected in the background, never at the press.
+                // Delay background agent detection & UIA warm-up so they don't compete with
+                // WebView2 cold start for CPU/disk/Windows Defender.
                 let (app_a, state_a) = (app.handle().clone(), shared.clone());
                 tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     crate::commands::agents::refresh_agents(&app_a, &state_a).await;
                     let _ = tauri::async_runtime::spawn_blocking(platform::warm_up_scene).await;
                     let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -198,6 +200,9 @@ pub fn run() {
             // builds config windows before this closure runs, and a page that invokes a
             // command before `SharedState` is managed gets "state not managed" and never
             // leaves its loading screen.
+            // Only build `"main"` synchronously here; `"overlay"` is created lazily after
+            // `"main"` reveals (or on first hotkey press) so two WebView2 renderers don't
+            // race during startup.
             let initial_bg = {
                 if shared.config.lock().unwrap().theme == crate::models::ThemeMode::Light {
                     tauri::window::Color(0xF3, 0xF4, 0xF6, 0xFF)
@@ -205,12 +210,17 @@ pub fn run() {
                     tauri::window::Color(0x0A, 0x0A, 0x0B, 0xFF)
                 }
             };
-            for window_config in app.config().app.windows.clone() {
-                let mut builder = WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
-                if window_config.label == "main" {
-                    builder = builder.background_color(initial_bg);
-                }
-                builder.build()?;
+            if let Some(main_cfg) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+            {
+                WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?
+                    .background_color(initial_bg)
+                    .build()?;
             }
             updater::runtime::spawn_update_loop(app.handle().clone());
             // Screenshots handed to agents last only for their session; none survive a restart.
@@ -289,24 +299,17 @@ pub fn run() {
                                 let _ = win.show();
                                 let _ = win.set_focus();
                             }
+                            let _ = crate::overlay::ensure_overlay_window(&app_show);
                         }
                     });
+                } else {
+                    // Silent/autostart launch: pre-warm the overlay in the background.
+                    let app_ov = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        let _ = crate::overlay::ensure_overlay_window(&app_ov);
+                    });
                 }
-            }
-
-            // Overlay window: keep unfocusable, clickable, and prevent accidental close.
-            if let Some(overlay_win) = app.get_webview_window("overlay") {
-                platform::prepare_webview_window(&overlay_win);
-                let _ = overlay_win.set_focusable(false);
-                let _ = overlay_win.set_ignore_cursor_events(false);
-                let win_clone = overlay_win.clone();
-                overlay_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = win_clone.hide();
-                    }
-                });
-                hide_overlay_window(&overlay_win);
             }
 
             // Topmost keepalive while actively recording or polishing so taskbar clicks or

@@ -566,3 +566,18 @@ dialog.ns-dialog:modal::backdrop {
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 96px;
 }
+
+@keyframes ns-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ns-tab-active {
+  animation: ns-tab-in 140ms var(--ease-out-quint) both;
+}
