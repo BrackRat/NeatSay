@@ -39,7 +39,8 @@
         "focus": false,
         "visible": false,
         "shadow": false,
-        "resizable": false
+        "resizable": false,
+        "contentProtected": true
       }
     ],
     "security": {
