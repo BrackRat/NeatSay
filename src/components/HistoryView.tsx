@@ -2,6 +2,7 @@ import * as React from "react";
 import { AppIcon, useAppIcons } from "@/components/AppIcon";
 import {
   ArrowClockwise,
+  ChatCircleDots,
   Copy,
   MagnifyingGlass,
   Microphone,
@@ -109,6 +110,8 @@ const HistoryRow = React.memo(function HistoryRow({
   const { item, timeText, durationText, charCount, hasDiff, rawSearchText } = entry;
   const isFailed = item.status === "failed";
   const isRewrite = item.rewrite_source != null;
+  // An agent task: nothing to retry or restyle (no audio, the reply is the agent's).
+  const isAgent = item.agent != null;
   const before = item.rewrite_source ?? item.raw_text;
   const rawMatched =
     tokens.length > 0 && tokens.some((t) => rawSearchText.includes(t));
@@ -144,9 +147,11 @@ const HistoryRow = React.memo(function HistoryRow({
               <WarningCircle size={16} className="shrink-0 text-err" />
               {item.error_message || "处理过程中遇到网络或接口异常"}
             </p>
-            <p className="mt-1 text-xs text-ink-3">
-              {item.audio_file ? "录音已保留在本机，可以重新整理。" : "可以重新整理。"}
-            </p>
+            {isAgent ? null : (
+              <p className="mt-1 text-xs text-ink-3">
+                {item.audio_file ? "录音已保留在本机，可以重新整理。" : "可以重新整理。"}
+              </p>
+            )}
             {item.raw_text?.trim() ? (
               <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
                 <span className="mr-1.5 text-xs text-ink-3">已识别：</span>
@@ -154,6 +159,27 @@ const HistoryRow = React.memo(function HistoryRow({
                   <HighlightText text={item.raw_text} tokens={tokens} />
                 </span>
               </p>
+            ) : null}
+          </>
+        ) : isAgent ? (
+          <>
+            <p className="cursor-text select-text whitespace-pre-wrap text-[13px] leading-5 text-ink">
+              <HighlightText text={item.raw_text} tokens={tokens} />
+            </p>
+            {item.polished_text.trim() ? (
+              <button
+                type="button"
+                aria-label={expanded ? "收起回复" : "展开回复"}
+                onClick={() => onToggleDiff(item.id)}
+                className={cn(
+                  "mt-1 flex w-full cursor-default items-start gap-1.5 text-left text-xs leading-relaxed text-ink-2",
+                )}
+              >
+                <ChatCircleDots size={12} className="mt-[3px] shrink-0 text-ink-3" />
+                <span className={cn("min-w-0 whitespace-pre-wrap select-text", !showDiff && "line-clamp-2")}>
+                  <HighlightText text={item.polished_text} tokens={tokens} />
+                </span>
+              </button>
             ) : null}
           </>
         ) : (
@@ -190,7 +216,15 @@ const HistoryRow = React.memo(function HistoryRow({
             <ProviderIcon provider={item.provider} size={11} framed={false} />
             {ALL_PROVIDER_LABELS[item.provider]}
           </Badge>
-          {isRewrite ? (
+          {item.agent ? (
+            <>
+              <Badge variant="neutral">
+                <ChatCircleDots size={11} />
+                {item.agent.agent_name}
+              </Badge>
+              {item.agent.outcome === "cancelled" ? <Badge variant="neutral">已取消</Badge> : null}
+            </>
+          ) : isRewrite ? (
             <Badge variant="neutral">修改</Badge>
           ) : isFailed ? null : (
             <Badge variant="neutral">{item.style_name ?? styleName(styles, item.style)}</Badge>
@@ -216,18 +250,20 @@ const HistoryRow = React.memo(function HistoryRow({
                     复制原文
                   </Button>
                 ) : null}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isRetrying}
-                  onClick={() => onRetry(item.id)}
-                >
-                  <ArrowClockwise
-                    size={14}
-                    className={isRetrying ? "animate-spin" : undefined}
-                  />
-                  {isRetrying ? "重试中" : "重新整理"}
-                </Button>
+                {isAgent ? null : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isRetrying}
+                    onClick={() => onRetry(item.id)}
+                  >
+                    <ArrowClockwise
+                      size={14}
+                      className={isRetrying ? "animate-spin" : undefined}
+                    />
+                    {isRetrying ? "重试中" : "重新整理"}
+                  </Button>
+                )}
               </>
             ) : (
               <>
@@ -239,7 +275,7 @@ const HistoryRow = React.memo(function HistoryRow({
                   <Copy size={14} />
                   复制
                 </Button>
-                {isRewrite ? null : (
+                {isRewrite || isAgent ? null : (
                   <MenuRoot>
                     <MenuTrigger
                       disabled={isRepolishing}

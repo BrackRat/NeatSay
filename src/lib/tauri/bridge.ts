@@ -5,6 +5,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AgentInfo,
+  AgentView,
   AppConfig,
   AppIdentity,
   BootstrapState,
@@ -15,6 +17,7 @@ import type {
   ProviderId,
   Release,
   UpdateStatus,
+  OverlayRegion,
 } from "../types.ts";
 
 export async function getBootstrapState(): Promise<BootstrapState> {
@@ -99,7 +102,7 @@ export async function setHotkeyCaptureMode(capturing: boolean): Promise<void> {
 }
 
 export async function triggerWebviewHotkey(
-  action: "toggle" | "start" | "stop" | "cancel"
+  action: "toggle" | "start" | "stop" | "cancel" | "flip-arm" | "flip"
 ): Promise<void> {
   return invoke("trigger_webview_hotkey", { action });
 }
@@ -195,3 +198,60 @@ export async function openUrl(url: string): Promise<void> {
   await invoke("open_url", { url });
 }
 
+
+export async function listAgents(): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("list_agents");
+}
+
+export async function prepareAgentAdapter(id: string): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("prepare_agent_adapter", { id });
+}
+
+export async function removeAgentAdapter(id: string): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("remove_agent_adapter", { id });
+}
+
+export async function clearAgentAdapters(): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>("clear_agent_adapters");
+}
+
+export async function agentAdaptersSize(): Promise<number> {
+  return invoke<number>("agent_adapters_size");
+}
+
+export async function agentAnswerPermission(requestId: number, optionId: string | null): Promise<void> {
+  await invoke("agent_answer_permission", { requestId, optionId });
+}
+
+export async function agentCancel(): Promise<void> {
+  await invoke("agent_cancel");
+}
+
+export async function agentClose(): Promise<void> {
+  await invoke("agent_close");
+}
+
+/** Where the overlay shows something (CSS px of a `vw` x `vh` page); clicks elsewhere go through. */
+export async function setOverlayRegion(region: OverlayRegion | null): Promise<void> {
+  await invoke("set_overlay_region", { region });
+}
+
+export async function revealFile(url: string): Promise<void> {
+  await invoke("reveal_file", { url });
+}
+
+/** The onboarding playground beat showing (1–3), or null once it is left. */
+/** The playground beat showing (1–5, or null once left), and the chat box's selected text. */
+export async function setRehearsal(beat: number | null, source: string | null = null): Promise<void> {
+  await invoke("set_rehearsal", { beat, source });
+}
+
+/** Draws a frame of the playground's scripted agent in the real panel. */
+/** `opens`: the run's first frame; later frames don't reopen a panel the user closed. */
+export async function rehearsalShow(view: AgentView, opens: boolean): Promise<void> {
+  await invoke("rehearsal_show", { view, opens });
+}
+
+export async function rehearsalClose(): Promise<void> {
+  await invoke("rehearsal_close");
+}

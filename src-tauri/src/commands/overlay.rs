@@ -49,4 +49,46 @@ pub fn set_overlay_hover(state: State<'_, Arc<SharedState>>, hovering: bool) {
             .overlay_hover_left_at
             .store(monotonic_ms(), Ordering::SeqCst);
     }
+    // The agent panel takes Esc while the pointer is on it.
+    crate::dictation::agent::refresh_esc(&state);
+}
+
+/// Where the overlay page shows something, in CSS px of a `vw` x `vh` page.
+#[derive(serde::Deserialize)]
+pub struct OverlayRegion {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    vw: f64,
+    vh: f64,
+}
+
+/// The page reports what it shows; the rest of the window lets clicks through to the
+/// app below. None (nothing reported) makes the whole window count.
+#[tauri::command]
+pub fn set_overlay_region(app: AppHandle, region: Option<OverlayRegion>) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Some(r) = region else {
+            crate::platform::set_overlay_region(&w, None);
+            return;
+        };
+        let (Ok(size), Ok(scale)) = (w.outer_size(), w.scale_factor()) else {
+            return;
+        };
+        let px = crate::platform::overlay_geometry::region_physical(
+            (r.x, r.y, r.w, r.h),
+            (r.vw, r.vh),
+            (size.width as i32, size.height as i32),
+            scale,
+        );
+        // A region measured for another size waits for the page's next report.
+        if px.is_some() {
+            crate::platform::set_overlay_region(&w, px);
+        }
+    });
 }

@@ -133,6 +133,7 @@ mod tests {
             app_name: Some("微信".into()),
             style_name: None,
             rewrite_source: None,
+            agent: None,
         };
         let (style, app) = retry_context(&item);
         assert_eq!(style, PolishStyle::Light);

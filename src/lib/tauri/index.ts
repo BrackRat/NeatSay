@@ -50,6 +50,19 @@ export const {
   getReleaseNotes,
   ackWhatsNew,
   openUrl,
+  listAgents,
+  prepareAgentAdapter,
+  removeAgentAdapter,
+  clearAgentAdapters,
+  agentAdaptersSize,
+  agentAnswerPermission,
+  agentCancel,
+  agentClose,
+  setOverlayRegion,
+  revealFile,
+  setRehearsal,
+  rehearsalShow,
+  rehearsalClose,
 } = api;
 
 /** Mock icon for the overlay's browser dev loop. */

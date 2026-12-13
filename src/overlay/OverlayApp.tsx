@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowClockwise, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ChatCircleDots, Copy, MicrophoneSlash, PushPin, WarningCircle, X } from "@phosphor-icons/react";
 import { Odometer } from "@/components/instrument";
 import { createCapsuleMotion, type MotionState } from "@/lib/capsuleMotion";
 import { spokenAt } from "@/lib/liveCaption";
@@ -16,6 +16,7 @@ import {
   retryLastDictation,
   selectDictationStyle,
   setOverlayHover,
+  setOverlayRegion,
 } from "@/lib/tauri";
 import { quickStyles, stepStyle, styleName as nameOf } from "@/lib/styleLibrary";
 import { DIGIT_HINT_KEY, offerText, REMEMBERED_TEXT, shouldShowDigitHint, shouldShowWheelHint, WHEEL_HINT_LIMIT } from "@/lib/styleChip";
@@ -25,8 +26,10 @@ import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
 import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, REWRITE_LABEL, Slot } from "./capsuleParts";
 import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
+import { AgentPanel, type Handoff, type Reserve } from "./AgentPanel";
 import { createRewriteText } from "./rewriteText";
 import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
+import { ALU_CARD, cardTitle, refusalStep } from "@/lib/agentCard";
 
 /**
  * The recording capsule: the hero motion from the art bible (07).
@@ -38,7 +41,32 @@ import { createLiveGlyphs, type LiveGlyphs } from "./liveGlyphs";
  * so the capsule grows and shrinks with its content instead of snapping.
  */
 
+/** Shown in the agent window (see `overlay::agent_sized`): fixed size, clicks pass outside what shows. */
+const agentSized = (p: OverlayPayload) =>
+  p.state === "agent" ||
+  (!!p.agent_window && p.state !== "hidden") ||
+  ((p.state === "listening" || p.state === "polishing") && !!p.agent_target);
+/** Room kept around what shows, for shadows and enter motion (CSS px). */
+const REGION_PAD = 24;
+
 const WAVE_MASK = "linear-gradient(to right, transparent 0%, black 12%, black 90%, transparent 100%)";
+
+/** The capsule's hairline ring and drop shadow. */
+const RING = "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)";
+/** The same shadows at nothing, so the ring fades out instead of switching off. */
+const RING_NONE = "0 0 0 1px rgba(255,255,255,0), 0 16px 36px -14px rgba(0,0,0,0)";
+/** The live glyphs' still-forming colour on the dark capsule (liveGlyphs' default). */
+const GLYPH_GRAY = "#8A8A90";
+/** The agent card: the capsule's row height, under which the card's divider sits. */
+const ROW_H = 44;
+/** The card's title row: who the words go to, and whether it is a new conversation. */
+const TITLE_H = 34;
+
+/** #rrggbb → #rrggbb at t, per channel. */
+function mixHex(a: string, b: string, t: number): string {
+  const p = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, "0")).join("")}`;
+}
 
 export function OverlayApp() {
   const [payload, setPayload] = React.useState<OverlayPayload>(HIDDEN_PAYLOAD);
@@ -331,7 +359,7 @@ export function OverlayApp() {
   // Drive the dot engine and the per-state choreography.
   React.useEffect(() => {
     const engine = engineRef.current;
-    const motion: MotionState = state === "hidden" ? "idle" : state;
+    const motion: MotionState = state === "hidden" ? "idle" : state === "agent" ? "polishing" : state;
     // Before the state: entering listening with a selection lays the text out first.
     rewriteTextRef.current?.setState(state, rewriteExcerpt);
     engine?.setState(motion);
@@ -392,12 +420,69 @@ export function OverlayApp() {
   };
 
   const rw = shown.rewrite ?? null;
+  // A press that goes to the agent: caption and capsule merge into one Aluminium card.
+  const join = (shownState === "listening" || shownState === "polishing") && !!shown.agent_target;
   const label =
     shownState === "hidden"
       ? ""
       : shownState === "error" || shownState === "silent"
         ? shown.error ?? LABEL[shownState]
-        : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
+        : join
+          ? LABEL[shownState]
+          : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
+
+  const card = ALU_CARD;
+  // The title keeps its words while the card folds away after a flip back to dictation.
+  const titleRef = React.useRef({ name: "", continuing: false });
+  if (join) titleRef.current = { name: shown.agent_target!, continuing: !!shown.agent_continuing };
+  const title = titleRef.current;
+  // A flip to the agent that couldn't happen (none ready): the capsule shakes once.
+  const refusedRef = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => {
+    const r = refusalStep(refusedRef.current, payload.state, payload.flip_refused);
+    refusedRef.current = r.seen;
+    if (!r.shake) return;
+    capsuleRef.current?.animate(
+      [{ translate: "0" }, { translate: "-4px" }, { translate: "4px" }, { translate: "-2px" }, { translate: "0" }],
+      { duration: 260, easing: "ease-in-out" },
+    );
+  }, [payload.state, payload.flip_refused]);
+  const stackRef = React.useRef<HTMLDivElement>(null);
+  // Whether the caption is showing words (live glyphs toggle its "on" class).
+  const [captionOn, setCaptionOn] = React.useState(false);
+  React.useEffect(() => {
+    const c = captionRef.current;
+    if (!c) return;
+    const mo = new MutationObserver(() => setCaptionOn(c.classList.contains("on")));
+    mo.observe(c, { attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, []);
+  const inkRef = React.useRef(INK);
+  const glyphInkRef = React.useRef({ ink: INK, gray: GLYPH_GRAY });
+  React.useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const from = inkRef.current;
+    // The waveform's ink turns to the card's (and back) instead of switching.
+    const to = join ? card.wave : INK;
+    if (from === to) return;
+    // The words forming in the capsule follow too, or they vanish on the white card.
+    const glyphTo = join ? { ink: card.text, gray: card.muted } : { ink: INK, gray: GLYPH_GRAY };
+    const glyphFrom = glyphInkRef.current;
+    const start = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 320);
+      const e = 1 - Math.pow(1 - t, 3);
+      inkRef.current = mixHex(from, to, e);
+      engine.setColors({ ink: inkRef.current });
+      glyphInkRef.current = { ink: mixHex(glyphFrom.ink, glyphTo.ink, e), gray: mixHex(glyphFrom.gray, glyphTo.gray, e) };
+      glyphsRef.current?.setColors(glyphInkRef.current);
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [join, card.wave]);
   const library = config?.styles ?? [];
   const quick = quickStyles(library, config?.quick_count);
   React.useEffect(() => {
@@ -409,7 +494,8 @@ export function OverlayApp() {
     wheelHintLockedRef.current = true;
     setShowWheelHint(shouldShowWheelHint(config.wheel_style_hint_count ?? 0, quick.length));
   }, [state, config, quick.length]);
-  const styleShown = !!shown.style && !rw && (shownState === "listening" || shownState === "polishing");
+  // The style belongs to dictation: hidden while the press goes to the agent.
+  const styleShown = !!shown.style && !rw && !join && (shownState === "listening" || shownState === "polishing");
   const locked = !!shown.style_locked || shownState !== "listening";
   const canPick = !locked && quick.length > 0 && !rw;
   const styleName = shown.style ? shown.style_label ?? nameOf(library, shown.style) : "";
@@ -518,17 +604,205 @@ export function OverlayApp() {
   }, [offerShown, visible]);
   const lampOn = shownState === "listening" || shownState === "polishing";
 
+  const agentView = shownState === "agent" ? shown.agent ?? null : null;
+
+  // The agent window is larger than what it shows: tell the backend where the
+  // capsule, caption and panel are, so clicks anywhere else reach the app below.
+  const reserveRef = React.useRef<Reserve | null>(null);
+  const regionKeyRef = React.useRef("");
+  const regionRafRef = React.useRef(0);
+  const sendRegion = React.useCallback(() => {
+    regionRafRef.current = 0;
+    const p = payloadRef.current;
+    if (p.state === "hidden") {
+      regionKeyRef.current = "";
+      return;
+    }
+    if (!agentSized(p)) {
+      if (regionKeyRef.current !== "none") {
+        regionKeyRef.current = "none";
+        void setOverlayRegion(null);
+      }
+      return;
+    }
+    let l = Infinity;
+    let t = Infinity;
+    let r = -Infinity;
+    let b = -Infinity;
+    const add = (x: { left: number; top: number; right: number; bottom: number }) => {
+      l = Math.min(l, x.left);
+      t = Math.min(t, x.top);
+      r = Math.max(r, x.right);
+      b = Math.max(b, x.bottom);
+    };
+    const panel = document.querySelector("[data-ns-panel]");
+    // The stack holds the agent card's title, earlier line and caret above the caption.
+    for (const el of [stackRef.current, captionRef.current, capsuleRef.current, panel]) {
+      if (!el || !el.getClientRects().length) continue;
+      const rc = el.getBoundingClientRect();
+      if (rc.width > 0 && rc.height > 0) add(rc);
+    }
+    const res = reserveRef.current;
+    if (res) add({ left: res.l, top: res.t, right: res.r, bottom: res.b });
+    if (!Number.isFinite(l)) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = Math.max(0, Math.floor((l - REGION_PAD) / 4) * 4);
+    const y = Math.max(0, Math.floor((t - REGION_PAD) / 4) * 4);
+    const x2 = Math.min(vw, Math.ceil((r + REGION_PAD) / 4) * 4);
+    // Down to the window's foot: the drop shadows reach further below than REGION_PAD,
+    // and only the gap under the capsule is there.
+    const y2 = vh;
+    const key = [x, y, x2, y2, vw, vh].join();
+    if (key === regionKeyRef.current) return;
+    regionKeyRef.current = key;
+    void setOverlayRegion({ x, y, w: x2 - x, h: y2 - y, vw, vh });
+  }, []);
+  const scheduleRegion = React.useCallback(() => {
+    if (!regionRafRef.current) regionRafRef.current = requestAnimationFrame(sendRegion);
+  }, [sendRegion]);
+  React.useLayoutEffect(() => {
+    scheduleRegion();
+    // Again once enter motion has settled.
+    const id = window.setTimeout(scheduleRegion, 460);
+    return () => window.clearTimeout(id);
+  }, [payload, scheduleRegion]);
+  React.useEffect(() => {
+    const ro = new ResizeObserver(scheduleRegion);
+    for (const el of [stackRef.current, captionRef.current, capsuleRef.current]) if (el) ro.observe(el);
+    // The window was resized: the backend dropped the region, so send it again.
+    const onResize = () => {
+      regionKeyRef.current = "";
+      scheduleRegion();
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", onResize);
+      cancelAnimationFrame(regionRafRef.current);
+      regionRafRef.current = 0;
+    };
+  }, [scheduleRegion]);
+  const onReserve = React.useCallback(
+    (r: Reserve | null) => {
+      reserveRef.current = r;
+      scheduleRegion();
+    },
+    [scheduleRegion],
+  );
+
+  // Where the capsule and caption are while a spoken task is on its way, so the
+  // panel can grow out of the one and the spoken text can glide in from the other.
+  const handoffRef = React.useRef<{ capsule: DOMRect; caption: DOMRect | null; at: number } | null>(null);
+  React.useLayoutEffect(() => {
+    if (!agentSized(payload) || payload.state === "agent") return;
+    // The panel grows from the whole agent card.
+    const cap = (join ? stackRef : capsuleRef).current?.getBoundingClientRect();
+    const c = captionRef.current;
+    const cr = c && c.classList.contains("on") && c.getClientRects().length ? c.getBoundingClientRect() : null;
+    if (cap && cap.width > 0) {
+      handoffRef.current = { capsule: cap, caption: cr && cr.width > 8 && cr.height > 8 ? cr : null, at: performance.now() };
+    }
+  });
+  const takeHandoff = React.useCallback((): Handoff | null => {
+    const h = handoffRef.current;
+    handoffRef.current = null;
+    if (!h || performance.now() - h.at > 1500) return null;
+    // Copied before the caption is cleared: the copy is what glides into the panel.
+    const node = h.caption && captionRef.current ? (captionRef.current.cloneNode(true) as HTMLElement) : null;
+    return { capsule: h.capsule, caption: node ? h.caption : null, captionNode: node };
+  }, []);
+
   return (
     <div className="flex h-screen w-screen flex-col items-center justify-end gap-2.5 bg-transparent pb-10 select-none">
       <canvas ref={fxRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
+      {agentView ? (
+        <AgentPanel view={agentView} visible={visible} takeHandoff={takeHandoff} onReserve={onReserve} />
+      ) : null}
+      <div
+        ref={stackRef}
+        className={cn("relative flex flex-col items-center", agentView && "hidden")}
+        style={{
+          gap: join ? 0 : 10,
+          // The card leaves as one piece: title, words and capsule together.
+          opacity: join && !visible ? 0 : 1,
+          transform: join && !visible ? "translateY(14px) scale(.94)" : undefined,
+          transition: join
+            ? `gap .3s ${EASE}, opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)`
+            : `gap .3s ${EASE}`,
+        }}
+      >
+      {/* The agent card: one surface holds the words and the capsule, as a message to send. */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background: card.bg,
+              boxShadow: card.ring,
+              borderRadius: join ? 16 : 12,
+              opacity: join && visible ? 1 : 0,
+              transition: join
+                ? `opacity .12s ease-out, background-color .24s ${EASE}, box-shadow .3s ${EASE}, border-radius .3s ${EASE}`
+                : "opacity .2s ease-in, border-radius .3s",
+            }}
+          />
+          <span
+            aria-hidden
+            // Above the caption and the capsule (z-[1]): under them, the caption hid its middle.
+            className="pointer-events-none absolute inset-x-0 z-[2] h-px"
+            style={{ bottom: ROW_H, background: card.line, opacity: join && visible ? 1 : 0, transition: "opacity .2s, background-color .24s" }}
+          />
+          {/* The title row: the card is addressed to the agent, like the panel it becomes. */}
+          <div
+            aria-hidden
+            className="relative z-[1] flex items-end justify-center self-stretch overflow-hidden"
+            style={{
+              height: join ? TITLE_H : 0,
+              opacity: join && visible ? 1 : 0,
+              transition: join ? `height .34s ${EASE}, opacity .22s ease-out .06s` : `height .26s ${EASE}, opacity .12s`,
+            }}
+          >
+            <span className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap px-3.5 text-[12px] leading-none">
+              <ChatCircleDots size={14} weight="fill" style={{ color: card.accent }} />
+              <span className="font-medium" style={{ color: card.text, transition: "color .24s" }}>
+                {title.name}
+              </span>
+              <span style={{ color: card.muted, transition: "color .24s" }}>{cardTitle(title.continuing)}</span>
+            </span>
+          </div>
+          <div
+            aria-hidden
+            className="relative z-[1] self-stretch overflow-hidden"
+            style={{
+              height: join && shown.agent_earlier ? 24 : 0,
+              opacity: join && visible && shown.agent_earlier ? 1 : 0,
+              transition: `height .32s ${EASE}, opacity .2s`,
+            }}
+          >
+            <div
+              className="mx-auto max-w-[392px] truncate px-3.5 pt-1 text-center text-[12px] leading-5"
+              style={{ color: card.faint, transition: "color .24s" }}
+            >
+              {shown.agent_earlier}
+            </div>
+          </div>
+          <div
+            aria-hidden
+            className="relative z-[1] flex items-center justify-center self-stretch overflow-hidden px-3.5"
+            style={{ height: join && !captionOn ? 40 : 0, transition: `height .28s ${EASE}` }}
+          >
+            <span className="block h-4 w-[2px] rounded-full" style={{ background: card.accent, animation: "ns-blink 1.06s steps(1) infinite" }} />
+          </div>
       <div
         ref={captionRef}
         aria-hidden
-        className="ns-caption pointer-events-none relative shrink-0 overflow-hidden rounded-xl"
+        className={cn("ns-caption pointer-events-none relative z-[1] shrink-0 overflow-hidden rounded-xl", agentView && "hidden")}
         style={{
-          background: "#111113",
-          color: INK,
-          boxShadow: "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)",
+          background: join ? card.bg : "#111113",
+          color: join ? card.text : INK,
+          // Inside the card the caption keeps its fill (no frame shows through) and drops its ring.
+          boxShadow: join ? RING_NONE : RING,
+          transitionProperty: "opacity, transform, width, height, box-shadow, background-color, color",
         }}
       >
         <div className="absolute inset-x-3.5 inset-y-2.5 overflow-hidden">
@@ -553,17 +827,21 @@ export function OverlayApp() {
         }}
         onWheel={handleWheel}
         className={cn(
-          "flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]",
-          !visible && "pointer-events-none"
+          "relative z-[1] flex h-11 max-w-[calc(100vw-24px)] items-center rounded-xl px-3.5 text-[12.5px]",
+          !visible && "pointer-events-none",
+          agentView && "hidden"
         )}
         style={{
-          background: "#111113",
-          color: INK,
-          boxShadow: "0 0 0 1px rgba(255,255,255,.08), 0 16px 36px -14px rgba(0,0,0,.75)",
+          background: join ? card.bg : "#111113",
+          color: join ? card.text : INK,
+          boxShadow: join ? RING_NONE : RING,
+          // In the card, its corners follow the card's.
+          borderRadius: join ? 16 : undefined,
           opacity: visible ? 1 : 0,
-          transform: visible ? "translateY(0) scale(1)" : "translateY(14px) scale(.94)",
+          // In the card, the card moves (see the stack above).
+          transform: visible || join ? "translateY(0) scale(1)" : "translateY(14px) scale(.94)",
           transition: visible
-            ? "opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1)"
+            ? `opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1), box-shadow .32s ${EASE}, background-color .24s ${EASE}, color .24s, border-radius .3s ${EASE}`
             : "opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)",
         }}
       >
@@ -662,7 +940,7 @@ export function OverlayApp() {
                   ? `polishing-${elapsedText.length}`
                   : shownState
           }
-          className="font-mono text-[12px] leading-none text-[#8A8A90]"
+          className={cn("font-mono text-[12px] leading-none transition-colors", join ? "text-[#6E737D]" : "text-[#8A8A90]")}
         >
           {shownState === "listening" ? (
             <Odometer text={timerText} />
@@ -797,7 +1075,10 @@ export function OverlayApp() {
               void cancelDictation();
             }}
             aria-label="取消 (Esc)"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#6E6E74] transition-colors hover:bg-[#222226] hover:text-[#F2F2F0]"
+            className={cn(
+              "inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors",
+              join ? "text-[#8B909A] hover:bg-[#F1F2F4] hover:text-[#141517]" : "text-[#6E6E74] hover:bg-[#222226] hover:text-[#F2F2F0]"
+            )}
           >
             <X size={13} />
           </button>
@@ -834,6 +1115,7 @@ export function OverlayApp() {
             <X size={14} />
           </button>
         </Slot>
+      </div>
       </div>
     </div>
   );

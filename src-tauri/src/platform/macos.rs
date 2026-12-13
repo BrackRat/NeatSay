@@ -29,6 +29,7 @@ impl HotkeyControl for MacHotkeyController {
     fn set_active(&self, _active: bool) {}
     fn set_style_keys_enabled(&self, _enabled: bool) {}
     fn set_listening(&self, _listening: bool) {}
+    fn set_flip_enabled(&self, _enabled: bool) {}
 }
 
 impl Hotkeys for MacOs {
@@ -47,6 +48,9 @@ impl Hotkeys for MacOs {
 impl TextInput for MacOs {
     fn paste_text_preserving_clipboard(_text: &str) -> Result<String, String> {
         Err(UNSUPPORTED.to_string())
+    }
+    fn right_shift_down() -> bool {
+        false
     }
 }
 
@@ -81,6 +85,8 @@ impl Windowing for MacOs {
     fn hide_overlay_window(window: &WebviewWindow) {
         let _ = window.hide();
     }
+
+    fn set_overlay_region(_window: &WebviewWindow, _region: Option<(i32, i32, i32, i32)>) {}
 }
 
 impl Autostart for MacOs {
@@ -124,6 +130,10 @@ impl System for MacOs {
             .map(|_| ())
             .map_err(|e| format!("无法打开浏览器: {e}"))
     }
+
+    fn reveal_path(_path: &Path) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
 }
 
 impl SelfUpdate for MacOs {
@@ -138,4 +148,43 @@ impl SelfUpdate for MacOs {
     fn discard_backup(_current_exe: &Path) {}
 
     fn record_installed_version(_version: &str, _current_exe: &Path) {}
+}
+
+// Agents are not started on macOS yet: nothing is found, nothing is spawned.
+impl super::AgentHost for MacOs {
+    fn fresh_path() -> std::ffi::OsString {
+        std::env::var_os("PATH").unwrap_or_default()
+    }
+
+    fn extra_bin_dirs() -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    fn prepare_child(_cmd: &mut tokio::process::Command) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+
+    fn adopt_child(_child: &tokio::process::Child) -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+}
+
+// The scene is never known: every press is treated as being in a text field.
+impl super::Pointer for MacOs {
+    fn cursor_pos() -> Option<(i32, i32)> {
+        None
+    }
+    fn capture_monitor_at(_x: i32, _y: i32) -> Option<super::ScreenShot> {
+        None
+    }
+    fn show_trail(_layer: super::TrailLayer) {}
+    fn hide_trail() {}
+}
+
+impl super::Scene for MacOs {
+    fn read_scene() -> super::SceneInfo {
+        super::SceneInfo::default()
+    }
+
+    fn warm_up() {}
 }

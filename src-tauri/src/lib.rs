@@ -1,3 +1,4 @@
+mod agents;
 mod app_icons;
 mod audio;
 mod models;
@@ -149,6 +150,10 @@ pub fn run() {
                 overlay_gen: AtomicU64::new(0),
                 overlay_acked_gen: AtomicU64::new(0),
                 overlay_payload: std::sync::Mutex::new(OverlayPayload::default()),
+                window_flip_armed: AtomicBool::new(false),
+                rehearsal_source: std::sync::Mutex::new(None),
+                press_in_guide: AtomicBool::new(false),
+                press_can_flip: AtomicBool::new(false),
                 last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
                 dictation: std::sync::Mutex::new(DictationStyle::default()),
                 last_dictation: std::sync::Mutex::new(None),
@@ -157,9 +162,32 @@ pub fn run() {
                 overlay_hover: AtomicBool::new(false),
                 overlay_hover_left_at: AtomicU64::new(0),
                 icons: app_icons::IconCache::new(icons_dir),
+                agents: std::sync::Mutex::new(Vec::new()),
+                agent: crate::agents::runtime::AgentRuntime::new(),
+                agent_job: std::sync::Mutex::new(None),
+                agent_panel: AtomicBool::new(false),
+                agent_view: std::sync::Mutex::new(None),
+                last_agent_job: std::sync::Mutex::new(None),
+                press_scene: std::sync::Mutex::new(None),
+                flip_refused: std::sync::atomic::AtomicU32::new(0),
+                rehearsal: std::sync::Mutex::new(None),
+                rehearsal_press: std::sync::Mutex::new(None),
             });
 
             app.manage(shared.clone());
+            {
+                // Agents are detected in the background, never at the press.
+                let (app_a, state_a) = (app.handle().clone(), shared.clone());
+                tauri::async_runtime::spawn(async move {
+                    crate::commands::agents::refresh_agents(&app_a, &state_a).await;
+                    let _ = tauri::async_runtime::spawn_blocking(platform::warm_up_scene).await;
+                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+                    loop {
+                        tick.tick().await;
+                        state_a.agent.reap_idle(crate::agents::runtime::now_ms());
+                    }
+                });
+            }
             // Windows are `create: false` in tauri.conf.json and built only now: Tauri
             // builds config windows before this closure runs, and a page that invokes a
             // command before `SharedState` is managed gets "state not managed" and never
@@ -168,6 +196,10 @@ pub fn run() {
                 WebviewWindowBuilder::from_config(app.handle(), &window_config)?.build()?;
             }
             updater::runtime::spawn_update_loop(app.handle().clone());
+            // Screenshots handed to agents last only for their session; none survive a restart.
+            std::thread::spawn(|| {
+                let _ = std::fs::remove_dir_all(crate::agents::attention::root());
+            });
 
             // Tray setup
             let open_item = MenuItem::with_id(app, "open", "打开 NeatSay", true, None::<&str>)?;
@@ -317,6 +349,18 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::agents::list_agents,
+            commands::agents::prepare_agent_adapter,
+            commands::agents::remove_agent_adapter,
+            commands::agents::clear_agent_adapters,
+            commands::agents::agent_adapters_size,
+            commands::agents::agent_answer_permission,
+            commands::agents::agent_cancel,
+            commands::agents::agent_close,
+            commands::rehearsal::set_rehearsal,
+            commands::rehearsal::rehearsal_show,
+            commands::rehearsal::rehearsal_close,
+            commands::misc::reveal_file,
             commands::config::get_bootstrap_state,
             commands::config::list_microphones,
             commands::config::save_config,
@@ -341,6 +385,7 @@ pub fn run() {
             commands::dictation::select_dictation_style,
             commands::dictation::list_recent_apps,
             commands::overlay::set_overlay_hover,
+            commands::overlay::set_overlay_region,
             commands::dictation::get_app_icons,
             commands::dictation::remember_app_style,
             commands::dictation::start_manual_dictation,
