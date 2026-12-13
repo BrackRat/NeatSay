@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from "@/components/ui/menu";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import {
   filterIndexedHistory,
@@ -518,23 +519,16 @@ export function HistoryView({
 
         {history.length > 0 ? (
           <div className="mt-2.5 flex items-center justify-between gap-2">
-            <div className="inline-flex gap-0.5 rounded-md bg-mod-2 p-0.5">
-              {filterTabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilter(tab.id)}
-                  className={cn(
-                    "cursor-default rounded-[5px] px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                    filter === tab.id
-                      ? "bg-mod text-ink shadow-[inset_0_0_0_1px_var(--line-2)]"
-                      : "text-ink-3 hover:text-ink"
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              aria-label="历史筛选"
+              size="sm"
+              value={filter}
+              onChange={setFilter}
+              options={filterTabs.map((tab) => ({
+                value: tab.id,
+                label: tab.label,
+              }))}
+            />
             <span className="font-mono text-[11px] text-ink-3">
               {isFiltered ? `${filtered.length} / ${history.length}` : `${history.length} 条`}
             </span>

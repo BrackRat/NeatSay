@@ -106,12 +106,12 @@ export function ModelPicker({
 
       <BasePopover.Root
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) setQuery("");
+        onOpenChange={setOpen}
+        onOpenChangeComplete={(isOpen) => {
+          if (!isOpen) setQuery("");
         }}
       >
-        <BasePopover.Trigger className="flex h-9 w-full cursor-default items-center justify-between gap-2 rounded-lg border border-line-2/85 bg-mod px-3 text-left text-xs text-ink shadow-[0_1px_2px_rgba(0,0,0,0.04),inset_0_1px_0_rgba(255,255,255,0.4)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.03)] transition-colors hover:bg-mod-2 focus-visible:border-acc/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acc/20">
+        <BasePopover.Trigger className="group flex h-9 w-full cursor-default items-center justify-between gap-2 rounded-lg border border-line-2/85 bg-mod px-3 text-left text-xs text-ink select-none shadow-[0_1px_2px_rgba(20,21,23,0.04),inset_0_1px_0_rgba(255,255,255,0.65)] hover:border-line-2 hover:bg-mod-2/55 data-[popup-open]:border-line-2 data-[popup-open]:bg-mod-2/70 data-[popup-open]:shadow-[inset_0_1px_2px_rgba(20,21,23,0.05)] dark:border-line-2/70 dark:bg-mod-2/60 dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] dark:hover:border-line-2 dark:hover:bg-mod-2 dark:data-[popup-open]:border-line-2 dark:data-[popup-open]:bg-bg/80 dark:data-[popup-open]:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] transition-[background-color,border-color,box-shadow,scale] duration-150 active:scale-[0.99] motion-reduce:active:scale-100 focus-visible:border-acc/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acc/25">
           <span
             className={cn(
               "truncate font-mono",
@@ -125,7 +125,7 @@ export function ModelPicker({
 
         <BasePopover.Portal>
           <BasePopover.Positioner sideOffset={6} align="start" className="z-50">
-            <BasePopover.Popup className="w-[var(--anchor-width)] min-w-[270px] rounded-xl border border-line-2/80 bg-mod p-2 text-ink shadow-[0_12px_32px_-8px_rgba(0,0,0,0.2),0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_16px_40px_-10px_rgba(0,0,0,0.65)] outline-none transition-[opacity,transform] duration-150 ease-out data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+            <BasePopover.Popup className="ns-popup w-[var(--anchor-width)] min-w-[270px] rounded-xl border border-line/90 bg-mod/95 p-2 text-ink backdrop-blur-xl shadow-[0_10px_28px_-6px_rgba(20,21,23,0.14),0_2px_6px_-1px_rgba(20,21,23,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-line-2/75 dark:bg-[#1C1C20]/95 dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.72),0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)] outline-none">
               <div className="relative">
                 <MagnifyingGlass
                   size={13}
