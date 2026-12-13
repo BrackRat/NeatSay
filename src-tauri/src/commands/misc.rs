@@ -47,6 +47,27 @@ pub fn copy_text(text: String) -> Result<(), String> {
     cb.set_text(text).map_err(|e| format!("复制失败: {e}"))
 }
 
+/// Reveals the main window once after the frontend finishes its first painted frame.
+#[tauri::command]
+pub fn reveal_main_window(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, std::sync::Arc<crate::state::SharedState>>,
+) {
+    if state
+        .pending_initial_show
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        let _ = window.show();
+        let _ = window.set_focus();
+        // Pre-warm the overlay webview after the main window is already visible.
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let _ = crate::overlay::ensure_overlay_window(&app);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

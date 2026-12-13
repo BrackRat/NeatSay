@@ -7,13 +7,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Fonts: HarmonyOS Sans (SC) for every word, JetBrains Mono for readouts. */
-@font-face { font-family: "NS Sans"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans SC"), local("HarmonyOS_Sans_SC_Regular"), url("../assets/fonts/HarmonyOS_Sans_SC_Regular.ttf") format("truetype"); }
-@font-face { font-family: "NS Sans"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans SC Medium"), local("HarmonyOS_Sans_SC_Medium"), url("../assets/fonts/HarmonyOS_Sans_SC_Medium.ttf") format("truetype"); }
-@font-face { font-family: "NS Sans"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans SC Bold"), local("HarmonyOS_Sans_SC_Bold"), url("../assets/fonts/HarmonyOS_Sans_SC_Bold.ttf") format("truetype"); }
-@font-face { font-family: "NS Latin"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans"), local("HarmonyOS_Sans_Regular"), url("../assets/fonts/HarmonyOS_Sans_Regular.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
-@font-face { font-family: "NS Latin"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans Medium"), local("HarmonyOS_Sans_Medium"), url("../assets/fonts/HarmonyOS_Sans_Medium.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
-@font-face { font-family: "NS Latin"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans Bold"), local("HarmonyOS_Sans_Bold"), url("../assets/fonts/HarmonyOS_Sans_Bold.ttf") format("truetype"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
-@font-face { font-family: "NS Mono"; font-weight: 100 800; font-display: swap; src: url("../assets/fonts/JetBrainsMono-Variable.ttf") format("truetype"); }
+@font-face { font-family: "NS Sans"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans SC"), local("HarmonyOS_Sans_SC_Regular"), url("../assets/fonts/HarmonyOS_Sans_SC_Regular_Installer.woff2") format("woff2"); }
+@font-face { font-family: "NS Sans"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans SC Medium"), local("HarmonyOS_Sans_SC_Medium"), url("../assets/fonts/HarmonyOS_Sans_SC_Medium_Installer.woff2") format("woff2"); }
+@font-face { font-family: "NS Sans"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans SC Bold"), local("HarmonyOS_Sans_SC_Bold"), url("../assets/fonts/HarmonyOS_Sans_SC_Bold_Installer.woff2") format("woff2"); }
+@font-face { font-family: "NS Latin"; font-weight: 400; font-display: swap; src: local("HarmonyOS Sans"), local("HarmonyOS_Sans_Regular"), url("../assets/fonts/HarmonyOS_Sans_Regular.woff2") format("woff2"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Latin"; font-weight: 500; font-display: swap; src: local("HarmonyOS Sans Medium"), local("HarmonyOS_Sans_Medium"), url("../assets/fonts/HarmonyOS_Sans_Medium.woff2") format("woff2"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Latin"; font-weight: 600 700; font-display: swap; src: local("HarmonyOS Sans Bold"), local("HarmonyOS_Sans_Bold"), url("../assets/fonts/HarmonyOS_Sans_Bold.woff2") format("woff2"); unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "NS Mono"; font-weight: 100 800; font-display: swap; src: url("../assets/fonts/JetBrainsMono-Variable.woff2") format("woff2"); }
 
 @theme inline {
   --color-bg: var(--bg);

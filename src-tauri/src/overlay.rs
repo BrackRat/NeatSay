@@ -8,7 +8,38 @@ use crate::style_select::{AppIdentity, DictationStyle};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+
+/// Creates and configures the `"overlay"` WebView2 window on first use so it
+/// does not block main-window startup.
+pub(crate) fn ensure_overlay_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(win) = app.get_webview_window("overlay") {
+        return Some(win);
+    }
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "overlay")?
+        .clone();
+    let win = match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
+        Ok(w) => w,
+        Err(_) => return app.get_webview_window("overlay"),
+    };
+    crate::platform::prepare_webview_window(&win);
+    let _ = win.set_focusable(false);
+    let _ = win.set_ignore_cursor_events(false);
+    let win_clone = win.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = win_clone.hide();
+        }
+    });
+    hide_overlay_window(&win);
+    Some(win)
+}
 
 /// After the pointer leaves the "remember" capsule, it stays this long before hiding.
 pub(crate) const DONE_HOVER_GRACE_MS: u64 = 1200;
@@ -169,7 +200,7 @@ pub(crate) fn show_overlay(
         *guard = payload.clone();
         size
     };
-    if let Some(overlay) = app.get_webview_window("overlay") {
+    if let Some(overlay) = ensure_overlay_window(app) {
         let _ = overlay.emit(crate::events::OVERLAY_STATE, &payload);
         let overlay_for_main = overlay.clone();
         let state_for_main = state.clone();
