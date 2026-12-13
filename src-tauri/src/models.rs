@@ -531,6 +531,10 @@ pub struct OverlayPayload {
     /// While listening: the agent this press will hand the task to.
     #[serde(default)]
     pub agent_target: Option<String>,
+    /// Right Shift can flip this press to the agent: it is drawn in the agent window
+    /// from the start, so a flip never resizes the window.
+    #[serde(default)]
+    pub agent_window: bool,
     /// With `agent_target`: the task continues a conversation (its session is reused).
     #[serde(default)]
     pub agent_continuing: bool,
@@ -679,6 +683,7 @@ impl Default for OverlayPayload {
             app_icon: None,
             rewrite: None,
             agent_target: None,
+            agent_window: false,
             agent_continuing: false,
             agent_earlier: None,
             flip_refused: 0,

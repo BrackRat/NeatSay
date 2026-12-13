@@ -188,6 +188,8 @@ export interface OverlayPayload {
   rewrite?: RewriteInfo | null;
   /** While listening or polishing: the agent this press hands the task to. */
   agent_target?: string | null;
+  /** Drawn in the agent window: the press can flip, or the overlay was already in it. */
+  agent_window?: boolean;
   /** With agent_target: the task continues a conversation. */
   agent_continuing?: boolean;
   /** With agent_target: the instruction of the turn it follows. */

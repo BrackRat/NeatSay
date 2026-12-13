@@ -1,28 +1,35 @@
 import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check } from "@phosphor-icons/react";
-import { Button } from "@/components/ui/button";
+import { ArrowRight, CaretRight, Check } from "@phosphor-icons/react";
+import { HotkeyPicker } from "@/components/HotkeyPicker";
+import { TriggerModeSwitch } from "@/components/TriggerModeSwitch";
 import { ChatStage, type Bubble } from "@/components/onboarding/playground/ChatStage";
-import { DESK_START, DesktopStage, type DeskState } from "@/components/onboarding/playground/DesktopStage";
+import { FILES_START, FilesStage, type FilesState } from "@/components/onboarding/playground/FilesStage";
 import { PlantStage } from "@/components/onboarding/playground/PlantStage";
+import { ALU_CARD } from "@/lib/agentCard";
 import {
   afterHeard,
-  BEAT3_REPLY,
+  rewriteReady,
+  AGENT_REPLY,
+  beatId,
   EXAMPLES,
   frames,
+  FRIEND_ASK,
+  FRIEND_FIRST,
+  FRIEND_TOM,
   matchExample,
   NEXT_BEAT_MS,
   PANEL_CLOSE_MS,
   pickPlant,
+  SAY,
   scriptFor,
+  STAGES,
   type Beat,
+  type Stage,
 } from "@/lib/rehearsal";
 import { listenEvent, rehearsalClose, rehearsalShow, setRehearsal } from "@/lib/tauri";
 import type { AppConfig, RehearsalHeard } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const FRIEND_FIRST = "周六爬山还去吗？几点出发？";
-const FRIEND_ASK = "太好了！那天会下雨吗？要带外套吗？";
 
 /** Listens to a backend event; a listener that resolves after cleanup is removed at once. */
 function useBackendEvent<T>(event: string, handler: (payload: T) => void) {
@@ -46,7 +53,7 @@ function Key({ live, children }: { live?: boolean; children: React.ReactNode }) 
   return (
     <span
       className={cn(
-        "inline-flex h-6 items-center rounded-md border border-b-2 px-[7px] font-mono text-xs font-semibold transition-colors",
+        "mx-1 inline-flex h-6 items-center rounded-md border border-b-2 px-[7px] align-middle font-mono text-xs font-semibold transition-colors",
         live ? "border-acc bg-acc text-white" : "border-border bg-card text-foreground"
       )}
     >
@@ -59,47 +66,159 @@ function Say({ children }: { children: React.ReactNode }) {
   return <span className="text-acc">「{children}」</span>;
 }
 
+/** A task as numbered steps: done ones are ticked, the current one is lit. */
+function Steps({ steps, active }: { steps: React.ReactNode[]; active: number[] }) {
+  const first = Math.min(...active);
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1.5">
+      {steps.map((step, i) => {
+        const done = i < first;
+        const on = active.includes(i);
+        return (
+          <React.Fragment key={i}>
+            {i > 0 ? <CaretRight size={11} className="mx-0.5 text-muted-foreground/60" /> : null}
+            <span
+              className={cn(
+                "flex items-center gap-1.5 rounded-lg px-2 py-1 transition-colors duration-200",
+                on ? "bg-acc/10 text-foreground" : done ? "text-muted-foreground" : "text-muted-foreground/80"
+              )}
+            >
+              <span
+                className={cn(
+                  "grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full text-[10.5px] font-semibold transition-colors",
+                  on ? "bg-acc text-white" : done ? "bg-acc/15 text-acc" : "border border-border text-muted-foreground"
+                )}
+              >
+                {done ? <Check size={10} weight="bold" /> : i + 1}
+              </span>
+              <span className="flex items-center whitespace-nowrap">{step}</span>
+            </span>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The dictation capsule in miniature: black. */
+function CapsuleGlyph() {
+  return (
+    <span className="inline-flex h-[18px] w-[34px] shrink-0 items-center justify-center gap-[3px] rounded-full bg-[#141517] shadow-[0_2px_6px_-2px_rgba(0,0,0,.5)]">
+      {[0, 1, 2].map((i) => (
+        <span key={i} className="h-[3px] w-[3px] rounded-full bg-white/85" />
+      ))}
+    </span>
+  );
+}
+
+/** The agent card in miniature: white. */
+function CardGlyph() {
+  return (
+    <span
+      className="inline-flex h-[20px] w-[28px] shrink-0 flex-col justify-center gap-[3px] rounded-[5px] px-[5px]"
+      style={{ background: ALU_CARD.bg, boxShadow: ALU_CARD.ring }}
+    >
+      <span className="h-[2px] w-3/4 rounded-full bg-[#141517]/70" />
+      <span className="h-[2px] w-1/2 rounded-full bg-[#141517]/30" />
+    </span>
+  );
+}
+
+const MODE_GLYPH: Record<"dictate" | "flip" | "agent", React.ReactNode> = {
+  dictate: <CapsuleGlyph />,
+  flip: (
+    <span className="flex items-center gap-1.5">
+      <CapsuleGlyph />
+      <ArrowRight size={12} className="text-muted-foreground" />
+      <CardGlyph />
+    </span>
+  ),
+  agent: <CardGlyph />,
+};
+
 /**
- * The onboarding playground: three staged beats the user acts in with the real hotkey.
- * Presses are rehearsals (see `dictation/rehearsal.rs`); the agent's work is scripted.
+ * The onboarding playground, acted with the real hotkey. The chat teaches dictation,
+ * rewriting a selection and handing a question to the agent (black capsule, then white
+ * card); then pointing at a plant, then work in a file window. Presses are rehearsals
+ * (see `dictation/rehearsal.rs`): nothing is pasted, and the agent's work is scripted.
  */
-export function PlaygroundStep({ config, onFinish }: { config: AppConfig; onFinish: () => void }) {
-  const [beat, setBeat] = React.useState<Beat>({ beat: 1, phase: 0, done: [] });
-  const [ended, setEnded] = React.useState(false);
+export function PlaygroundStep({
+  config,
+  onSaveConfig,
+  onFinish,
+}: {
+  config: AppConfig;
+  onSaveConfig: (next: AppConfig) => Promise<void>;
+  onFinish: () => void;
+}) {
+  const [beat, setBeat] = React.useState<Beat>({ stage: "chat", phase: 0, done: [] });
+  const [leaving, setLeaving] = React.useState(false);
   const [recording, setRecording] = React.useState(false);
   const [demo, setDemo] = React.useState(false);
   const [demoKey, setDemoKey] = React.useState(false);
   const [check, setCheck] = React.useState(false);
-  const [desk, setDesk] = React.useState<DeskState>(DESK_START);
+  const [files, setFiles] = React.useState<FilesState>(FILES_START);
   const [picked, setPicked] = React.useState<number | null>(null);
   const [bubbles, setBubbles] = React.useState<Bubble[]>([{ me: false, text: FRIEND_FIRST }]);
   const [box, setBox] = React.useState("");
-  const [agentName, setAgentName] = React.useState("Agent");
+  const [highlight, setHighlight] = React.useState(false);
+  const [source, setSource] = React.useState<string | null>(null);
+  const [editingHotkey, setEditingHotkey] = React.useState(false);
+  /** The press being recorded has been flipped to the agent. */
+  const [flipped, setFlipped] = React.useState(false);
+  /** Bumped to show how to select the reply (the rewrite step). */
+  const [selectDemo, setSelectDemo] = React.useState(0);
+  const replaySelect = () => setSelectDemo((n) => n + 1);
 
   const beatRef = React.useRef(beat);
   beatRef.current = beat;
-  const endedRef = React.useRef(ended);
-  endedRef.current = ended;
+  const leavingRef = React.useRef(leaving);
+  leavingRef.current = leaving;
   const demoRef = React.useRef(demo);
   demoRef.current = demo;
+  const boxText = React.useRef(box);
+  boxText.current = box;
+  const boxRef = React.useRef<HTMLTextAreaElement | null>(null);
+  /** The box's selection now, and as it was when the press started. */
+  const selection = React.useRef<[number, number]>([0, 0]);
+  const pressSelection = React.useRef<[number, number] | null>(null);
   const dwell = React.useRef([0, 0, 0]);
   const timers = React.useRef<number[]>([]);
 
   const clearTimers = () => {
+    endRun(false);
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
   };
   const later = (ms: number, fn: () => void) => {
     timers.current.push(window.setTimeout(fn, ms));
   };
+  /** The scripted run playing, if any: its frames, and how to finish it at once. */
+  const run = React.useRef<{ timers: number[]; finish: () => void } | null>(null);
+  /** A new press ends the run playing: its result lands now and its panel closes. */
+  const endRun = (finish: boolean) => {
+    const r = run.current;
+    if (!r) return;
+    run.current = null;
+    r.timers.forEach((t) => window.clearTimeout(t));
+    if (finish) r.finish();
+    void rehearsalClose();
+  };
+
+  const id = beatId(beat);
+  const rewriting = beat.stage === "chat" && beat.phase === 1;
+  const sentSource = rewriting ? source : null;
 
   // The backend routes presses for the beat showing; nothing once the playground is left.
   React.useEffect(() => {
-    void setRehearsal(ended ? null : beat.beat);
-  }, [ended, beat.beat]);
+    void setRehearsal(leaving ? null : id, sentSource);
+  }, [leaving, id, sentSource]);
 
+  const live = React.useRef({ id, sentSource });
+  live.current = { id, sentSource };
   React.useEffect(() => {
-    const onVisibility = () => void setRehearsal(document.hidden || endedRef.current ? null : beatRef.current.beat);
+    const onVisibility = () =>
+      void setRehearsal(document.hidden || leavingRef.current ? null : live.current.id, live.current.sentSource);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
@@ -109,137 +228,216 @@ export function PlaygroundStep({ config, onFinish }: { config: AppConfig; onFini
     };
   }, []);
 
+  // In the chat the reply box keeps focus, as a real chat app's would.
+  React.useEffect(() => {
+    if (beat.stage !== "chat") return;
+    boxRef.current?.focus();
+    const refocus = () => boxRef.current?.focus();
+    window.addEventListener("focus", refocus);
+    return () => window.removeEventListener("focus", refocus);
+  }, [beat.stage]);
+
   useBackendEvent<boolean>("recording-state", (on) => {
     setRecording(on);
-    if (on) dwell.current = [0, 0, 0];
+    if (!on) return;
+    endRun(true);
+    setFlipped(false);
+    dwell.current = [0, 0, 0];
+    const [s, e] = selection.current;
+    pressSelection.current = rewriting && boxText.current.slice(s, e).trim() ? [s, e] : null;
   });
 
-  const enter = (b: 1 | 2 | 3) => {
+  const finish = () => {
+    clearTimers();
+    void rehearsalClose();
+    setLeaving(true);
+    onFinish();
+  };
+
+  const enter = (stage: Stage) => {
     clearTimers();
     void rehearsalClose();
     setCheck(false);
     setPicked(null);
-    setBeat({ beat: b, phase: 0, done: [] });
-    setDemo(b === 2);
+    setBeat({ stage, phase: 0, done: [] });
+    setDemo(stage === "plant");
   };
 
   const advance = () => {
-    const b = beatRef.current.beat;
-    if (b < 3) {
-      enter((b + 1) as 2 | 3);
-    } else {
-      clearTimers();
-      void rehearsalClose();
-      setEnded(true);
-    }
+    const next = STAGES[STAGES.indexOf(beatRef.current.stage) + 1];
+    if (next) enter(next);
+    else finish();
+  };
+
+  const onSelection = (start: number, end: number) => {
+    selection.current = [start, end];
+    const text = boxText.current.slice(start, end);
+    setSource(text.trim() ? text : null);
+  };
+
+  const insertAtCursor = (text: string) => {
+    const [s, e] = selection.current;
+    const cur = boxText.current;
+    const at = s === e && e <= cur.length ? e : cur.length;
+    const next = cur.slice(0, at) + text + cur.slice(at);
+    setBox(next);
+    selection.current = [at + text.length, at + text.length];
+    setSource(null);
   };
 
   /** What the agent's steps do to the scene. */
-  const applyStage = (b: 1 | 2 | 3, example: number, step: number) => {
-    if (b === 1 && example === 0) setDesk((d) => ({ ...d, folder: d.folder || step >= 1, moved: d.moved || step >= 2 }));
-    if (b === 1 && example === 1 && step >= 0) setDesk((d) => ({ ...d, weekly: true }));
-    if (b === 1 && example === 2 && step >= 1) setDesk((d) => ({ ...d, mail: true }));
-    if (b === 3 && step >= 1) setBox(BEAT3_REPLY);
+  const applyStage = (stage: Stage, example: number, step: number) => {
+    if (stage === "chat" && step >= 1) setBox(AGENT_REPLY);
+    if (stage !== "files") return;
+    if (example === 0 && step >= 1) setFiles((f) => ({ ...f, converted: true, selected: f.moved ? f.selected : "shots" }));
+    if (example === 1 && step >= 2) setFiles((f) => ({ ...f, long: true, selected: "long" }));
+    if (example === 2 && step >= 1) setFiles((f) => ({ ...f, folder: true, moved: f.moved || step >= 2, selected: "folder" }));
   };
 
   const onHeard = (h: RehearsalHeard) => {
     const b = beatRef.current;
-    if (endedRef.current || h.beat !== b.beat) return;
-    if (b.beat === 2 && demoRef.current) return;
-    setAgentName(h.agent_name);
-    const example = b.beat === 1 ? matchExample(h.text) : -1;
-    const r = afterHeard(b, h, example);
+    if (leavingRef.current || h.beat !== beatId(b)) return;
+    if (b.stage === "plant" && demoRef.current) return;
+    const example = b.stage === "files" ? matchExample(h.text) : -1;
+    const range = pressSelection.current;
+    const canRewrite = rewriteReady(config);
+    const r = afterHeard(b, h, { example, rewrote: range !== null, canRewrite });
 
-    if (b.beat === 3 && !r.run) {
-      if (b.phase === 0) {
-        // 3a: a reply worth dictating; then a question the user can't answer.
-        setBox(h.text);
-        later(500, () => {
-          setBubbles((x) => [...x, { me: true, text: h.text }]);
+    if (b.stage === "chat" && !r.run) {
+      if (b.phase === 0 && !canRewrite) {
+        // No text model to rewrite with: the reply is sent as it is, then the question.
+        insertAtCursor(h.text);
+        later(1100, () => {
+          setBubbles((x) => [...x, { me: true, text: boxText.current }]);
           setBox("");
+          selection.current = [0, 0];
         });
-        later(1300, () => {
+        later(2000, () => {
           setBubbles((x) => [...x, { me: false, text: FRIEND_ASK }]);
           setBeat(r.next);
         });
+      } else if (b.phase === 0) {
+        // The dictated reply lands in the box; then a reason to rewrite it.
+        insertAtCursor(h.text);
+        later(900, () => {
+          setBubbles((x) => [...x, { me: false, text: FRIEND_TOM }]);
+          setBeat(r.next);
+        });
+        // Then the move itself: the reply gets selected, as the user will do.
+        later(2000, replaySelect);
+      } else if (b.phase === 1 && range) {
+        const [s, e] = range;
+        const cur = boxText.current;
+        const next = cur.slice(0, s) + h.text + cur.slice(e);
+        setBox(next);
+        selection.current = [s + h.text.length, s + h.text.length];
+        setSource(null);
+        setHighlight(true);
+        later(900, () => setHighlight(false));
+        // Sent, then a question the user can't answer from memory.
+        later(1400, () => {
+          setBubbles((x) => [...x, { me: true, text: next }]);
+          setBox("");
+          selection.current = [0, 0];
+        });
+        later(2300, () => {
+          setBubbles((x) => [...x, { me: false, text: FRIEND_ASK }]);
+          setBeat(r.next);
+        });
+      } else if (b.phase === 1) {
+        // Said without a selection: nothing to rewrite, so show the selecting again.
+        replaySelect();
       } else {
-        setBox((x) => x + h.text);
+        insertAtCursor(h.text);
       }
       return;
     }
     if (!r.run) return;
 
-    clearTimers();
+    endRun(true);
     const plant = pickPlant(dwell.current);
-    const fr = frames(scriptFor(b.beat, { example, plant }), h.text, h.agent_name);
+    const fr = frames(scriptFor(b.stage, { example, plant }), h.text, h.agent_name);
     // Ticked as soon as it is heard, so a quick next press can't lose it.
     setBeat(r.next);
-    fr.forEach((f, i) => {
-      later(f.at, () => {
-        void rehearsalShow(f.view, i === 0);
-        applyStage(b.beat, example, f.stageStep);
-      });
-    });
     const end = fr[fr.length - 1].at;
-    later(end, () => {
-      if (b.beat === 2) setPicked(plant);
+    const landed = () => {
+      applyStage(b.stage, example, fr[fr.length - 1].stageStep);
+      if (b.stage === "plant") setPicked(plant);
       if (r.advance) setCheck(true);
-    });
-    later(end + PANEL_CLOSE_MS, () => void rehearsalClose());
+    };
+    const timers = fr.map((f, i) =>
+      window.setTimeout(() => {
+        void rehearsalShow(f.view, i === 0);
+        applyStage(b.stage, example, f.stageStep);
+      }, f.at)
+    );
+    timers.push(window.setTimeout(landed, end));
+    timers.push(window.setTimeout(() => endRun(false), end + PANEL_CLOSE_MS));
+    run.current = { timers, finish: landed };
     if (r.advance) later(end + NEXT_BEAT_MS, advance);
   };
   useBackendEvent<RehearsalHeard>("rehearsal-heard", onHeard);
+  useBackendEvent<boolean>("rehearsal-flipped", setFlipped);
 
-  const verb = config.trigger_mode === "toggle" ? "按一下" : "按住";
-  const key = <Key live={recording || demoKey}>{config.hotkey.label}</Key>;
+  const hold = config.trigger_mode === "hold";
+  const press = (
+    <>
+      {hold ? "按住" : "按一下"}
+      <Key live={recording || demoKey}>{config.hotkey.label}</Key>
+    </>
+  );
+  const end = (
+    <>
+      {hold ? "松开" : "再按一下"}
+      <Key>{config.hotkey.label}</Key>
+    </>
+  );
+  const say = (text: string) => (
+    <>
+      说<Say>{text}</Say>
+    </>
+  );
 
-  const task =
-    beat.beat === 1 ? (
-      <>{verb} {key}，让 Agent 做点什么</>
-    ) : beat.beat === 2 ? (
-      <>{verb} {key}，指着一盆植物问 <Say>这是什么</Say></>
-    ) : beat.phase === 0 ? (
-      <>{verb} {key} 回复他：你开车，八点去接他们</>
-    ) : (
-      <>
-        再{verb} {key}，轻点{" "}
-        <span className={cn("rounded-md", recording && "animate-pulse")}>
-          <Key>右 Shift</Key>
-        </span>
-        ，让 Agent 查好帮你回
-      </>
-    );
+  // The task as numbered steps; `active` lights up as the press goes.
+  const task: { mode: keyof typeof MODE_GLYPH; steps: React.ReactNode[]; active: number[] } =
+    beat.stage === "chat"
+      ? beat.phase === 0
+        ? { mode: "dictate", steps: [press, say(SAY.reply), end], active: recording ? [1] : [0] }
+        : beat.phase === 1
+          ? {
+              mode: "dictate",
+              steps: [<>选中输入框里的话</>, press, say(SAY.rewrite), end],
+              active: recording ? [2] : source ? [1] : [0],
+            }
+          : {
+              mode: "flip",
+              steps: [
+                press,
+                <>
+                  {hold ? "不松手，" : ""}轻点<Key live={recording && flipped}>右 Shift</Key>
+                </>,
+                say(SAY.agent),
+                end,
+              ],
+              active: recording ? (flipped ? [2] : [1]) : [0],
+            }
+      : beat.stage === "plant"
+        ? { mode: "agent", steps: [press, <>指着一盆植物</>, say(SAY.plant), end], active: recording || demoKey ? [1, 2] : [0] }
+        : { mode: "agent", steps: [press, <>说下面任意一句</>, end], active: recording ? [1] : [0] };
 
-  if (ended) {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-5 px-8">
-        <h2 className="text-xl font-semibold tracking-tight">Agent 准备好了</h2>
-        <div className="flex flex-wrap justify-center gap-2.5 text-[12.5px]">
-          <div className="flex items-center gap-2 rounded-[10px] border border-border px-3.5 py-2.5">
-            <Key>{config.hotkey.label}</Key>不在输入框时
-          </div>
-          <div className="flex items-center gap-2 rounded-[10px] border border-border px-3.5 py-2.5">边说边指</div>
-          <div className="flex items-center gap-2 rounded-[10px] border border-border px-3.5 py-2.5">
-            <Key>右 Shift</Key>随时切换
-          </div>
-        </div>
-        <Button variant="brand" onClick={onFinish} className="h-10 px-6">
-          开始使用
-        </Button>
-      </div>
-    );
-  }
+  const stageIndex = STAGES.indexOf(beat.stage);
+  const last = beat.stage === "files";
 
   return (
     <div className="flex h-full w-full flex-col pt-10">
       <div className="flex h-8 items-center justify-between px-6">
         <div className="flex items-center gap-1.5">
-          {[1, 2, 3].map((b) => (
+          {STAGES.map((s, i) => (
             <span
-              key={b}
+              key={s}
               className={cn(
                 "h-1.5 rounded-[1px] transition-all duration-300",
-                b === beat.beat ? "w-6 bg-brand" : b < beat.beat ? "w-1.5 bg-brand/50" : "w-1.5 bg-border"
+                i === stageIndex ? "w-6 bg-brand" : i < stageIndex ? "w-1.5 bg-brand/50" : "w-1.5 bg-border"
               )}
             />
           ))}
@@ -249,24 +447,66 @@ export function PlaygroundStep({ config, onFinish }: { config: AppConfig; onFini
           onClick={advance}
           className="text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
-          {beat.beat === 1 && beat.done.length > 0 ? "下一步" : "跳过"}
+          {last && beat.done.length > 0 ? "完成" : "跳过"}
         </button>
       </div>
 
       <div className="flex min-h-[62px] flex-col items-center justify-center gap-2.5 py-3">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={`${beat.beat}-${beat.phase}`}
+            key={`${beat.stage}-${beat.phase}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.25 }}
-            className="flex items-center gap-2 text-[15px] font-medium"
+            className="flex items-center gap-3 text-[14.5px] font-medium"
           >
-            {task}
+            {MODE_GLYPH[task.mode]}
+            <Steps steps={task.steps} active={task.active} />
           </motion.div>
         </AnimatePresence>
-        {beat.beat === 1 ? (
+        {beat.stage === "chat" && beat.phase === 0 ? (
+          <div className="flex flex-col items-center gap-2">
+            <div className="flex items-center gap-3">
+              <TriggerModeSwitch
+                value={config.trigger_mode}
+                onChange={async (mode) => {
+                  await onSaveConfig({ ...config, trigger_mode: mode });
+                  boxRef.current?.focus();
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setEditingHotkey((v) => !v)}
+                className="text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {editingHotkey ? "收起" : "更换快捷键"}
+              </button>
+            </div>
+            <AnimatePresence initial={false}>
+              {editingHotkey ? (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.18 }}
+                  className="overflow-hidden"
+                >
+                  <HotkeyPicker
+                    value={config.hotkey}
+                    className="justify-center"
+                    onChange={async (binding) => {
+                      await onSaveConfig({ ...config, hotkey: binding });
+                      setEditingHotkey(false);
+                      boxRef.current?.focus();
+                    }}
+                  />
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+          </div>
+        ) : null}
+        {last ? (
           <div className="flex flex-wrap justify-center gap-2">
             {EXAMPLES.map((e, i) => {
               const done = beat.done.includes(i);
@@ -287,11 +527,22 @@ export function PlaygroundStep({ config, onFinish }: { config: AppConfig; onFini
       </div>
 
       <div className="relative mx-6 mb-6 flex-1 overflow-hidden rounded-[10px] border border-border">
-        {beat.beat === 1 ? (
-          <DesktopStage desk={desk} />
-        ) : beat.beat === 2 ? (
+        {beat.stage === "chat" ? (
+          <ChatStage
+            bubbles={bubbles}
+            box={box}
+            onBox={(t) => {
+              setBox(t);
+              boxText.current = t;
+            }}
+            onSelection={onSelection}
+            boxRef={boxRef}
+            highlight={highlight}
+            selectDemo={selectDemo}
+          />
+        ) : beat.stage === "plant" ? (
           <PlantStage
-            agentName={agentName}
+            agentName="Agent"
             picked={picked}
             demo={demo}
             tracking={recording}
@@ -302,7 +553,7 @@ export function PlaygroundStep({ config, onFinish }: { config: AppConfig; onFini
             }}
           />
         ) : (
-          <ChatStage bubbles={bubbles} box={box} />
+          <FilesStage files={files} />
         )}
         <AnimatePresence>
           {check ? (

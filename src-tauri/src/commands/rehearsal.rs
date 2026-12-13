@@ -7,10 +7,12 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
-/// The beat showing (1–3), or none once the playground is left.
+/// The beat showing (1–5), or none once the playground is left; `source` is the text
+/// selected in the playground's chat box (rewritten by a press in beat 2).
 #[tauri::command]
-pub fn set_rehearsal(beat: Option<u8>, state: State<'_, Arc<SharedState>>) {
+pub fn set_rehearsal(beat: Option<u8>, source: Option<String>, state: State<'_, Arc<SharedState>>) {
     *state.rehearsal.lock().unwrap() = beat.and_then(rehearsal::start);
+    *state.rehearsal_source.lock().unwrap() = source;
 }
 
 /// A frame of the scripted agent, drawn in the real panel. `opens` marks a run's

@@ -32,6 +32,12 @@ pub(crate) struct SharedState {
     pub(crate) overlay_acked_gen: AtomicU64,
     pub(crate) overlay_payload: std::sync::Mutex<OverlayPayload>,
     /// (time, source) of the last start/toggle trigger; see `claim_trigger`.
+    /// The playground's selected text, rewritten by a press in the rewrite beat.
+    pub(crate) rehearsal_source: std::sync::Mutex<Option<String>>,
+    /// The press being recorded started with NeatSay's main window in front.
+    pub(crate) press_in_guide: AtomicBool,
+    /// Right Shift can flip the press being recorded (see `OverlayPayload::agent_window`).
+    pub(crate) press_can_flip: AtomicBool,
     /// The window saw a right-Shift press while recording; its release flips.
     pub(crate) window_flip_armed: AtomicBool,
     pub(crate) last_trigger: std::sync::Mutex<(u64, TriggerSource)>,

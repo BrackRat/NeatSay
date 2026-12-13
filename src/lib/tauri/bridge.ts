@@ -241,8 +241,9 @@ export async function revealFile(url: string): Promise<void> {
 }
 
 /** The onboarding playground beat showing (1–3), or null once it is left. */
-export async function setRehearsal(beat: number | null): Promise<void> {
-  await invoke("set_rehearsal", { beat });
+/** The playground beat showing (1–5, or null once left), and the chat box's selected text. */
+export async function setRehearsal(beat: number | null, source: string | null = null): Promise<void> {
+  await invoke("set_rehearsal", { beat, source });
 }
 
 /** Draws a frame of the playground's scripted agent in the real panel. */

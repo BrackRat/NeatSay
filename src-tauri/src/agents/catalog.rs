@@ -127,9 +127,21 @@ mod tests {
     }
 
     #[test]
-    fn builtins_parse_and_cover_four_agents() {
+    fn builtins_parse_and_cover_seven_agents() {
         let all = builtin_entries();
-        assert_eq!(ids(&all), ["claude", "codex", "antigravity", "pi"]);
+        assert_eq!(ids(&all), ["claude", "codex", "opencode", "pi", "omp", "antigravity", "muse"]);
+        let command = |id: &str| all.iter().find(|e| e.id == id).unwrap().launch.clone();
+        let cmd = |p: &str, a: &[&str]| Launch::Command { program: p.into(), args: a.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(command("opencode"), cmd("opencode", &["acp"]));
+        assert_eq!(command("omp"), cmd("omp", &["acp"]));
+        assert_eq!(command("muse"), cmd("muse", &["acp"]));
+        for id in ["opencode", "omp", "muse"] {
+            let e = all.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(e.requires.as_deref(), Some(match &e.launch { Launch::Command { program, .. } => program.as_str(), _ => "" }));
+        }
+        for id in ["omp", "muse", "pi"] {
+            assert!(all.iter().find(|e| e.id == id).unwrap().experimental, "{id} is experimental");
+        }
         assert!(all.iter().all(|e| e.builtin));
         assert!(all.iter().find(|e| e.id == "pi").unwrap().experimental);
         let agy = all.iter().find(|e| e.id == "antigravity").unwrap();
@@ -159,7 +171,7 @@ mod tests {
             ..Default::default()
         };
         let merged = effective_entries(&config);
-        assert_eq!(ids(&merged), ["claude", "antigravity", "pi", "mine"]);
+        assert_eq!(ids(&merged), ["claude", "opencode", "pi", "omp", "antigravity", "muse", "mine"]);
         let claude = &merged[0];
         assert_eq!(claude.name, "My Claude");
         assert!(!claude.builtin);

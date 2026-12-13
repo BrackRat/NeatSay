@@ -11,3 +11,5 @@ pub const NAVIGATE: &str = "navigate";
 pub const UPDATE_STATUS: &str = "update-status";
 pub const AGENT_PREPARE_LOG: &str = "agent-prepare-log";
 pub const REHEARSAL_HEARD: &str = "rehearsal-heard";
+/// A playground press switched mode (payload: now going to the agent).
+pub const REHEARSAL_FLIPPED: &str = "rehearsal-flipped";

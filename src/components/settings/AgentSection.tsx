@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Robot } from "@phosphor-icons/react";
+import { ChatCircleDots } from "@phosphor-icons/react";
 import { AgentList } from "@/components/agents/AgentList";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -16,7 +16,7 @@ export function AgentSection({ config, onSaveConfig }: AgentSectionProps) {
   return (
     <section className="space-y-3">
       <div className="flex items-center gap-2">
-        <Robot size={16} className="text-ink-3" />
+        <ChatCircleDots size={16} className="text-ink-3" />
         <h2 className="text-sm font-semibold">Agent</h2>
       </div>
 

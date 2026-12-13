@@ -43,7 +43,9 @@ import { ALU_CARD, cardTitle, refusalStep } from "@/lib/agentCard";
 
 /** Shown in the agent window (see `overlay::agent_sized`): fixed size, clicks pass outside what shows. */
 const agentSized = (p: OverlayPayload) =>
-  p.state === "agent" || ((p.state === "listening" || p.state === "polishing") && !!p.agent_target);
+  p.state === "agent" ||
+  (!!p.agent_window && p.state !== "hidden") ||
+  ((p.state === "listening" || p.state === "polishing") && !!p.agent_target);
 /** Room kept around what shows, for shadows and enter motion (CSS px). */
 const REGION_PAD = 24;
 
@@ -648,7 +650,9 @@ export function OverlayApp() {
     const x = Math.max(0, Math.floor((l - REGION_PAD) / 4) * 4);
     const y = Math.max(0, Math.floor((t - REGION_PAD) / 4) * 4);
     const x2 = Math.min(vw, Math.ceil((r + REGION_PAD) / 4) * 4);
-    const y2 = Math.min(vh, Math.ceil((b + REGION_PAD) / 4) * 4);
+    // Down to the window's foot: the drop shadows reach further below than REGION_PAD,
+    // and only the gap under the capsule is there.
+    const y2 = vh;
     const key = [x, y, x2, y2, vw, vh].join();
     if (key === regionKeyRef.current) return;
     regionKeyRef.current = key;
@@ -718,7 +722,15 @@ export function OverlayApp() {
       <div
         ref={stackRef}
         className={cn("relative flex flex-col items-center", agentView && "hidden")}
-        style={{ gap: join ? 0 : 10, transition: `gap .3s ${EASE}` }}
+        style={{
+          gap: join ? 0 : 10,
+          // The card leaves as one piece: title, words and capsule together.
+          opacity: join && !visible ? 0 : 1,
+          transform: join && !visible ? "translateY(14px) scale(.94)" : undefined,
+          transition: join
+            ? `gap .3s ${EASE}, opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)`
+            : `gap .3s ${EASE}`,
+        }}
       >
       {/* The agent card: one surface holds the words and the capsule, as a message to send. */}
           <span
@@ -738,7 +750,7 @@ export function OverlayApp() {
             aria-hidden
             // Above the caption and the capsule (z-[1]): under them, the caption hid its middle.
             className="pointer-events-none absolute inset-x-0 z-[2] h-px"
-            style={{ bottom: ROW_H, background: card.line, opacity: join ? 1 : 0, transition: "opacity .2s, background-color .24s" }}
+            style={{ bottom: ROW_H, background: card.line, opacity: join && visible ? 1 : 0, transition: "opacity .2s, background-color .24s" }}
           />
           {/* The title row: the card is addressed to the agent, like the panel it becomes. */}
           <div
@@ -746,7 +758,7 @@ export function OverlayApp() {
             className="relative z-[1] flex items-end justify-center self-stretch overflow-hidden"
             style={{
               height: join ? TITLE_H : 0,
-              opacity: join ? 1 : 0,
+              opacity: join && visible ? 1 : 0,
               transition: join ? `height .34s ${EASE}, opacity .22s ease-out .06s` : `height .26s ${EASE}, opacity .12s`,
             }}
           >
@@ -763,7 +775,7 @@ export function OverlayApp() {
             className="relative z-[1] self-stretch overflow-hidden"
             style={{
               height: join && shown.agent_earlier ? 24 : 0,
-              opacity: join && shown.agent_earlier ? 1 : 0,
+              opacity: join && visible && shown.agent_earlier ? 1 : 0,
               transition: `height .32s ${EASE}, opacity .2s`,
             }}
           >
@@ -826,7 +838,8 @@ export function OverlayApp() {
           // In the card, its corners follow the card's.
           borderRadius: join ? 16 : undefined,
           opacity: visible ? 1 : 0,
-          transform: visible ? "translateY(0) scale(1)" : "translateY(14px) scale(.94)",
+          // In the card, the card moves (see the stack above).
+          transform: visible || join ? "translateY(0) scale(1)" : "translateY(14px) scale(.94)",
           transition: visible
             ? `opacity .16s ease-out, transform .42s cubic-bezier(.16,1,.3,1), box-shadow .32s ${EASE}, background-color .24s ${EASE}, color .24s, border-radius .3s ${EASE}`
             : "opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)",

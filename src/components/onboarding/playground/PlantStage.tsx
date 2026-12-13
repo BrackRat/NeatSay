@@ -2,42 +2,12 @@ import * as React from "react";
 import { ChatCircleDots } from "@phosphor-icons/react";
 import { ALU_CARD } from "@/lib/agentCard";
 import { cn } from "@/lib/utils";
+import monstera from "@/assets/playground/monstera.webp";
+import snakePlant from "@/assets/playground/snake-plant.webp";
+import spiderPlant from "@/assets/playground/spider-plant.webp";
 
-const PLANT_ART: { bg: string; leaf: string }[] = [
-  { bg: "#E7F0E4", leaf: "#3F7D4E" },
-  { bg: "#F1ECE2", leaf: "#5B8C3A" },
-  { bg: "#E9EEF3", leaf: "#4D7A5A" },
-];
-
-function PlantSvg({ i, c }: { i: number; c: string }) {
-  return (
-    <svg viewBox="0 0 100 110" className="h-[78%] w-[78%]">
-      <rect x="30" y="92" width="40" height="16" rx="3" fill="#C2A27C" />
-      {i === 0 ? (
-        <>
-          <path d="M50 95 C50 70 50 55 50 40" stroke={c} strokeWidth="2" fill="none" />
-          <path d="M50 45 C20 40 15 15 40 10 C60 6 80 20 72 40 C66 52 55 48 50 45Z" fill={c} />
-          <path d="M50 62 C80 60 88 40 78 30" stroke={c} strokeWidth="10" fill="none" strokeLinecap="round" />
-        </>
-      ) : i === 1 ? (
-        <>
-          <path d="M50 95 L50 30" stroke="#7C5A3A" strokeWidth="3" />
-          <ellipse cx="38" cy="40" rx="12" ry="16" fill={c} />
-          <ellipse cx="62" cy="32" rx="12" ry="16" fill={c} />
-          <ellipse cx="44" cy="62" rx="11" ry="14" fill={c} />
-          <ellipse cx="60" cy="56" rx="11" ry="14" fill={c} />
-        </>
-      ) : (
-        <>
-          <path d="M40 95 C35 60 38 30 42 8 C48 30 48 60 46 95Z" fill={c} />
-          <path d="M52 95 C52 55 56 30 60 14 C64 40 62 70 58 95Z" fill={c} />
-          <path d="M30 95 C26 70 26 50 30 34 C36 55 36 75 36 95Z" fill={c} />
-          <path d="M62 95 C66 72 70 56 74 44 C76 62 72 80 68 95Z" fill={c} />
-        </>
-      )}
-    </svg>
-  );
-}
+/** Wikimedia Commons photos (CC0 / public domain, see CREDITS.md), in PLANTS order. */
+const PHOTOS = [monstera, spiderPlant, snakePlant];
 
 /** Demo timeline (ms): key down and card, glide, circle while the caption forms, key up. */
 const DOWN = 500;
@@ -49,7 +19,7 @@ const DONE = UP + 500;
 const DEMO_SAY = "这是什么";
 
 /**
- * Beat 2's scene: three plants. `demo` plays the move once in its real order (key down,
+ * The plant scene: three potted plants. `demo` plays the move once in its real order (key down,
  * card, point and circle, key up); `tracking` reports pointer dwell per plant.
  */
 export function PlantStage({
@@ -164,21 +134,20 @@ export function PlantStage({
       ref={stageRef}
       onMouseMove={(e) => (pointer.current = { x: e.clientX, y: e.clientY })}
       onMouseLeave={() => (pointer.current = null)}
-      className="absolute inset-0 bg-[#FAFAF9]"
+      className="absolute inset-0 bg-[#F4F3F0]"
     >
-      <div className="absolute inset-0 flex items-stretch gap-3.5 p-[22px]">
-        {PLANT_ART.map((p, i) => (
+      <div className="absolute inset-0 flex items-stretch justify-center gap-3.5 p-[22px]">
+        {PHOTOS.map((src, i) => (
           <div
-            key={i}
+            key={src}
             ref={i === 1 ? middleRef : undefined}
             data-plant={i}
             className={cn(
-              "flex flex-1 items-end justify-center overflow-hidden rounded-[10px] transition-shadow duration-300",
-              picked === i && "shadow-[0_0_0_2px_var(--acc)]"
+              "relative aspect-[3/4] max-w-[32%] overflow-hidden rounded-[10px] shadow-[0_6px_18px_-10px_rgba(0,0,0,.35)] transition-shadow duration-300",
+              picked === i && "shadow-[0_0_0_3px_var(--acc)]"
             )}
-            style={{ background: p.bg }}
           >
-            <PlantSvg i={i} c={p.leaf} />
+            <img src={src} alt="" draggable={false} className="h-full w-full object-cover" />
           </div>
         ))}
       </div>
