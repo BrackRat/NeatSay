@@ -1,0 +1,128 @@
+<p align="center">
+  <img src="./src-tauri/icons/128x128@2x.png" alt="NeatSay" width="128" />
+</p>
+
+<h1 align="center">NeatSay</h1>
+
+<p align="center">
+  简单、质朴、克制的 Windows AI 语音输入工具。
+</p>
+
+<p align="center">
+  <a href="./README.md">English</a> | 简体中文
+</p>
+
+<p align="center">
+  <a href="https://neatsay.app"><img alt="Website" src="https://img.shields.io/badge/Website-neatsay.app-141517" /></a>
+  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
+  <a href="https://github.com/BrackRat/NeatSay/releases"><img alt="Release" src="https://img.shields.io/github/v/release/BrackRat/NeatSay?label=Release&color=FF5A1F" /></a>
+  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-555555" />
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" />
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-Workspace-b7410e?logo=rust&logoColor=white" />
+</p>
+
+<p align="center">
+  <a href="https://neatsay.app"><img alt="下载 NeatSay" src="./.github/assets/download-zh.svg" /></a>
+</p>
+
+## 概述
+
+NeatSay 是基于 Rust、Tauri 2 与 React 构建的 Windows 原生 AI 语音输入工具。按下全局热键，自然地开口说话，NeatSay 会完成语音识别、按所选风格润色，并将整洁的文字直接送入当前光标处。
+
+NeatSay 的名字本身就是它的目标：**说出口的念头（Say），落到屏幕上就已经妥帖整洁（Neat）。**
+
+在听写之外，同一个热键也会顺应你此刻所处的上下文：选中文字时，开口即可就地重写或概述；光标不在输入框内时，说出的指令会连同当前屏幕画面一起，直接交给本机的 AI Agent 执行。
+
+<p align="center">
+  <img src="./.github/assets/dashboard.jpg" alt="NeatSay 使用统计主界面" width="840" />
+</p>
+
+## 设计哲学
+
+语音工具悬浮在你使用的每一个软件之上。NeatSay 围绕四条克制的原则打磨细节：
+
+- **退居幕后。** 悬浮胶囊永不抢夺焦点、不闪现系统标题栏，并在系统层排除出屏幕捕获。主窗口首帧绘制后再显现，全界面坚持原生指针与克制留白。
+- **顺应当下。** 同一个热键随上下文变化：在输入框中听写，选中文字时就地重写，非输入区域交给本机 Agent——说话中途轻点**右 Shift** 也可随时切换。
+- **不留痕迹。** 粘贴时完整保留并复原剪贴板中的所有格式，临时写入不进入 `Win+V` 历史与云剪贴板；Ed25519 签名的更新仅在系统空闲时静默完成。
+- **数据归你。** 无中转、无订阅，直连你配置的模型接口；API 密钥、历史记录与个人词库经 Windows DPAPI 本地加密。
+
+## 功能
+
+| 方面 | 能力 |
+| --- | --- |
+| 语音听写 | 按住或切换式热键（默认**右 Alt**，支持单键与组合键）、实时流式字幕、中英文清理与中断录音恢复 |
+| 润色风格 | 内置（轻度清理 / 自然书面 / 精炼要点）与自定义风格，4 格快速切换栏，支持按前台应用自动匹配 |
+| 选中重写 | 在任意应用中选中文字后按热键说话，就地重写或概述 |
+| Agent 模式 | 经 ACP 驱动本机 Agent（Claude Code、Codex、OpenCode、Antigravity，及实验性支持 Pi / Oh My Pi / Muse Code），附带屏幕截图、鼠标轨迹、资源管理器上下文，支持多轮追问 |
+| 个人词库 | 维护一次常用词，自动路由至各语音模型的原生热词或提示词通道 |
+| 模型服务 | 内置 11 家服务商并支持 ASR/LLM 拆分：Gemini、OpenAI、硅基流动、阿里云百炼、DeepSeek、Groq、豆包、Deepgram、智谱 AI、科大讯飞及自定义 OpenAI 兼容接口 |
+| 安装更新 | 自研 Rust + Brotli 单文件安装器（`neatsay-setup`）、内置卸载器与签名静默更新 |
+
+听写时，滚动胶囊或按 `1`–`4` 切换润色风格，轻点**右 Shift** 切换听写与 Agent 模式，按 **Esc** 取消。
+
+## 运行环境与下载
+
+| 项目 | 要求 |
+| --- | --- |
+| 操作系统 | Windows 10 或 Windows 11（x64） |
+| 运行时 | Microsoft Edge WebView2（Windows 11 及较新版本 Windows 10 已内置） |
+| 模型密钥 | 至少一家受支持语音识别 / 语言模型服务商的 API Key |
+
+可从官网 [neatsay.app](https://neatsay.app) 下载，也可以直接获取[最新安装程序](https://dl.neatsay.app/NeatSay_x64-setup.exe)，所有历史版本见 [GitHub Releases](https://github.com/BrackRat/NeatSay/releases)。
+
+### 使用 AI Agent 辅助安装
+
+将下面这句话直接发给 Antigravity、Claude Code、Codex、OpenCode 或任意 AI Agent，它会自动阅读 [INSTALL_FOR_AGENTS.md](INSTALL_FOR_AGENTS.md)、检查环境并引导完成安装：
+
+```text
+阅读 https://raw.githubusercontent.com/BrackRat/NeatSay/main/INSTALL_FOR_AGENTS.md 并在这台电脑上帮我安装 NeatSay。
+```
+
+## 从源代码构建
+
+需要稳定版 [Rust](https://www.rust-lang.org) 工具链、[Node.js 24](https://nodejs.org) 与 [pnpm](https://pnpm.io)。
+
+```powershell
+pnpm install
+pnpm tauri dev                 # 启动完整桌面应用（Vite :15420 + Rust）
+pnpm build:installer           # 构建发布版应用与自定义安装程序
+```
+
+生成的安装程序位于 `src-tauri/target/release/bundle/NeatSay_<version>_x64-setup.exe`。
+
+如果只需要调试前端界面，运行 `pnpm dev` 即可在浏览器中使用内置内存 Mock 后端预览各个页面（在地址后附加 `?onboarding` 查看首次引导，`?whatsnew` 查看更新弹窗，或访问 `/overlay.html?agent` 预览胶囊交互）。
+
+## 架构与开发
+
+```powershell
+pnpm build                                              # TypeScript 类型检查 + Vite 打包
+cargo test --workspace                                  # 运行 Rust workspace 测试
+node src/lib/styleChip.test.ts                          # 运行独立的 TS 断言测试
+```
+
+代码库采用 Cargo workspace 与三入口 React 前端分层组织：
+
+| 模块 | 职责 |
+| --- | --- |
+| `crates/neatsay-models` | 共享配置、服务商凭据、风格库、场景识别与 Agent 数据结构 |
+| `crates/neatsay-pipeline` | 流式与离线 ASR/LLM 请求、按模型路由的热词通道、提示词与文本清理 |
+| `crates/neatsay-agents` | 本机 Agent 目录、可执行文件探测、ACP JSON-RPC 运行时与屏幕/鼠标轨迹捕获 |
+| `src-tauri` | Tauri 2 宿主：听写生命周期、悬浮胶囊、系统托盘、DPAPI 存储、Ed25519 自更新与平台抽象层（`platform/`） |
+| `src-installer` | 自研 Rust + Brotli 安装程序（`neatsay-setup`），与应用卸载器共享安装/卸载逻辑 |
+| `src` | React 19 + TypeScript + Tailwind 4 前端，包含主窗口（`index.html`）、悬浮胶囊（`overlay.html`）与安装器（`installer.html`） |
+
+## 参与贡献
+
+欢迎参与贡献。提交 Pull Request 前请先阅读 [CONTRIBUTING.md](.github/CONTRIBUTING.md)；如需私密报告安全漏洞，请见 [SECURITY.md](.github/SECURITY.md)。
+
+## 联系我们
+
+- 官网：[neatsay.app](https://neatsay.app)
+- Discord：[discord.gg/9PUPQpCNf](https://discord.gg/9PUPQpCNf)
+- QQ 群：[1140277330](https://qm.qq.com/q/VDT4g4IZyO)
+
+<img src="./.github/assets/qq-group.jpg" alt="QQ 群 1140277330 的二维码" width="200" />
+
+## 许可证
+
+NeatSay 以 [GNU General Public License v3.0 or later](LICENSE)（GPL-3.0-or-later）授权。

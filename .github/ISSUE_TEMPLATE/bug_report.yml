@@ -1,0 +1,43 @@
+name: Bug Report
+description: Report a defect or unexpected behavior in NeatSay
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Press hotkey in ...
+        2. Speak ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NeatSay version
+      placeholder: e.g. 0.8.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version
+      placeholder: e.g. Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider / Agent (if applicable)
+      placeholder: e.g. Doubao ASR + DeepSeek, or Claude Code
+    validations:
+      required: false
