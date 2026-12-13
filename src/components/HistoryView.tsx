@@ -38,6 +38,7 @@ const PAGE_SIZE = 40;
 const FOLD_ROW_THRESHOLD = 8;
 
 interface HistoryViewProps {
+  active?: boolean;
   config: AppConfig;
   history: HistoryItem[];
   onDeleteItem: (id: string) => Promise<void>;
@@ -321,6 +322,7 @@ const HistoryRow = React.memo(function HistoryRow({
 });
 
 export function HistoryView({
+  active = true,
   config,
   history,
   onDeleteItem,
@@ -361,6 +363,7 @@ export function HistoryView({
 
   // Ctrl+F focuses the search input inside HistoryView.
   React.useEffect(() => {
+    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
@@ -370,7 +373,7 @@ export function HistoryView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [active]);
 
   const filtered = React.useMemo(
     () => filterIndexedHistory(indexed, tokens, filter),

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import {
   BookBookmark,
   ChartBar,
@@ -14,13 +14,18 @@ import { BrandMark } from "@/components/BrandMark";
 import { DashboardView } from "@/components/DashboardView";
 import { DictionaryView } from "@/components/DictionaryView";
 import { HistoryView } from "@/components/HistoryView";
-import { OnboardingView } from "@/components/OnboardingView";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { SettingsView } from "@/components/settings/SettingsView";
-import { loadAgents } from "@/components/agents/AgentList";
 import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
-import { WhatsNewDialog } from "@/components/WhatsNewDialog";
+
+// Only lazy-load rarely shown flows; keep the 5 main nav tabs synchronous so switching tabs is instant.
+const OnboardingView = React.lazy(() =>
+  import("@/components/OnboardingView").then((m) => ({ default: m.OnboardingView }))
+);
+const WhatsNewDialog = React.lazy(() =>
+  import("@/components/WhatsNewDialog").then((m) => ({ default: m.WhatsNewDialog }))
+);
 import { SimpleTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { getBindingKeys, isHotkeyChordSatisfied, keyBelongsToHotkey } from "@/lib/hotkeys";
 import { keymap, setCurrentPlatform } from "@/lib/platform";
@@ -41,6 +46,7 @@ import {
   removeDictionaryWord,
   repolishHistoryItem,
   retryHistoryItem,
+  revealMainWindow,
   saveConfig,
   triggerWebviewHotkey,
 } from "@/lib/tauri";
@@ -100,6 +106,11 @@ function BrandContent({ version }: { version?: string }) {
 
 export function App() {
   const [tab, setTab] = React.useState<NavTab>("dashboard");
+  const [mountedTabs, setMountedTabs] = React.useState<Set<NavTab>>(() => new Set(["dashboard"]));
+  const selectTab = React.useCallback((next: NavTab) => {
+    setMountedTabs((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+    setTab(next);
+  }, []);
   /** Onboarding reopened from Settings (starts at its first step). */
   const [replayingOnboarding, setReplayingOnboarding] = React.useState(false);
   const [updateStatus, setUpdateStatus] = React.useState<UpdateStatus | null>(null);
@@ -156,8 +167,6 @@ export function App() {
           if (disposed) return;
           setCurrentPlatform(boot.platform);
           setState(boot);
-          // Detected now, so Settings and the guide show the agents at once.
-          loadAgents().catch(() => {});
           applyThemeClass(boot.config.theme);
         },
         (err) => {
@@ -208,7 +217,7 @@ export function App() {
 
     // The tray's "管理风格…" opens a tab.
     listenEvent<string>("navigate", (target) => {
-      if ((NAV_TABS as string[]).includes(target)) setTab(target as NavTab);
+      if ((NAV_TABS as string[]).includes(target)) selectTab(target as NavTab);
     }).then((fn) => {
       unlistenNavigate = fn;
     });
@@ -224,6 +233,42 @@ export function App() {
       unlistenRecording?.();
     };
   }, []);
+
+  const revealedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!state || revealedRef.current) return;
+    // Hidden WebView2 windows can throttle or suspend requestAnimationFrame, so
+    // reveal on the next macrotask once React has committed the initial tree.
+    const timer = window.setTimeout(() => {
+      if (revealedRef.current) return;
+      revealedRef.current = true;
+      void revealMainWindow();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+
+  // Pre-mount the other main tabs one by one during idle time after first paint
+  // so even the very first click on a tab switches instantly without frame drops.
+  React.useEffect(() => {
+    if (!state || !state.config.onboarding_completed) return;
+    const queue: NavTab[] = ["styles", "dictionary", "history", "settings"];
+    const timers: number[] = [];
+    queue.forEach((t, idx) => {
+      const id = window.setTimeout(() => {
+        React.startTransition(() => {
+          setMountedTabs((prev) => (prev.has(t) ? prev : new Set(prev).add(t)));
+        });
+      }, 250 + idx * 140);
+      timers.push(id);
+    });
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [Boolean(state), state?.config.onboarding_completed]);
+
+  React.useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [tab]);
 
   React.useEffect(() => {
     if (!state) return;
@@ -463,15 +508,17 @@ export function App() {
     return (
       <TooltipProvider>
         <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
-          <OnboardingView
-            config={state.config}
-            isReady={state.active_provider_ready}
-            onSaveConfig={async (next) => {
-              await handleSaveConfig(next);
-            }}
-            onFinish={handleFinishOnboarding}
-            replay={replayingOnboarding}
-          />
+          <React.Suspense fallback={null}>
+            <OnboardingView
+              config={state.config}
+              isReady={state.active_provider_ready}
+              onSaveConfig={async (next) => {
+                await handleSaveConfig(next);
+              }}
+              onFinish={handleFinishOnboarding}
+              replay={replayingOnboarding}
+            />
+          </React.Suspense>
           {toaster}
         </div>
       </TooltipProvider>
@@ -487,7 +534,7 @@ export function App() {
             {updateStatus ? (
               <button
                 type="button"
-                onClick={() => setTab("about")}
+                onClick={() => selectTab("about")}
                 aria-label={hasUpdateBadge(updateStatus) ? "关于（有新版本）" : "关于"}
                 aria-current={tab === "about" ? "page" : undefined}
                 className="group relative flex h-[38px] w-full cursor-default items-center rounded-lg pl-2 pr-2.5"
@@ -518,7 +565,7 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => selectTab(item.id)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "group relative flex h-[38px] w-full cursor-default items-center gap-2.5 rounded-lg pl-[9px] pr-2.5 text-[13px] transition-colors",
@@ -611,53 +658,73 @@ export function App() {
             className="flex-1 overflow-y-auto overflow-x-clip px-5 pb-5 [scrollbar-gutter:stable]"
           >
             {state ? (
-              <AnimatePresence
-                mode="wait"
-                onExitComplete={() => {
-                  if (mainRef.current) mainRef.current.scrollTop = 0;
-                }}
-              >
-                <motion.div
-                  key={tab}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-                >
-                  {tab === "history" ? (
-                    <HistoryView
-                      config={state.config}
-                      history={state.history}
-                      onDeleteItem={handleDeleteHistory}
-                      onRepolishItem={handleRepolish}
-                      onRetryItem={handleRetryItem}
-                    />
-                  ) : tab === "dashboard" ? (
+              <>
+                {mountedTabs.has("dashboard") ? (
+                  <div className={tab === "dashboard" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "dashboard"}>
                     <DashboardView
                       dailyStats={state.daily_stats}
                       typingCpm={state.config.typing_cpm ?? null}
                       onUpdateTypingCpm={(cpm) => {
                         void handleSaveConfig({ ...state.config, typing_cpm: cpm });
                       }}
-                      onOpenHistory={() => setTab("history")}
+                      onOpenHistory={() => selectTab("history")}
                     />
-                  ) : tab === "dictionary" ? (
-                    <DictionaryView
-                      words={state.dictionary}
-                      hotwordLimit={hotwordCap}
-                      onAddWords={handleAddWords}
-                      onRemoveWord={handleRemoveWord}
-                    />
-                  ) : tab === "styles" ? (
+                  </div>
+                ) : null}
+                {mountedTabs.has("styles") ? (
+                  <div className={tab === "styles" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "styles"}>
                     <StylesView
                       config={state.config}
                       defaultPrompts={state.default_prompts}
                       onSaveConfig={async (next) => {
                         await handleSaveConfig(next);
                       }}
-                      onOpenSettings={() => setTab("settings")}
+                      onOpenSettings={() => selectTab("settings")}
                     />
-                  ) : tab === "about" && updateStatus ? (
+                  </div>
+                ) : null}
+                {mountedTabs.has("dictionary") ? (
+                  <div className={tab === "dictionary" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "dictionary"}>
+                    <DictionaryView
+                      words={state.dictionary}
+                      hotwordLimit={hotwordCap}
+                      onAddWords={handleAddWords}
+                      onRemoveWord={handleRemoveWord}
+                    />
+                  </div>
+                ) : null}
+                {mountedTabs.has("history") ? (
+                  <div className={tab === "history" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "history"}>
+                    <HistoryView
+                      active={tab === "history"}
+                      config={state.config}
+                      history={state.history}
+                      onDeleteItem={handleDeleteHistory}
+                      onRepolishItem={handleRepolish}
+                      onRetryItem={handleRetryItem}
+                    />
+                  </div>
+                ) : null}
+                {mountedTabs.has("settings") ? (
+                  <div className={tab === "settings" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "settings"}>
+                    <SettingsView
+                      config={state.config}
+                      isReady={state.active_provider_ready}
+                      microphones={state.microphones}
+                      historyCount={state.history.length}
+                      onSaveConfig={handleSaveConfig}
+                      onClearHistory={handleClearHistory}
+                      onReplayOnboarding={() => void handleReplayOnboarding()}
+                      onImportBackup={async (json, includeHistory) => {
+                        const next = await importBackup(json, includeHistory);
+                        setState(next);
+                        applyThemeClass(next.config.theme);
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {mountedTabs.has("about") && updateStatus ? (
+                  <div className={tab === "about" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "about"}>
                     <AboutView
                       config={state.config}
                       status={updateStatus}
@@ -676,24 +743,9 @@ export function App() {
                         }
                       }}
                     />
-                  ) : (
-                    <SettingsView
-                      config={state.config}
-                      isReady={state.active_provider_ready}
-                      microphones={state.microphones}
-                      historyCount={state.history.length}
-                      onSaveConfig={handleSaveConfig}
-                      onClearHistory={handleClearHistory}
-                      onReplayOnboarding={() => void handleReplayOnboarding()}
-                      onImportBackup={async (json, includeHistory) => {
-                        const next = await importBackup(json, includeHistory);
-                        setState(next);
-                        applyThemeClass(next.config.theme);
-                      }}
-                    />
-                  )}
-                </motion.div>
-              </AnimatePresence>
+                  </div>
+                ) : null}
+              </>
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-ink-3">
                 正在唤醒 NeatSay<span className="ellip"><i /><i /><i /></span>
@@ -702,15 +754,17 @@ export function App() {
           </main>
         </div>
 
-        {updateStatus ? (
-          <WhatsNewDialog
-            open={whatsNewOpen}
-            version={updateStatus.current_version}
-            releases={
-              whatsNewFrom ? notesSince(releases, whatsNewFrom, updateStatus.current_version) : []
-            }
-            onClose={closeWhatsNew}
-          />
+        {updateStatus && whatsNewOpen ? (
+          <React.Suspense fallback={null}>
+            <WhatsNewDialog
+              open={whatsNewOpen}
+              version={updateStatus.current_version}
+              releases={
+                whatsNewFrom ? notesSince(releases, whatsNewFrom, updateStatus.current_version) : []
+              }
+              onClose={closeWhatsNew}
+            />
+          </React.Suspense>
         ) : null}
 
         {toaster}

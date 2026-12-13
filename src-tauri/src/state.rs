@@ -75,6 +75,8 @@ pub(crate) struct SharedState {
     pub(crate) rehearsal: std::sync::Mutex<Option<crate::dictation::rehearsal::Rehearsal>>,
     /// The press being recorded is a rehearsal one (set at its start, taken at release).
     pub(crate) rehearsal_press: std::sync::Mutex<Option<crate::dictation::rehearsal::Rehearsal>>,
+    /// True until the main window has been revealed once after initial paint (false on silent launch).
+    pub(crate) pending_initial_show: AtomicBool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

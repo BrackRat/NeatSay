@@ -23,7 +23,7 @@ use crate::models::{
     OverlayPayload, OverlayState,
 };
 use crate::platform::{
-    ensure_overlay_topmost, hide_overlay_window, start_hotkey_listener, HotkeyControl,
+    ensure_overlay_topmost, start_hotkey_listener, HotkeyControl,
     HotkeyEvent,
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -177,13 +177,16 @@ pub fn run() {
                 flip_refused: std::sync::atomic::AtomicU32::new(0),
                 rehearsal: std::sync::Mutex::new(None),
                 rehearsal_press: std::sync::Mutex::new(None),
+                pending_initial_show: AtomicBool::new(!is_silent_launch(std::env::args())),
             });
 
             app.manage(shared.clone());
             {
-                // Agents are detected in the background, never at the press.
+                // Delay background agent detection & UIA warm-up so they don't compete with
+                // WebView2 cold start for CPU/disk/Windows Defender.
                 let (app_a, state_a) = (app.handle().clone(), shared.clone());
                 tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     crate::commands::agents::refresh_agents(&app_a, &state_a).await;
                     let _ = tauri::async_runtime::spawn_blocking(platform::warm_up_scene).await;
                     let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -197,8 +200,27 @@ pub fn run() {
             // builds config windows before this closure runs, and a page that invokes a
             // command before `SharedState` is managed gets "state not managed" and never
             // leaves its loading screen.
-            for window_config in app.config().app.windows.clone() {
-                WebviewWindowBuilder::from_config(app.handle(), &window_config)?.build()?;
+            // Only build `"main"` synchronously here; `"overlay"` is created lazily after
+            // `"main"` reveals (or on first hotkey press) so two WebView2 renderers don't
+            // race during startup.
+            let initial_bg = {
+                if shared.config.lock().unwrap().theme == crate::models::ThemeMode::Light {
+                    tauri::window::Color(0xF3, 0xF4, 0xF6, 0xFF)
+                } else {
+                    tauri::window::Color(0x0A, 0x0A, 0x0B, 0xFF)
+                }
+            };
+            if let Some(main_cfg) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+            {
+                WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?
+                    .background_color(initial_bg)
+                    .build()?;
             }
             updater::runtime::spawn_update_loop(app.handle().clone());
             // Screenshots handed to agents last only for their session; none survive a restart.
@@ -265,25 +287,29 @@ pub fn run() {
                         let _ = win_clone.hide();
                     }
                 });
-                if !is_silent_launch(std::env::args()) {
-                    let _ = main_win.show();
-                    let _ = main_win.set_focus();
+                // Frontend calls `reveal_main_window` after its first painted frame to avoid
+                // flashing a blank WebView2 surface; fall back after 3s if it ever stalls.
+                if shared.pending_initial_show.load(Ordering::SeqCst) {
+                    let app_show = app.handle().clone();
+                    let state_show = shared.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        if state_show.pending_initial_show.swap(false, Ordering::SeqCst) {
+                            if let Some(win) = app_show.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                            let _ = crate::overlay::ensure_overlay_window(&app_show);
+                        }
+                    });
+                } else {
+                    // Silent/autostart launch: pre-warm the overlay in the background.
+                    let app_ov = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        let _ = crate::overlay::ensure_overlay_window(&app_ov);
+                    });
                 }
-            }
-
-            // Overlay window: keep unfocusable, clickable, and prevent accidental close.
-            if let Some(overlay_win) = app.get_webview_window("overlay") {
-                platform::prepare_webview_window(&overlay_win);
-                let _ = overlay_win.set_focusable(false);
-                let _ = overlay_win.set_ignore_cursor_events(false);
-                let win_clone = overlay_win.clone();
-                overlay_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = win_clone.hide();
-                    }
-                });
-                hide_overlay_window(&overlay_win);
             }
 
             // Topmost keepalive while actively recording or polishing so taskbar clicks or
@@ -381,6 +407,7 @@ pub fn run() {
             commands::hotkey::set_hotkey_capture_mode,
             commands::hotkey::trigger_webview_hotkey,
             commands::misc::copy_text,
+            commands::misc::reveal_main_window,
             commands::overlay::dismiss_overlay,
             commands::overlay::get_overlay_state,
             commands::overlay::ack_overlay_state,
