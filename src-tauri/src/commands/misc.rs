@@ -50,6 +50,7 @@ pub fn copy_text(text: String) -> Result<(), String> {
 /// Reveals the main window once after the frontend finishes its first painted frame.
 #[tauri::command]
 pub fn reveal_main_window(
+    app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, std::sync::Arc<crate::state::SharedState>>,
 ) {
@@ -59,6 +60,11 @@ pub fn reveal_main_window(
     {
         let _ = window.show();
         let _ = window.set_focus();
+        // Pre-warm the overlay webview after the main window is already visible.
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let _ = crate::overlay::ensure_overlay_window(&app);
+        });
     }
 }
 

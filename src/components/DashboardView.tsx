@@ -1,5 +1,6 @@
 import * as React from "react";
-import { Bars, LEVEL_FILL, MathTex, Readout, RollingNumber, Tile, fmt, texNum } from "@/components/instrument";
+import { Bars, LEVEL_FILL, Readout, RollingNumber, Tile, fmt, texNum } from "@/components/instrument";
+import { MathTex } from "@/components/MathTex";
 import { TypingGameDialog } from "@/components/TypingGameDialog";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { hourlyTotals } from "@/lib/statsHours";
