@@ -134,7 +134,7 @@ export function useDevCapsuleLoop(
     const againReply: AgentStep = { type: "text", text: "好的，你指的是左上角那张 `cover.webp`，我把它也转成 JPG。" };
     const againDone: AgentStep = { type: "text", text: "已转好：`cover.jpg`，118 KB。" };
     // The press starts as dictation; right Shift flips it to the agent card, back, and again.
-    const asDictation = { ...base, caption: true, style: "natural" as const, style_label: "自然书面", style_source: "app" as const, app_name: "微信", app_icon: DEV_WECHAT_ICON };
+    const asDictation = { ...base, caption: true, agent_window: true, style: "natural" as const, style_label: "自然书面", style_source: "app" as const, app_name: "微信", app_icon: DEV_WECHAT_ICON };
     const toAgent = { ...asDictation, agent_target: "Claude Code" };
     const agentSteps: [OverlayPayload, number][] = [
       [{ ...base, state: "hidden" }, 900],
@@ -161,6 +161,10 @@ export function useDevCapsuleLoop(
       // No agent ready: the flip is refused and the capsule shakes, still dictating.
       [{ ...asDictation, state: "listening", flip_refused: 0 }, 1200],
       [{ ...asDictation, state: "listening", flip_refused: 1 }, 1600],
+      [{ ...base, state: "hidden" }, 900],
+      // The card closes with no panel after it (the onboarding playground): it leaves as one piece.
+      [{ ...toAgent, state: "listening" }, 1600],
+      [{ ...toAgent, state: "polishing" }, 900],
       [{ ...base, state: "hidden" }, 900],
       agentAt({ phase: "failed", error: "Claude Code 未登录，请先在终端运行 claude 登录" }, 3000),
     ];

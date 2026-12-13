@@ -17,6 +17,7 @@ import { HistoryView } from "@/components/HistoryView";
 import { OnboardingView } from "@/components/OnboardingView";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { SettingsView } from "@/components/settings/SettingsView";
+import { loadAgents } from "@/components/agents/AgentList";
 import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
@@ -154,6 +155,8 @@ export function App() {
           if (disposed) return;
           setCurrentPlatform(boot.platform);
           setState(boot);
+          // Detected now, so Settings and the guide show the agents at once.
+          loadAgents().catch(() => {});
           applyThemeClass(boot.config.theme);
         },
         (err) => {
@@ -341,7 +344,7 @@ export function App() {
     if (!state) return;
     await handleSaveConfig({ ...state.config, onboarding_completed: true });
     setReplayingOnboarding(false);
-    setTab("dashboard");
+    setTab("about");
   };
 
   // Replaying clears the flag again, so the real agent stays off while the guide shows.
@@ -462,8 +465,6 @@ export function App() {
           <OnboardingView
             config={state.config}
             isReady={state.active_provider_ready}
-            isRecording={isRecording}
-            history={state.history}
             onSaveConfig={async (next) => {
               await handleSaveConfig(next);
             }}

@@ -480,7 +480,8 @@ export async function listenEvent<T>(
   handler: (payload: T) => void
 ): Promise<UnlistenFn> {
   if (event === "update-status") return mockUpdateListen(handler as (s: UpdateStatus) => void);
-  if (event === "recording-state" || event === "rehearsal-heard") return mockRehearsalListen(event, handler as (p: unknown) => void);
+  if (event === "recording-state" || event === "rehearsal-heard" || event === "rehearsal-flipped")
+    return mockRehearsalListen(event, handler as (p: unknown) => void);
   return () => {};
 }
 
@@ -587,14 +588,29 @@ const mockAgents: AgentInfo[] = [
     status: { state: "missing" }, version: null, adapter_source: null, disabled: false,
   },
   {
-    entry: { id: "antigravity", name: "Antigravity", requires: "agy", builtin: true,
-      launch: { kind: "command", program: "agy", args: ["acp"] } },
-    status: { state: "ready" }, version: "1.5.27", adapter_source: null, disabled: false,
+    entry: { id: "opencode", name: "OpenCode", requires: "opencode", builtin: true,
+      launch: { kind: "command", program: "opencode", args: ["acp"] } },
+    status: { state: "ready" }, version: "1.14.2", adapter_source: null, disabled: false,
   },
   {
     entry: { id: "pi", name: "Pi", requires: "pi", builtin: true, experimental: true,
       launch: { kind: "npm_adapter", package: "pi-acp", version: "0.0.36", bin: "pi-acp", args: [] } },
     status: { state: "adapter_missing" }, version: "0.9.1", adapter_source: null, disabled: false,
+  },
+  {
+    entry: { id: "omp", name: "Oh My Pi", requires: "omp", builtin: true, experimental: true,
+      launch: { kind: "command", program: "omp", args: ["acp"] } },
+    status: { state: "missing" }, version: null, adapter_source: null, disabled: false,
+  },
+  {
+    entry: { id: "antigravity", name: "Antigravity", requires: "agy", builtin: true,
+      launch: { kind: "command", program: "agy", args: ["acp"] } },
+    status: { state: "ready" }, version: "1.5.27", adapter_source: null, disabled: false,
+  },
+  {
+    entry: { id: "muse", name: "Muse Code", requires: "muse", builtin: true, experimental: true,
+      launch: { kind: "command", program: "muse", args: ["acp"] } },
+    status: { state: "missing" }, version: null, adapter_source: null, disabled: false,
   },
 ];
 let mockAdapterBytes = 0;
@@ -656,28 +672,37 @@ export async function revealFile(_url: string): Promise<void> {}
 
 // ---- onboarding playground ------------------------------------------------
 // Browser mock of a rehearsal press: hold Space for the hotkey, tap right Shift
-// to flip in beat 3; on release the beat's sample phrase is "heard".
+// to flip in beat 3; on release the beat's sample phrase is "heard" (in beat 2,
+// with text selected, a rewrite of it).
 
-const rehearsalListeners = { "recording-state": new Set<(p: unknown) => void>(), "rehearsal-heard": new Set<(p: unknown) => void>() };
+type RehearsalEvent = "recording-state" | "rehearsal-heard" | "rehearsal-flipped";
+const rehearsalListeners: Record<RehearsalEvent, Set<(p: unknown) => void>> = {
+  "recording-state": new Set(),
+  "rehearsal-heard": new Set(),
+  "rehearsal-flipped": new Set(),
+};
 let rehearsalBeat: number | null = null;
+let rehearsalSource: string | null = null;
 let mockHeld = false;
 let mockToAgent = false;
 let mockExample = 0;
-const MOCK_EXAMPLES = ["把桌面上的截图都收进一个文件夹", "周报里都写了些什么", "帮我写一封明天请一天假的邮件"];
+const MOCK_EXAMPLES = ["把这几张截图都转成 JPG", "把截图拼成一张长图", "把截图都收进一个文件夹"];
 
-function mockRehearsalListen(event: "recording-state" | "rehearsal-heard", handler: (p: unknown) => void): UnlistenFn {
+function mockRehearsalListen(event: RehearsalEvent, handler: (p: unknown) => void): UnlistenFn {
   rehearsalListeners[event].add(handler);
   return () => rehearsalListeners[event].delete(handler);
 }
 
-function mockEmit(event: "recording-state" | "rehearsal-heard", payload: unknown) {
+function mockEmit(event: RehearsalEvent, payload: unknown) {
   rehearsalListeners[event].forEach((h) => h(payload));
 }
 
 function mockPhrase(beat: number, toAgent: boolean): string {
-  if (beat === 1) return MOCK_EXAMPLES[mockExample++ % MOCK_EXAMPLES.length];
-  if (beat === 2) return "这是什么植物，好养吗";
-  return toAgent ? "查一下周六天气，帮我回他要不要带外套" : "去啊，那个我开车吧，嗯早上八点我去小区门口接你们";
+  if (beat === 1) return "去，我开车，八点去接你们。";
+  if (beat === 2) return rehearsalSource ? "Sure! I'll drive and pick you up at 8 a.m." : "翻译成英文";
+  if (beat === 3) return toAgent ? "查一下周六天气，帮我回他要不要带外套" : "我看看天气";
+  if (beat === 4) return "这是什么植物，好养吗";
+  return MOCK_EXAMPLES[mockExample++ % MOCK_EXAMPLES.length];
 }
 
 if (typeof window !== "undefined") {
@@ -687,10 +712,11 @@ if (typeof window !== "undefined") {
       e.preventDefault();
       if (e.repeat || mockHeld) return;
       mockHeld = true;
-      mockToAgent = rehearsalBeat !== 3;
+      mockToAgent = rehearsalBeat >= 4;
       mockEmit("recording-state", true);
     } else if (e.code === "ShiftRight" && mockHeld && rehearsalBeat === 3 && !e.repeat) {
       mockToAgent = !mockToAgent;
+      mockEmit("rehearsal-flipped", mockToAgent);
     }
   });
   window.addEventListener("keyup", (e) => {
@@ -704,8 +730,9 @@ if (typeof window !== "undefined") {
   });
 }
 
-export async function setRehearsal(beat: number | null): Promise<void> {
+export async function setRehearsal(beat: number | null, source: string | null = null): Promise<void> {
   rehearsalBeat = beat;
+  rehearsalSource = source;
   if (beat === null) mockHeld = false;
 }
 

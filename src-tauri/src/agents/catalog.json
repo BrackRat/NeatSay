@@ -23,10 +23,10 @@
     }
   },
   {
-    "id": "antigravity",
-    "name": "Antigravity",
-    "requires": "agy",
-    "launch": { "kind": "command", "program": "agy", "args": ["acp"] }
+    "id": "opencode",
+    "name": "OpenCode",
+    "requires": "opencode",
+    "launch": { "kind": "command", "program": "opencode", "args": ["acp"] }
   },
   {
     "id": "pi",
@@ -38,6 +38,26 @@
       "version": "0.0.36",
       "bin": "pi-acp"
     },
+    "experimental": true
+  },
+  {
+    "id": "omp",
+    "name": "Oh My Pi",
+    "requires": "omp",
+    "launch": { "kind": "command", "program": "omp", "args": ["acp"] },
+    "experimental": true
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "requires": "agy",
+    "launch": { "kind": "command", "program": "agy", "args": ["acp"] }
+  },
+  {
+    "id": "muse",
+    "name": "Muse Code",
+    "requires": "muse",
+    "launch": { "kind": "command", "program": "muse", "args": ["acp"] },
     "experimental": true
   }
 ]

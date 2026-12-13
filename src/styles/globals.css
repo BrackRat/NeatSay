@@ -305,6 +305,8 @@
     align-items: baseline;
     animation: ns-incoming-in 0.32s var(--ease-out-quint) both;
   }
+  /* A part of a row that changed (status, buttons, progress): settles in. */
+  .ns-settle { animation: ns-settle 0.28s var(--ease-out-quint) both; }
   .ns-incoming.is-out { animation: ns-incoming-out 0.3s var(--ease-out-quint) both; }
   /* The agent panel's colours: Obsidian by default, Aluminium with .ns-alu. */
   [data-ns-panel] {
@@ -376,6 +378,8 @@
 @keyframes ns-roll-in-down { from { opacity: 0; transform: translateY(-55%); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ns-roll-out-down { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(55%); } }
 @keyframes ns-blink { 50% { opacity: 0; } }
+@keyframes ns-settle { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes ns-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes ns-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 @keyframes ns-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes ns-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.75); } 50% { opacity: 1; transform: scale(1); } }

@@ -30,13 +30,20 @@ pub struct Route {
     pub flip: bool,
 }
 
-/// Beats 1 and 2 hand the press to the agent; beat 3 starts as dictation and teaches the flip.
+/// The chat: 1 dictates a reply, 2 rewrites the selected text, 3 starts as dictation
+/// and teaches the flip. The scenes: 4 (point at a plant) and 5 (files) go to the agent.
 pub fn route(beat: u8) -> Option<Route> {
     match beat {
-        1 | 2 => Some(Route { to_agent: true, flip: false }),
+        1 | 2 => Some(Route { to_agent: false, flip: false }),
         3 => Some(Route { to_agent: false, flip: true }),
+        4 | 5 => Some(Route { to_agent: true, flip: false }),
         _ => None,
     }
+}
+
+/// The text a press rewrites: the playground's selection, in the rewrite beat only.
+pub fn rewrite_source(beat: u8, selection: Option<&str>) -> Option<String> {
+    selection.filter(|s| beat == 2 && !s.trim().is_empty()).map(str::to_string)
 }
 
 /// A beat as it starts, with its press routed as the beat says.
@@ -54,14 +61,18 @@ pub fn honoured(visible: bool, minimized: bool, focused: bool) -> bool {
 /// behind (window hidden or minimized mid-playground) never swallows a real press.
 pub(crate) fn active(app: &AppHandle, state: &SharedState) -> Option<Rehearsal> {
     let r = (*state.rehearsal.lock().unwrap())?;
-    let front = app.get_webview_window("main").is_some_and(|w| {
+    guide_in_front(app).then_some(r)
+}
+
+/// NeatSay's main window is the one in front (shown, not minimized, focused).
+pub(crate) fn guide_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main").is_some_and(|w| {
         honoured(
             w.is_visible().unwrap_or(false),
             w.is_minimized().unwrap_or(true),
             w.is_focused().unwrap_or(false),
         )
-    });
-    front.then_some(r)
+    })
 }
 
 /// A rehearsal press clears what 重试 would replay, so an error capsule in the
@@ -141,6 +152,7 @@ pub(crate) async fn process(
     duration_ms: u64,
     live: Option<pipeline::LiveAsr>,
     r: Rehearsal,
+    rewrite: Option<String>,
 ) {
     let name = agent_name(&state);
     let my_gen = state.pipeline_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -157,6 +169,8 @@ pub(crate) async fn process(
             duration_ms,
             caption: live.is_some(),
             agent_target: r.to_agent.then(|| name.clone()),
+            agent_window: state.press_can_flip.load(Ordering::SeqCst),
+            rewrite: rewrite.as_deref().map(crate::rewrite::overlay_info),
             ..Default::default()
         },
         true,
@@ -168,7 +182,7 @@ pub(crate) async fn process(
         (config_for_style(&c, style), state.dictionary.lock().unwrap().clone())
     };
     let task = tokio::spawn(async move {
-        pipeline::dictate_streaming_live(&config, &dictionary, &wav, live, None, |_, _| {}).await
+        pipeline::dictate_streaming_live(&config, &dictionary, &wav, live, rewrite.as_deref(), |_, _| {}).await
     });
     *state.active_pipeline.lock().unwrap() = Some(task.abort_handle());
     let joined = task.await;
@@ -196,6 +210,9 @@ pub(crate) async fn process(
             log_hotkey(&state, &format!("rehearsal beat {} heard ({} chars)", heard.beat, heard.text.chars().count()));
             if heard.agent {
                 // The capsule closes; the main window's first scripted frame opens the panel.
+                // The last run's panel is dropped first, so it doesn't flash back in between.
+                state.agent_panel.store(false, Ordering::SeqCst);
+                *state.agent_view.lock().unwrap() = None;
                 hide_overlay(&app, &state);
             } else {
                 let gen = show_overlay(
@@ -245,7 +262,7 @@ mod tests {
         // Not a rehearsal press: the real flip path runs instead.
         assert_eq!(flip_press(&std::sync::Mutex::new(None), true), None);
         // A rehearsal press that can't flip (beat 1, or released) stays as it was.
-        assert_eq!(flip_press(&std::sync::Mutex::new(start(1)), true), Some(None));
+        assert_eq!(flip_press(&std::sync::Mutex::new(start(4)), true), Some(None));
         assert_eq!(flip_press(&std::sync::Mutex::new(start(3)), false), Some(None));
     }
 
@@ -276,11 +293,23 @@ mod tests {
 
     #[test]
     fn each_beat_has_its_route() {
-        assert_eq!(route(1), Some(Route { to_agent: true, flip: false }));
-        assert_eq!(route(2), Some(Route { to_agent: true, flip: false }));
+        // 1 dictate, 2 rewrite the selection, 3 dictate then flip, 4 point at a plant, 5 files.
+        assert_eq!(route(1), Some(Route { to_agent: false, flip: false }));
+        assert_eq!(route(2), Some(Route { to_agent: false, flip: false }));
         assert_eq!(route(3), Some(Route { to_agent: false, flip: true }));
+        assert_eq!(route(4), Some(Route { to_agent: true, flip: false }));
+        assert_eq!(route(5), Some(Route { to_agent: true, flip: false }));
         assert_eq!(route(0), None);
-        assert_eq!(route(4), None);
+        assert_eq!(route(6), None);
+    }
+
+    #[test]
+    fn only_the_rewrite_beat_rewrites_a_selection() {
+        assert_eq!(rewrite_source(2, Some("八点去接你们")), Some("八点去接你们".to_string()));
+        assert_eq!(rewrite_source(2, Some("  ")), None);
+        assert_eq!(rewrite_source(2, None), None);
+        assert_eq!(rewrite_source(1, Some("八点去接你们")), None);
+        assert_eq!(rewrite_source(3, Some("八点去接你们")), None);
     }
 
     #[test]
@@ -300,7 +329,8 @@ mod tests {
         let dictating = Rehearsal { beat: 3, to_agent: false };
         assert_eq!(flipped(dictating), Some(Rehearsal { beat: 3, to_agent: true }));
         assert_eq!(flipped(Rehearsal { beat: 3, to_agent: true }), Some(dictating));
-        assert_eq!(flipped(Rehearsal { beat: 1, to_agent: true }), None);
-        assert_eq!(flipped(Rehearsal { beat: 2, to_agent: true }), None);
+        assert_eq!(flipped(Rehearsal { beat: 1, to_agent: false }), None);
+        assert_eq!(flipped(Rehearsal { beat: 2, to_agent: false }), None);
+        assert_eq!(flipped(Rehearsal { beat: 4, to_agent: true }), None);
     }
 }

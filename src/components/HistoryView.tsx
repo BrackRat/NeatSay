@@ -2,11 +2,11 @@ import * as React from "react";
 import { AppIcon, useAppIcons } from "@/components/AppIcon";
 import {
   ArrowClockwise,
+  ChatCircleDots,
   Copy,
   MagnifyingGlass,
   Microphone,
   PencilSimpleLine,
-  Robot,
   Sparkle,
   Trash,
   WarningCircle,
@@ -175,7 +175,7 @@ const HistoryRow = React.memo(function HistoryRow({
                   "mt-1 flex w-full cursor-default items-start gap-1.5 text-left text-xs leading-relaxed text-ink-2",
                 )}
               >
-                <Robot size={12} className="mt-[3px] shrink-0 text-ink-3" />
+                <ChatCircleDots size={12} className="mt-[3px] shrink-0 text-ink-3" />
                 <span className={cn("min-w-0 whitespace-pre-wrap select-text", !showDiff && "line-clamp-2")}>
                   <HighlightText text={item.polished_text} tokens={tokens} />
                 </span>
@@ -219,7 +219,7 @@ const HistoryRow = React.memo(function HistoryRow({
           {item.agent ? (
             <>
               <Badge variant="neutral">
-                <Robot size={11} />
+                <ChatCircleDots size={11} />
                 {item.agent.agent_name}
               </Badge>
               {item.agent.outcome === "cancelled" ? <Badge variant="neutral">已取消</Badge> : null}

@@ -47,6 +47,7 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
     overlay_style_fields(&dictation, &config, &mut payload);
     attach_app_icon(state, dictation.app.as_ref(), &mut payload);
     payload.caption = crate::dictation::live::wants_live(&config);
+    payload.agent_window = state.press_can_flip.load(Ordering::SeqCst);
     payload.rewrite = state
         .rewrite
         .lock()
@@ -105,8 +106,16 @@ pub(crate) const AGENT_WINDOW: (f64, f64) = (640.0, 640.0);
 /// Shown in the agent window: the panel, or a dictation that will go to an agent.
 pub(crate) fn agent_sized(payload: &OverlayPayload) -> bool {
     payload.state == OverlayState::Agent
+        || (payload.agent_window && payload.state != OverlayState::Hidden)
         || (payload.agent_target.is_some()
             && matches!(payload.state, OverlayState::Listening | OverlayState::Polishing))
+}
+
+/// `next` stays in the agent window `prev` was drawn in: a shown overlay never
+/// shrinks out of it (the resize would flash); it goes back to the capsule window
+/// only once hidden.
+pub(crate) fn carries_agent_window(prev: &OverlayPayload, next: &OverlayPayload) -> bool {
+    agent_sized(prev) && prev.state != OverlayState::Hidden && next.state != OverlayState::Hidden
 }
 
 pub(crate) fn base_overlay_height_logical(payload: &OverlayPayload) -> f64 {
@@ -155,6 +164,7 @@ pub(crate) fn show_overlay(
     payload.gen = gen;
     let (width_logical, height_logical) = {
         let mut guard = state.overlay_payload.lock().unwrap();
+        payload.agent_window |= carries_agent_window(&guard, &payload);
         let size = overlay_size_logical(&guard, &payload);
         *guard = payload.clone();
         size
@@ -385,10 +395,39 @@ mod tests {
     }
 
     #[test]
-    fn leaving_agent_mode_returns_to_the_capsule_window() {
+    fn a_press_that_can_flip_never_resizes_the_window() {
+        let hidden = OverlayPayload::default();
+        let flippable = |state, target: Option<&str>| OverlayPayload {
+            state,
+            agent_window: true,
+            agent_target: target.map(Into::into),
+            ..Default::default()
+        };
+        let plain = flippable(OverlayState::Listening, None);
+        let flipped = flippable(OverlayState::Listening, Some("Pi"));
+        // Sized once at the press; right Shift only morphs the capsule inside it.
+        assert_eq!(overlay_size_logical(&hidden, &plain), AGENT_WINDOW);
+        assert_eq!(overlay_size_logical(&plain, &flipped), AGENT_WINDOW);
+        assert_eq!(overlay_size_logical(&flipped, &plain), AGENT_WINDOW);
+        assert_eq!(overlay_size_logical(&plain, &flippable(OverlayState::Polishing, None)), AGENT_WINDOW);
+    }
+
+    #[test]
+    fn the_agent_window_stays_until_the_overlay_hides() {
         let panel = agent_payload("", 0, false);
+        let flippable = OverlayPayload { state: OverlayState::Polishing, agent_window: true, ..Default::default() };
+        let done = OverlayPayload { state: OverlayState::Done, style: Some(PolishStyle::Natural), ..Default::default() };
         let plain = OverlayPayload { state: OverlayState::Listening, ..Default::default() };
-        assert_eq!(overlay_size_logical(&panel, &plain), (360.0, OVERLAY_HEIGHT));
+        // A visible overlay never shrinks out of the agent window: it would flash.
+        assert!(carries_agent_window(&flippable, &done));
+        assert!(carries_agent_window(&panel, &plain));
+        let carried = OverlayPayload { agent_window: true, ..done.clone() };
+        assert_eq!(overlay_size_logical(&flippable, &carried), AGENT_WINDOW);
+        // Once hidden, the next press starts from the capsule window.
+        let hidden = OverlayPayload::default();
+        assert!(!carries_agent_window(&hidden, &plain));
+        assert!(!carries_agent_window(&flippable, &hidden));
+        assert_eq!(overlay_size_logical(&hidden, &plain), (360.0, OVERLAY_HEIGHT));
     }
 
 }

@@ -94,14 +94,18 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
     }
 
     // In the onboarding playground the beat decides where the press goes; nothing real is read.
+    state.press_in_guide.store(rehearsal::guide_in_front(app), Ordering::SeqCst);
     let rehearsing = rehearsal::active(app, state).and_then(|r| rehearsal::start(r.beat));
     *state.rehearsal_press.lock().unwrap() = rehearsing;
     if let Some(r) = rehearsing {
         let flip = rehearsal::route(r.beat).is_some_and(|route| route.flip);
         state.hotkey_ctrl.set_flip_enabled(flip);
+        state.press_can_flip.store(flip, Ordering::SeqCst);
         *state.press_scene.lock().unwrap() = None;
         *state.agent_job.lock().unwrap() = None;
-        *state.rewrite.lock().unwrap() = None;
+        let source = state.rehearsal_source.lock().unwrap().clone();
+        *state.rewrite.lock().unwrap() = rehearsal::rewrite_source(r.beat, source.as_deref())
+            .map(|source| RewriteJob { source, target: None });
         rehearsal::forget_retry(
             &mut state.last_audio.lock().unwrap(),
             &mut state.last_failed_item_id.lock().unwrap(),
@@ -116,6 +120,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         let want_scene = agent::ready_agent(state).is_some();
         // Right Shift flips the press to the agent only when there is one to go to.
         state.hotkey_ctrl.set_flip_enabled(want_scene);
+        state.press_can_flip.store(want_scene, Ordering::SeqCst);
         let (selection, scene) = agent::read_together(
             || config.rewrite_selection.then(platform::read_selection).flatten(),
             move || want_scene.then(platform::read_scene),
@@ -395,7 +400,8 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
 
     if let Some(r) = rehearsing {
         let live_final = live.0.take().map(live::LiveDictation::into_final);
-        rehearsal::process(app, state, recorded.wav_bytes, recorded.duration_ms, live_final, r).await;
+        let source = rewrite.map(|j| j.source);
+        rehearsal::process(app, state, recorded.wav_bytes, recorded.duration_ms, live_final, r, source).await;
         return;
     }
 
@@ -470,6 +476,7 @@ pub(crate) async fn process_recorded_audio(
                 p.rewrite = rewrite_info.clone();
                 // Keeps the agent window, so the capsule can morph into the panel.
                 p.agent_target = agent_job.as_ref().map(|j| j.entry.name.clone());
+                p.agent_window = state.press_can_flip.load(Ordering::SeqCst);
                 p
             },
             true,

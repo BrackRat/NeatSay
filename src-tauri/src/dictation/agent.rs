@@ -151,16 +151,16 @@ pub fn record(job: &AgentJob, outcome: &str) -> AgentRecord {
 
 /// The default agent, when agent mode is on and it was last seen ready.
 /// Uses what the last detection found; never probes at the press.
-/// The real agent takes presses only once onboarding is done; until then the
-/// playground's scripted one is all there is.
-pub fn agent_allowed(agent_mode: bool, onboarding_completed: bool) -> bool {
-    agent_mode && onboarding_completed
+/// The real agent never takes a press made in the unfinished guide (its playground
+/// has a scripted one); in other apps it works as usual, even while the guide is open.
+pub fn agent_allowed(agent_mode: bool, onboarding_completed: bool, guide_in_front: bool) -> bool {
+    agent_mode && (onboarding_completed || !guide_in_front)
 }
 
 pub(crate) fn ready_agent(state: &SharedState) -> Option<(AgentEntry, Launchable)> {
     let id = {
         let cfg = state.config.lock().unwrap();
-        if !agent_allowed(cfg.agent_mode, cfg.onboarding_completed) {
+        if !agent_allowed(cfg.agent_mode, cfg.onboarding_completed, state.press_in_guide.load(Ordering::SeqCst)) {
             return None;
         }
         cfg.default_agent.clone()?
@@ -250,6 +250,7 @@ pub(crate) fn flip_mode(app: &AppHandle, state: &Arc<SharedState>) {
                 stop_capture();
             }
             show_overlay(app, state, crate::overlay::listening_payload(state), true);
+            let _ = app.emit_to("main", crate::events::REHEARSAL_FLIPPED, next.to_agent);
         }
         return;
     }
@@ -457,14 +458,20 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
 }
 
 /// Hides the panel. A task still running goes on and lands in history.
+/// Closing the panel hides the overlay only when nothing else is in it: a capsule
+/// that is listening or working stays up.
+pub fn close_hides_overlay(recording: bool, processing: bool) -> bool {
+    !recording && !processing
+}
+
 pub(crate) fn close_panel(app: &AppHandle, state: &Arc<SharedState>) {
     if state.agent_panel.swap(false, Ordering::SeqCst) {
         *state.agent_view.lock().unwrap() = None;
         state.overlay_hover.store(false, Ordering::SeqCst);
-        if !state.is_recording.load(Ordering::SeqCst) && !state.is_processing.load(Ordering::SeqCst) {
+        if close_hides_overlay(state.is_recording.load(Ordering::SeqCst), state.is_processing.load(Ordering::SeqCst)) {
             state.hotkey_ctrl.set_active(false);
+            hide_overlay(app, state);
         }
-        hide_overlay(app, state);
     }
 }
 
@@ -488,10 +495,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_real_agent_before_onboarding_is_done() {
-        assert!(agent_allowed(true, true));
-        assert!(!agent_allowed(true, false));
-        assert!(!agent_allowed(false, true));
+    fn closing_the_panel_leaves_a_capsule_in_use_alone() {
+        assert!(close_hides_overlay(false, false));
+        assert!(!close_hides_overlay(true, false));
+        assert!(!close_hides_overlay(false, true));
+    }
+
+    #[test]
+    fn no_real_agent_while_the_unfinished_guide_is_in_front() {
+        // (agent_mode, onboarding_completed, guide_in_front)
+        assert!(agent_allowed(true, true, true));
+        assert!(agent_allowed(true, true, false));
+        assert!(!agent_allowed(true, false, true));
+        // Replaying the guide doesn't switch the agent off in other apps.
+        assert!(agent_allowed(true, false, false));
+        assert!(!agent_allowed(false, true, false));
     }
 
     #[test]
