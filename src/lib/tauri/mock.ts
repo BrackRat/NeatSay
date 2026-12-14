@@ -76,6 +76,7 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
     default_agent: null,
     custom_agents: [],
     disabled_agents: [],
+    hide_overlay_from_capture: false,
   },
   default_prompts: {
     light:

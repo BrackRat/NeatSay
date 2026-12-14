@@ -126,6 +126,8 @@ export interface AppConfig {
   default_agent: string | null;
   custom_agents: AgentEntry[];
   disabled_agents: string[];
+  /** Hide the floating overlay capsule from screen recordings and screenshots. */
+  hide_overlay_from_capture: boolean;
 }
 
 export interface HistoryItem {

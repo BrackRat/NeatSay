@@ -129,6 +129,7 @@ pub fn run() {
             let (hotkey_ctrl, hotkey_rx) =
                 start_hotkey_listener(config.hotkey.clone(), config.trigger_mode)?;
             hotkey_ctrl.set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
+            overlay::set_overlay_capturable_flag(!config.hide_overlay_from_capture);
 
             let shared = Arc::new(SharedState {
                 storage,

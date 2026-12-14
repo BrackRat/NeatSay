@@ -95,6 +95,21 @@ export function DeviceSection({ config, microphones: initialMics, onSaveConfig }
         <div className="flex items-center justify-between gap-4 py-3.5">
           <div>
             <div className="text-xs font-medium text-foreground">
+              录屏与截屏中隐藏悬浮条
+            </div>
+          </div>
+          <Switch
+            checked={config.hide_overlay_from_capture}
+            onCheckedChange={(checked) =>
+              onSaveConfig({ ...config, hide_overlay_from_capture: checked })
+            }
+            aria-label="录屏与截屏中隐藏悬浮条"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 py-3.5">
+          <div>
+            <div className="text-xs font-medium text-foreground">
               开机自动启动
             </div>
           </div>
