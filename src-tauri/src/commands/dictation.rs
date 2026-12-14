@@ -62,7 +62,7 @@ pub async fn retry_last_dictation(
 }
 
 #[tauri::command]
-pub fn start_manual_dictation(
+pub async fn start_manual_dictation(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
 ) -> Result<(), String> {
@@ -98,17 +98,17 @@ pub fn list_recent_apps(state: State<'_, Arc<SharedState>>) -> Vec<AppIdentity> 
 }
 
 #[tauri::command]
-pub fn select_dictation_style(
+pub async fn select_dictation_style(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
     style: PolishStyle,
     via_wheel: Option<bool>,
-) -> bool {
+) -> Result<bool, String> {
     let changed = apply_dictation_style(&app, state.inner(), style);
     if changed {
         record_wheel_style_hint(&app, state.inner(), via_wheel.unwrap_or(false));
     }
-    changed
+    Ok(changed)
 }
 
 /// "Always use this in <app>": save the last dictation's style as that app's rule.

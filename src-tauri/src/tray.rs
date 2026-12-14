@@ -121,34 +121,36 @@ pub(crate) fn show_main_window_at(app: &AppHandle, navigate: Option<&str>) {
     else {
         return;
     };
-    let win = match WebviewWindowBuilder::from_config(app, &main_cfg)
-        .and_then(|b| b.background_color(initial_bg).build())
-    {
-        Ok(w) => w,
-        Err(_) => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-            return;
-        }
-    };
-    crate::platform::prepare_webview_window(&win);
-
-    // Frontend calls `reveal_main_window` after its first painted frame to avoid
-    // flashing a blank WebView2 surface; fall back after 3s if it ever stalls.
-    let app_show = app.clone();
+    // Build off the main thread: Tauri's WebviewWindowBuilder::build() can deadlock
+    // on Windows when invoked synchronously from event handlers (e.g. tray menu/click).
+    let app_build = app.clone();
     let state_show = state.inner().clone();
     tauri::async_runtime::spawn(async move {
+        let win = match WebviewWindowBuilder::from_config(&app_build, &main_cfg)
+            .and_then(|b| b.background_color(initial_bg).build())
+        {
+            Ok(w) => w,
+            Err(_) => {
+                if let Some(w) = app_build.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+                return;
+            }
+        };
+        crate::platform::prepare_webview_window(&win);
+
+        // Frontend calls `reveal_main_window` after its first painted frame to avoid
+        // flashing a blank WebView2 surface; fall back after 3s if it ever stalls.
         tokio::time::sleep(Duration::from_secs(3)).await;
         if state_show.pending_initial_show.swap(false, Ordering::SeqCst) {
-            if let Some(win) = app_show.get_webview_window("main") {
+            if let Some(win) = app_build.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.set_focus();
             }
             if let Some(target) = state_show.pending_navigate.lock().unwrap().take() {
-                let _ = app_show.emit_to("main", crate::events::NAVIGATE, target);
+                let _ = app_build.emit_to("main", crate::events::NAVIGATE, target);
             }
         }
     });

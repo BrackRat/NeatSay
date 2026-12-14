@@ -12,11 +12,17 @@ pub fn set_hotkey_capture_mode(state: State<'_, Arc<SharedState>>, capturing: bo
     state.hotkey_ctrl.set_paused(capturing);
 }
 
+// Must be async: first dictation lazily builds the "overlay" WebView2 window,
+// which deadlocks on Windows if called from a synchronous command on the main thread.
 #[tauri::command]
-pub fn trigger_webview_hotkey(app: AppHandle, state: State<'_, Arc<SharedState>>, action: String) {
+pub async fn trigger_webview_hotkey(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    action: String,
+) -> Result<(), String> {
     if state.hotkey_ctrl.is_paused() {
         log_hotkey(state.inner(), &format!("webview {action} ignored (paused)"));
-        return;
+        return Ok(());
     }
     let evt = match action.as_str() {
         "toggle" => HotkeyEvent::Toggle,
@@ -34,22 +40,23 @@ pub fn trigger_webview_hotkey(app: AppHandle, state: State<'_, Arc<SharedState>>
             );
             state.window_flip_armed.store(armed, std::sync::atomic::Ordering::SeqCst);
             log_hotkey(state.inner(), &format!("webview flip-arm armed={armed}"));
-            return;
+            return Ok(());
         }
         "flip" => {
             if !state.window_flip_armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                return;
+                return Ok(());
             }
             HotkeyEvent::FlipMode
         }
-        _ => return,
+        _ => return Ok(()),
     };
     if let Some(kind) = trigger_kind(&evt) {
         if !claim_trigger(state.inner(), TriggerSource::Webview, kind) {
             log_hotkey(state.inner(), &format!("webview {action} dup"));
-            return;
+            return Ok(());
         }
     }
     log_hotkey(state.inner(), &format!("webview {action}"));
     dispatch_hotkey_event(&app, state.inner(), evt);
+    Ok(())
 }
