@@ -397,14 +397,14 @@
   .ns-popup[data-side="right"][data-ending-style]    { translate: -4px 0; }
 }
 
-@keyframes ns-incoming-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ns-incoming-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
 @keyframes ns-incoming-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-4px); } }
 @keyframes ns-wipe { to { clip-path: inset(0 0 0 0); } }
 @keyframes ns-head { 0% { left: 0; opacity: 1; } 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
-@keyframes ns-roll-in-up { from { opacity: 0; transform: translateY(55%); } to { opacity: 1; transform: translateY(0); } }
-@keyframes ns-roll-out-up { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-55%); } }
-@keyframes ns-roll-in-down { from { opacity: 0; transform: translateY(-55%); } to { opacity: 1; transform: translateY(0); } }
-@keyframes ns-roll-out-down { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(55%); } }
+@keyframes ns-roll-in-up { from { opacity: 0; transform: translateY(55%); } to { opacity: 1; transform: none; } }
+@keyframes ns-roll-out-up { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-55%); } }
+@keyframes ns-roll-in-down { from { opacity: 0; transform: translateY(-55%); } to { opacity: 1; transform: none; } }
+@keyframes ns-roll-out-down { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(55%); } }
 @keyframes ns-blink { 50% { opacity: 0; } }
 @keyframes ns-settle { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @keyframes ns-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
@@ -574,10 +574,10 @@ dialog.ns-dialog:modal::backdrop {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 .ns-tab-active {
-  animation: ns-tab-in 140ms var(--ease-out-quint) both;
+  animation: ns-tab-in 140ms var(--ease-out-quint);
 }

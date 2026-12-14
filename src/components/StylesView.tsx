@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   DndContext,
@@ -294,18 +295,21 @@ export function StylesView({ config, defaultPrompts, onSaveConfig, onOpenSetting
             </SortableContext>
           </DroppableSection>
 
-          <DragOverlay>
-            {activeStyle ? (
-              <StyleCardFace
-                style={activeStyle}
-                slot={activeIndex < qCount ? activeIndex + 1 : null}
-                isDefault={activeStyle.id === config.polish_style}
-                isOpen={activeStyle.id === openId}
-                isOverlay
-                className="w-full"
-              />
-            ) : null}
-          </DragOverlay>
+          {createPortal(
+            <DragOverlay>
+              {activeStyle ? (
+                <StyleCardFace
+                  style={activeStyle}
+                  slot={activeIndex < qCount ? activeIndex + 1 : null}
+                  isDefault={activeStyle.id === config.polish_style}
+                  isOpen={activeStyle.id === openId}
+                  isOverlay
+                  className="w-full"
+                />
+              ) : null}
+            </DragOverlay>,
+            document.body
+          )}
         </DndContext>
       </div>
 
