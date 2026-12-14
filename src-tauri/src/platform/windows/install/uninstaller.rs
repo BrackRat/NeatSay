@@ -47,10 +47,30 @@ fn get_setup_state(state: State<'_, UninstallerState>) -> SetupStateDto {
 }
 
 #[tauri::command]
-fn show_setup_window(window: tauri::WebviewWindow) {
+fn show_setup_window(
+    window: tauri::WebviewWindow,
+    viewport_w: Option<f64>,
+    viewport_h: Option<f64>,
+    desired_w: Option<f64>,
+    desired_h: Option<f64>,
+) {
     install_ops::apply_window_chrome(&window, true);
+    if let (Some(vw), Some(vh), Some(dw), Some(dh)) = (viewport_w, viewport_h, desired_w, desired_h) {
+        install_ops::fit_window_to_css_viewport(&window, vw, vh, dw, dh, true);
+    }
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+#[tauri::command]
+fn fit_setup_window(
+    window: tauri::WebviewWindow,
+    viewport_w: f64,
+    viewport_h: f64,
+    desired_w: f64,
+    desired_h: f64,
+) {
+    install_ops::fit_window_to_css_viewport(&window, viewport_w, viewport_h, desired_w, desired_h, false);
 }
 
 #[tauri::command]
@@ -155,6 +175,7 @@ pub fn run_uninstaller() {
         .invoke_handler(tauri::generate_handler![
             get_setup_state,
             show_setup_window,
+            fit_setup_window,
             minimize_setup_window,
             close_setup_window,
             start_uninstall,

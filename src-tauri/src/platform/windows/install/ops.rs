@@ -174,6 +174,90 @@ pub fn disable_default_context_menu(window: &tauri::WebviewWindow) {
     });
 }
 
+pub fn compute_fitted_physical_size(
+    phys_w: u32,
+    phys_h: u32,
+    viewport_w: f64,
+    viewport_h: f64,
+    desired_css_w: f64,
+    desired_css_h: f64,
+    max_phys: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    if phys_w == 0
+        || phys_h == 0
+        || !viewport_w.is_finite()
+        || !viewport_h.is_finite()
+        || !desired_css_w.is_finite()
+        || !desired_css_h.is_finite()
+        || viewport_w <= 0.0
+        || viewport_h <= 0.0
+        || desired_css_w <= 0.0
+        || desired_css_h <= 0.0
+    {
+        return None;
+    }
+
+    let scale_x = phys_w as f64 / viewport_w;
+    let scale_y = phys_h as f64 / viewport_h;
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return None;
+    }
+
+    let mut target_w = (desired_css_w * scale_x).round().max(1.0) as u32;
+    let mut target_h = (desired_css_h * scale_y).round().max(1.0) as u32;
+    if let Some((max_w, max_h)) = max_phys {
+        target_w = target_w.min(max_w.max(1));
+        target_h = target_h.min(max_h.max(1));
+    }
+
+    if target_w.abs_diff(phys_w) <= 1 && target_h.abs_diff(phys_h) <= 1 {
+        return None;
+    }
+    Some((target_w, target_h))
+}
+
+/// Resize the window in physical pixels so the WebView renders at least
+/// `(desired_css_w, desired_css_h)` CSS pixels, handling Windows Text Scale
+/// Factor, multi-monitor DPI mismatches, and content overflow.
+pub fn fit_window_to_css_viewport(
+    window: &tauri::WebviewWindow,
+    viewport_w: f64,
+    viewport_h: f64,
+    desired_css_w: f64,
+    desired_css_h: f64,
+    recenter: bool,
+) {
+    let Ok(inner) = window.inner_size() else {
+        return;
+    };
+    let max_phys = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .map(|m| {
+            let wa = m.work_area().size;
+            (wa.width.saturating_sub(32), wa.height.saturating_sub(32))
+        });
+
+    if let Some((target_w, target_h)) = compute_fitted_physical_size(
+        inner.width,
+        inner.height,
+        viewport_w,
+        viewport_h,
+        desired_css_w,
+        desired_css_h,
+        max_phys,
+    ) {
+        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            target_w, target_h,
+        )));
+        if recenter {
+            let _ = window.center();
+        }
+    }
+}
+
 pub fn apply_window_chrome(window: &tauri::WebviewWindow, dark: bool) {
     disable_default_context_menu(window);
     let bg = if dark {
@@ -729,6 +813,37 @@ mod tests {
         assert_eq!(
             cmd,
             "\"C:\\Program Files\\NeatSay\\neatsay.exe\" --autostart"
+        );
+    }
+
+    #[test]
+    fn fitted_physical_size_handles_scaling_and_clamping() {
+        // Normal 100% and 125% display scaling: viewport already matches desired -> no-op
+        assert_eq!(
+            compute_fitted_physical_size(480, 368, 480.0, 368.0, 480.0, 368.0, Some((1888, 1008))),
+            None
+        );
+        assert_eq!(
+            compute_fitted_physical_size(600, 460, 480.0, 368.0, 480.0, 368.0, Some((1888, 1008))),
+            None
+        );
+
+        // 125% TextScaleFactor or DPI mismatch: 480x368 physical window with 384x294.4 CSS viewport
+        assert_eq!(
+            compute_fitted_physical_size(480, 368, 384.0, 294.4, 480.0, 368.0, Some((1888, 1008))),
+            Some((600, 460))
+        );
+
+        // 125% display scaling + 125% TextScaleFactor (effective 1.5625x)
+        assert_eq!(
+            compute_fitted_physical_size(600, 460, 384.0, 294.4, 480.0, 368.0, Some((1888, 1008))),
+            Some((750, 575))
+        );
+
+        // Clamped to monitor work area on small screens
+        assert_eq!(
+            compute_fitted_physical_size(480, 368, 240.0, 184.0, 480.0, 368.0, Some((800, 600))),
+            Some((800, 600))
         );
     }
 }
