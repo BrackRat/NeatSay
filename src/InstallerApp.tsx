@@ -11,6 +11,7 @@ import {
 import { BrandMark } from "@/components/BrandMark";
 import {
   closeSetupWindow,
+  fitSetupWindow,
   getSetupState,
   isTauri,
   launchApp,
@@ -23,6 +24,7 @@ import {
   startUninstall,
   type SetupDonePayload,
   type SetupStateDto,
+  type SetupWindowFit,
   type UnlistenFn,
 } from "@/installer/bridge";
 
@@ -37,6 +39,9 @@ type ViewPhase =
 const EASE_QUINT = [0.2, 0, 0, 1] as const;
 const MIN_PROGRESS_MS = 1150;
 const SETTLE_AT_100_MS = 220;
+const BASE_WIDTH = 480;
+const BASE_HEIGHT_INSTALL = 368;
+const BASE_HEIGHT_UNINSTALL = 324;
 
 function compareSemver(a: string, b: string): number {
   const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
@@ -107,6 +112,35 @@ export function InstallerApp() {
   phaseRef.current = phase;
   const realPercentRef = React.useRef(0);
   const pendingDoneRef = React.useRef<SetupDonePayload | null>(null);
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const mainRef = React.useRef<HTMLElement | null>(null);
+  const shownRef = React.useRef(false);
+
+  const baseHeight =
+    (setupState?.mode ?? urlMode) === "uninstall"
+      ? BASE_HEIGHT_UNINSTALL
+      : BASE_HEIGHT_INSTALL;
+
+  const measureFit = React.useCallback(
+    (overrideBaseHeight?: number): SetupWindowFit => {
+      const targetBaseH = overrideBaseHeight ?? baseHeight;
+      const root = rootRef.current;
+      const main = mainRef.current;
+      const contentH =
+        root && main
+          ? root.offsetHeight - main.clientHeight + main.scrollHeight
+          : targetBaseH;
+      return {
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+        desiredW: BASE_WIDTH,
+        desiredH: Math.ceil(Math.max(targetBaseH, contentH)),
+      };
+    },
+    [baseHeight]
+  );
+  const measureFitRef = React.useRef(measureFit);
+  measureFitRef.current = measureFit;
 
   React.useEffect(() => {
     let unlistenProgress: UnlistenFn | undefined;
@@ -141,8 +175,13 @@ export function InstallerApp() {
         if (st.mode === "uninstall") {
           setPhase("uninstall-confirm");
         }
+        const resolvedBaseH =
+          st.mode === "uninstall" ? BASE_HEIGHT_UNINSTALL : BASE_HEIGHT_INSTALL;
         requestAnimationFrame(() => {
-          void showSetupWindow();
+          requestAnimationFrame(() => {
+            shownRef.current = true;
+            void showSetupWindow(measureFitRef.current(resolvedBaseH));
+          });
         });
       } else {
         const mock: SetupStateDto = {
@@ -163,6 +202,25 @@ export function InstallerApp() {
       unlistenDone?.();
     };
   }, [urlMode]);
+
+  // Re-fit window on DPI/monitor/zoom changes or when an error banner expands content.
+  React.useEffect(() => {
+    if (!isTauri()) return;
+    let rafId = 0;
+    const scheduleFit = () => {
+      if (!shownRef.current) return;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        void fitSetupWindow(measureFit());
+      });
+    };
+    scheduleFit();
+    window.addEventListener("resize", scheduleFit);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", scheduleFit);
+    };
+  }, [errorMsg, measureFit]);
 
   // Smooth 60fps progress pacing so fast installs feel tactile rather than flashing past.
   React.useEffect(() => {
@@ -301,7 +359,10 @@ export function InstallerApp() {
   }, [existing, version]);
 
   return (
-    <div className="flex h-screen w-screen flex-col border border-line bg-bg text-ink">
+    <div
+      ref={rootRef}
+      className="flex h-screen w-screen flex-col border border-line bg-bg text-ink"
+    >
       {/* Custom Frameless Titlebar */}
       <header
         data-tauri-drag-region
@@ -337,7 +398,10 @@ export function InstallerApp() {
       </div>
 
       {/* Main Content */}
-      <main className="flex flex-1 flex-col justify-between px-6 pb-5">
+      <main
+        ref={mainRef}
+        className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto overflow-x-hidden px-6 pb-5"
+      >
         <AnimatePresence mode="wait" initial={false}>
           {phase === "ready" && (
             <motion.div
