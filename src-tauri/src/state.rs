@@ -40,7 +40,7 @@ pub(crate) struct SharedState {
     pub(crate) press_can_flip: AtomicBool,
     /// The window saw a right-Shift press while recording; its release flips.
     pub(crate) window_flip_armed: AtomicBool,
-    pub(crate) last_trigger: std::sync::Mutex<(u64, TriggerSource)>,
+    pub(crate) last_trigger: std::sync::Mutex<(u64, TriggerSource, TriggerKind)>,
     /// Style of the dictation being recorded; locked when recording stops.
     pub(crate) dictation: std::sync::Mutex<DictationStyle>,
     /// Locked style and app of the last recording, for retry and "remember".
@@ -87,18 +87,26 @@ pub(crate) enum TriggerSource {
     Webview,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TriggerKind {
+    Toggle,
+    Start,
+    Stop,
+    FlipMode,
+}
+
 /// Inside a NeatSay window one key press reaches us twice: from the global hook
 /// and from the window's own listener. Returns false for the second of the two
-/// (the other source fired within 250 ms), so a press toggles exactly once.
-/// Start/Toggle/Stop must run once per press: a second Stop would bump the
-/// recording generation and silently drop the first Stop's audio. Cancel is
-/// idempotent and needs no de-duplication. A flip toggles, so a tap reported by
-/// both sources would flip back: it is claimed too.
-pub(crate) fn needs_claim(evt: &HotkeyEvent) -> bool {
-    matches!(
-        evt,
-        HotkeyEvent::Toggle | HotkeyEvent::Start | HotkeyEvent::Stop | HotkeyEvent::FlipMode
-    )
+/// (the other source fired the same kind within 250 ms), so a press toggles
+/// exactly once while distinct kinds (e.g. Start followed by Stop) never collide.
+pub(crate) fn trigger_kind(evt: &HotkeyEvent) -> Option<TriggerKind> {
+    match evt {
+        HotkeyEvent::Toggle => Some(TriggerKind::Toggle),
+        HotkeyEvent::Start => Some(TriggerKind::Start),
+        HotkeyEvent::Stop => Some(TriggerKind::Stop),
+        HotkeyEvent::FlipMode => Some(TriggerKind::FlipMode),
+        _ => None,
+    }
 }
 
 /// The window saw Shift go down while recording: it arms a flip only if the right
@@ -107,32 +115,40 @@ pub(crate) fn window_flip_arms(right_shift_down: bool, recording: bool) -> bool 
     right_shift_down && recording
 }
 
-pub(crate) fn claim_trigger(state: &SharedState, src: TriggerSource) -> bool {
+pub(crate) fn claim_trigger(state: &SharedState, src: TriggerSource, kind: TriggerKind) -> bool {
     let now = monotonic_ms();
     let mut last = state.last_trigger.lock().unwrap();
-    if is_duplicate_trigger(*last, now, src) {
+    if is_duplicate_trigger(*last, now, src, kind) {
         return false;
     }
-    *last = (now, src);
+    *last = (now, src, kind);
     true
 }
 
 pub(crate) fn is_duplicate_trigger(
-    last: (u64, TriggerSource),
+    last: (u64, TriggerSource, TriggerKind),
     now: u64,
     src: TriggerSource,
+    kind: TriggerKind,
 ) -> bool {
-    last.1 != src && last.0 > 0 && now.saturating_sub(last.0) < 250
+    last.2 == kind && last.1 != src && last.0 > 0 && now.saturating_sub(last.0) < 250
 }
 
 #[cfg(test)]
 mod trigger_dedup_tests {
-    use super::{is_duplicate_trigger, TriggerSource::*};
+    use super::{is_duplicate_trigger, TriggerKind::*, TriggerSource::*};
 
     #[test]
     fn same_press_from_other_source_is_dropped() {
-        assert!(is_duplicate_trigger((1000, Hook), 1040, Webview));
-        assert!(is_duplicate_trigger((1000, Webview), 1040, Hook));
+        assert!(is_duplicate_trigger((1000, Hook, Toggle), 1040, Webview, Toggle));
+        assert!(is_duplicate_trigger((1000, Webview, Start), 1040, Hook, Start));
+    }
+
+    #[test]
+    fn different_kinds_within_window_are_not_dropped() {
+        // Start claimed by Webview must not drop a Stop from Hook 130 ms later.
+        assert!(!is_duplicate_trigger((1000, Webview, Start), 1130, Hook, Stop));
+        assert!(!is_duplicate_trigger((1000, Webview, Start), 1130, Hook, FlipMode));
     }
 
     #[test]
@@ -147,14 +163,17 @@ mod trigger_dedup_tests {
     #[test]
     fn a_flip_tap_is_claimed_like_a_press() {
         // The window's listener and the hook may both report one right-Shift tap.
-        assert!(super::needs_claim(&crate::platform::HotkeyEvent::FlipMode));
+        assert_eq!(
+            super::trigger_kind(&crate::platform::HotkeyEvent::FlipMode),
+            Some(FlipMode)
+        );
     }
 
     #[test]
     fn same_source_and_later_presses_pass() {
-        assert!(!is_duplicate_trigger((1000, Hook), 1100, Hook));
-        assert!(!is_duplicate_trigger((1000, Hook), 1300, Webview));
-        assert!(!is_duplicate_trigger((0, Hook), 10, Webview));
+        assert!(!is_duplicate_trigger((1000, Hook, Toggle), 1100, Hook, Toggle));
+        assert!(!is_duplicate_trigger((1000, Hook, Toggle), 1300, Webview, Toggle));
+        assert!(!is_duplicate_trigger((0, Hook, Toggle), 10, Webview, Toggle));
     }
 }
 

@@ -85,18 +85,23 @@ export function isModifierOnlyChord(keys: number[]): boolean {
 export function hasExtraModifiers(
   keys: number[],
   held: ReadonlySet<number>,
-  e?: Pick<KeyboardEvent, "ctrlKey" | "altKey" | "shiftKey" | "metaKey">
+  e?: Pick<KeyboardEvent, "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "key" | "code">
 ): boolean {
-  if (ALL_CONCRETE_MODIFIERS.some((m) => !keyBelongsToHotkey(keys, m) && held.has(m))) {
+  const isAltGr = Boolean(e && (e.key === "AltGraph" || e.code === "AltRight"));
+  const allowsAlt = keys.some((k) => k === 0x12 || k === 0xa4 || k === 0xa5);
+  if (
+    ALL_CONCRETE_MODIFIERS.some(
+      (m) => !(m === 0xa2 && isAltGr && allowsAlt) && !keyBelongsToHotkey(keys, m) && held.has(m)
+    )
+  ) {
     return true;
   }
   if (!e) return false;
   const allowsCtrl = keys.some((k) => k === 0x11 || k === 0xa2 || k === 0xa3);
-  const allowsAlt = keys.some((k) => k === 0x12 || k === 0xa4 || k === 0xa5);
   const allowsShift = keys.some((k) => k === 0x10 || k === 0xa0 || k === 0xa1);
   const allowsMeta = keys.some((k) => k === 0x5b || k === 0x5c);
   return (
-    (e.ctrlKey && !allowsCtrl) ||
+    (e.ctrlKey && !allowsCtrl && !(isAltGr && allowsAlt)) ||
     (e.altKey && !allowsAlt) ||
     (e.shiftKey && !allowsShift) ||
     (e.metaKey && !allowsMeta)
