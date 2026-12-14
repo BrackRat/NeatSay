@@ -1,6 +1,6 @@
 [package]
 name = "neatsay-setup"
-version = "0.11.0"
+version = "0.11.1"
 description = "NeatSay 安装程序"
 authors = ["NeatSay"]
 edition = "2021"
