@@ -8,8 +8,8 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{GetLastError, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VK_ESCAPE,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, VK_ESCAPE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
@@ -48,6 +48,8 @@ struct HookRuntime {
     pending_down_ms: AtomicU32,
     /// Active one-shot Win32 timer ID on the hook thread (0 = none).
     grace_timer_id: AtomicUsize,
+    /// True while Windows' synthetic LCtrl (scanCode 0x21D) for AltGr is held.
+    altgr_ctrl_down: AtomicBool,
     pressed_keys: KeyBitset,
     swallowed_keys: KeyBitset,
     swallowed_down_ms: [AtomicU32; 256],
@@ -127,6 +129,8 @@ impl HotkeyController {
         self.runtime.chord_active.store(false, Ordering::SeqCst);
         self.runtime.auto_stop_on_up.store(false, Ordering::SeqCst);
         self.runtime.pending_modifier_chord.store(false, Ordering::SeqCst);
+        self.runtime.flip_armed.store(false, Ordering::SeqCst);
+        self.runtime.altgr_ctrl_down.store(false, Ordering::SeqCst);
         self.runtime.pressed_keys.clear_all();
         self.runtime.swallowed_keys.clear_all();
     }
@@ -149,6 +153,7 @@ pub fn start_hotkey_listener(
         pending_modifier_chord: AtomicBool::new(false),
         pending_down_ms: AtomicU32::new(0),
         grace_timer_id: AtomicUsize::new(0),
+        altgr_ctrl_down: AtomicBool::new(false),
         pressed_keys: KeyBitset::new(),
         swallowed_keys: KeyBitset::new(),
         swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -235,11 +240,11 @@ unsafe fn start_grace_timer(rt: &HookRuntime) {
 }
 
 unsafe fn send_alt_menu_mask() {
-    let make = |flags: u32| INPUT {
+    let make = |w_vk: u16, flags: u32| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VK_ALT_MENU_MASK,
+                wVk: w_vk,
                 wScan: 0,
                 dwFlags: flags,
                 time: 0,
@@ -247,7 +252,39 @@ unsafe fn send_alt_menu_mask() {
             },
         },
     };
-    let inputs = [make(0), make(KEYEVENTF_KEYUP)];
+    let inputs = [make(VK_ALT_MENU_MASK, 0), make(VK_ALT_MENU_MASK, KEYEVENTF_KEYUP)];
+    SendInput(
+        inputs.len() as u32,
+        inputs.as_ptr(),
+        std::mem::size_of::<INPUT>() as i32,
+    );
+}
+
+/// Atomically injects `[0xE8 down, 0xE8 up, vk up]` so the foreground app sees
+/// the mask key *before* Alt is released (suppressing Windows' menu-bar focus).
+unsafe fn send_alt_menu_mask_and_release(vk: u32) {
+    let make = |w_vk: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: w_vk,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: NEATSAY_EXTRA_INFO,
+            },
+        },
+    };
+    let up_flags = if vk == 0xA5 {
+        KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY
+    } else {
+        KEYEVENTF_KEYUP
+    };
+    let inputs = [
+        make(VK_ALT_MENU_MASK, 0),
+        make(VK_ALT_MENU_MASK, KEYEVENTF_KEYUP),
+        make(vk as u16, up_flags),
+    ];
     SendInput(
         inputs.len() as u32,
         inputs.as_ptr(),
@@ -263,6 +300,15 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                 let msg = wparam as u32;
                 let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                if kb.vkCode == 0xA2 {
+                    if is_down {
+                        // On AltGr layouts Windows injects a synthetic LCtrl (scanCode 0x21D)
+                        // right before Right Alt; remember it so Right Alt isn't rejected.
+                        rt.altgr_ctrl_down.store(kb.scanCode == 0x21D, Ordering::Relaxed);
+                    } else if is_up {
+                        rt.altgr_ctrl_down.store(false, Ordering::Relaxed);
+                    }
+                }
                 let outcome = handle_key_event(rt, kb.vkCode, is_down, is_up, kb.time, |k| {
                     (GetAsyncKeyState(k as i32) as u16 & 0x8000) != 0
                 });
@@ -273,6 +319,12 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                     start_grace_timer(rt);
                 }
                 if outcome.mask_alt_menu {
+                    if is_up {
+                        // Swallow physical Alt UP and re-emit it after 0xE8 so the
+                        // foreground app receives 0xE8 before WM_SYSKEYUP(Alt).
+                        send_alt_menu_mask_and_release(kb.vkCode);
+                        return 1;
+                    }
                     send_alt_menu_mask();
                 }
                 // With a NeatSay window in front, the hook still acts on the key but
@@ -321,6 +373,20 @@ fn cancel_pending(rt: &HookRuntime, outcome: &mut KeyOutcome) {
     }
 }
 
+fn extra_modifier_down<F>(rt: &HookRuntime, keys: &[u32], async_is_down: &F) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    let ignore_altgr_ctrl =
+        chord_contains_alt(keys) && rt.altgr_ctrl_down.load(Ordering::Relaxed);
+    has_extra_modifiers(keys, |k| {
+        if k == 0xA2 && ignore_altgr_ctrl {
+            return false;
+        }
+        async_is_down(k)
+    })
+}
+
 /// Called when the pure-modifier hold grace timer expires on the hook thread.
 /// Returns `true` if an Alt menu-mask key should be injected.
 fn handle_grace_timeout<F>(rt: &HookRuntime, async_is_down: F) -> bool
@@ -334,7 +400,7 @@ where
     let mode = rt.mode.lock().map(|g| *g).unwrap_or(TriggerMode::Hold);
     if !is_modifier_only_chord(&keys)
         || !is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k) && async_is_down(k))
-        || has_extra_modifiers(&keys, |k| rt.pressed_keys.is_down(k) || async_is_down(k))
+        || extra_modifier_down(rt, &keys, &async_is_down)
     {
         rt.pending_modifier_chord.store(false, Ordering::SeqCst);
         return false;
@@ -387,7 +453,13 @@ where
     if is_down {
         if vk == VK_ESCAPE as u32 && rt.active.load(Ordering::Relaxed) {
             cancel_pending(rt, &mut outcome);
-            if !rt.swallowed_keys.is_down(vk) {
+            let repeat = rt.swallowed_keys.is_down(vk)
+                && (vk as usize) < 256
+                && is_within_repeat_window(
+                    rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed),
+                    time_ms,
+                );
+            if !repeat {
                 let _ = rt.tx.send(HotkeyEvent::Cancel);
             }
             if (vk as usize) < 256 {
@@ -475,16 +547,28 @@ where
         // (e.g. Alt+Tab, Alt+F4, Alt+Ctrl+A) before it can trigger.
         if fresh && !key_belongs_to_chord(&keys, vk) {
             cancel_pending(rt, &mut outcome);
+            // Slow Alt+Tab / Alt+F4: if a pure-Alt hotkey already fired after the grace
+            // window and the user presses Tab (0x09) or F4 (0x73) while still holding Alt,
+            // cancel the accidental recording and let the system shortcut proceed.
+            if (vk == 0x09 || vk == 0x73)
+                && is_modifier_only_chord(&keys)
+                && chord_contains_alt(&keys)
+                && rt.chord_active.swap(false, Ordering::SeqCst)
+            {
+                rt.auto_stop_on_up.store(false, Ordering::Relaxed);
+                let _ = rt.tx.send(HotkeyEvent::Cancel);
+            }
         }
         if fresh && key_belongs_to_chord(&keys, vk) {
-            resync_chord_state(rt, &keys, vk, time_ms, &async_is_down);
+            resync_chord_state(rt, &keys, vk, time_ms, &async_is_down, &mut outcome);
         }
         rt.pressed_keys.set(vk);
         if key_belongs_to_chord(&keys, vk)
             && is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
         {
-            // Strict modifier match: ignore if any extra modifier (e.g. Ctrl in Ctrl+Alt+A) is held.
-            if has_extra_modifiers(&keys, |k| rt.pressed_keys.is_down(k) || async_is_down(k)) {
+            // Strict modifier match: check live OS key state (not pressed_keys) so a missed
+            // key-up on an extra modifier (e.g. Ctrl eaten by a screenshot tool) never sticks.
+            if extra_modifier_down(rt, &keys, &async_is_down) {
                 cancel_pending(rt, &mut outcome);
                 return outcome;
             }
@@ -594,6 +678,7 @@ fn resync_chord_state<F>(
     vk: u32,
     now_ms: u32,
     async_is_down: &F,
+    outcome: &mut KeyOutcome,
 ) where
     F: Fn(u32) -> bool,
 {
@@ -635,6 +720,7 @@ fn resync_chord_state<F>(
     }
     if !others_held {
         rt.chord_active.store(false, Ordering::SeqCst);
+        cancel_pending(rt, outcome);
     }
 }
 
@@ -659,6 +745,7 @@ mod tests {
             pending_modifier_chord: AtomicBool::new(false),
             pending_down_ms: AtomicU32::new(0),
             grace_timer_id: AtomicUsize::new(0),
+            altgr_ctrl_down: AtomicBool::new(false),
             pressed_keys: KeyBitset::new(),
             swallowed_keys: KeyBitset::new(),
             swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -1079,5 +1166,127 @@ mod tests {
         let sp2 = handle_key_event(rt, 0x20, true, false, 2020, |k| k == 0xA4);
         assert!(sp2.swallow);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![HotkeyEvent::Start]);
+    }
+
+    #[test]
+    fn missed_ctrl_keyup_after_ctrl_alt_a_does_not_poison_future_left_alt() {
+        for mode in [TriggerMode::Toggle, TriggerMode::Auto, TriggerMode::Hold] {
+            let (ctrl, rx) = test_runtime(vec![0xA4], mode);
+            let rt = &ctrl.runtime;
+
+            // Ctrl+Alt+A screenshot: Ctrl key-up is dropped/eaten by the screenshot tool,
+            // leaving 0xA2 stuck in `pressed_keys` while the OS reports Ctrl is up.
+            handle_key_event(rt, 0xA2, true, false, 1000, |_| false);
+            handle_key_event(rt, 0xA4, true, false, 1020, |k| k == 0xA2);
+            handle_key_event(rt, 0x41, true, false, 1040, |k| k == 0xA2 || k == 0xA4);
+            handle_key_event(rt, 0x41, false, true, 1060, |k| k == 0xA4 || k == 0x41);
+            handle_key_event(rt, 0xA4, false, true, 1080, |k| k == 0xA4);
+            // Note: no 0xA2 key-up ever arrives!
+            assert!(rx.try_iter().next().is_none());
+
+            // Later, user presses Left Alt alone (OS async state has Ctrl up): must still work!
+            let down = handle_key_event(rt, 0xA4, true, false, 2000, |_| false);
+            match mode {
+                TriggerMode::Toggle => {
+                    assert!(!down.start_grace_timer);
+                    let up = handle_key_event(rt, 0xA4, false, true, 2080, |k| k == 0xA4);
+                    assert!(up.mask_alt_menu);
+                    assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![HotkeyEvent::Toggle]);
+                }
+                TriggerMode::Auto => {
+                    assert!(down.start_grace_timer);
+                    let up = handle_key_event(rt, 0xA4, false, true, 2080, |k| k == 0xA4);
+                    assert!(up.mask_alt_menu);
+                    assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![HotkeyEvent::Toggle]);
+                }
+                TriggerMode::Hold => {
+                    assert!(down.start_grace_timer);
+                    assert!(handle_grace_timeout(rt, |k| k == 0xA4));
+                    handle_key_event(rt, 0xA4, false, true, 2600, |k| k == 0xA4);
+                    assert_eq!(
+                        rx.try_iter().collect::<Vec<_>>(),
+                        vec![HotkeyEvent::Start, HotkeyEvent::Stop]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn altgr_synthetic_lctrl_does_not_block_right_alt_hotkey() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+
+        // AltGr layout injects synthetic LCtrl (scanCode 0x21D -> altgr_ctrl_down = true) before RAlt.
+        rt.altgr_ctrl_down.store(true, Ordering::Relaxed);
+        let down = handle_key_event(rt, 0xA5, true, false, 1000, |k| k == 0xA2);
+        assert!(down.start_grace_timer);
+        assert!(handle_grace_timeout(rt, |k| k == 0xA2 || k == 0xA5));
+        handle_key_event(rt, 0xA5, false, true, 1600, |k| k == 0xA2 || k == 0xA5);
+        rt.altgr_ctrl_down.store(false, Ordering::Relaxed);
+
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![HotkeyEvent::Start, HotkeyEvent::Stop]
+        );
+    }
+
+    #[test]
+    fn slow_alt_tab_after_grace_cancels_recording_and_passes_through() {
+        let (ctrl, rx) = test_runtime(vec![0xA4], TriggerMode::Auto);
+        let rt = &ctrl.runtime;
+
+        // Hold Left Alt past 160 ms grace -> Auto starts recording.
+        assert!(handle_key_event(rt, 0xA4, true, false, 1000, |_| false).start_grace_timer);
+        assert!(handle_grace_timeout(rt, |k| k == 0xA4));
+        ctrl.set_listening(true);
+
+        // User then presses Tab at 190 ms (slow Alt+Tab) -> passes through and cancels recording.
+        let tab = handle_key_event(rt, 0x09, true, false, 1190, |k| k == 0xA4);
+        assert!(!tab.swallow);
+        handle_key_event(rt, 0x09, false, true, 1240, |k| k == 0xA4 || k == 0x09);
+        handle_key_event(rt, 0xA4, false, true, 1300, |k| k == 0xA4);
+
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![HotkeyEvent::Toggle, HotkeyEvent::Cancel]
+        );
+    }
+
+    #[test]
+    fn missed_pure_modifier_keyup_resets_pending_on_next_fresh_press() {
+        let (ctrl, rx) = test_runtime(vec![0xA4], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+
+        // Press Left Alt, then key-up is dropped (e.g. UAC / lock screen).
+        assert!(handle_key_event(rt, 0xA4, true, false, 1000, |_| false).start_grace_timer);
+        // Next fresh press sees Left Alt is physically up before this press:
+        // resync clears stale pending and cleanly restarts the grace timer.
+        let second = handle_key_event(rt, 0xA4, true, false, 2000, |_| false);
+        assert!(second.cancel_grace_timer);
+        assert!(second.start_grace_timer);
+        assert!(handle_grace_timeout(rt, |k| k == 0xA4));
+        handle_key_event(rt, 0xA4, false, true, 2500, |k| k == 0xA4);
+
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![HotkeyEvent::Start, HotkeyEvent::Stop]
+        );
+    }
+
+    #[test]
+    fn escape_recovers_after_missed_keyup() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Toggle);
+        ctrl.set_active(true);
+        let rt = &ctrl.runtime;
+
+        assert!(handle_key_event(rt, VK_ESCAPE as u32, true, false, 1000, |_| false).swallow);
+        // Key-up missed; next Esc press past SWALLOWED_REPEAT_WINDOW_MS still cancels.
+        assert!(handle_key_event(rt, VK_ESCAPE as u32, true, false, 3000, |_| false).swallow);
+
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![HotkeyEvent::Cancel, HotkeyEvent::Cancel]
+        );
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::hotkey::{dispatch_hotkey_event, log_hotkey};
 use crate::platform::{HotkeyControl, HotkeyEvent};
-use crate::state::{claim_trigger, needs_claim, SharedState, TriggerSource};
+use crate::state::{claim_trigger, trigger_kind, SharedState, TriggerSource};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
@@ -44,9 +44,11 @@ pub fn trigger_webview_hotkey(app: AppHandle, state: State<'_, Arc<SharedState>>
         }
         _ => return,
     };
-    if needs_claim(&evt) && !claim_trigger(state.inner(), TriggerSource::Webview) {
-        log_hotkey(state.inner(), &format!("webview {action} dup"));
-        return;
+    if let Some(kind) = trigger_kind(&evt) {
+        if !claim_trigger(state.inner(), TriggerSource::Webview, kind) {
+            log_hotkey(state.inner(), &format!("webview {action} dup"));
+            return;
+        }
     }
     log_hotkey(state.inner(), &format!("webview {action}"));
     dispatch_hotkey_event(&app, state.inner(), evt);
