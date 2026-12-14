@@ -54,17 +54,16 @@ pub fn reveal_main_window(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, std::sync::Arc<crate::state::SharedState>>,
 ) {
+    use tauri::Emitter;
     if state
         .pending_initial_show
         .swap(false, std::sync::atomic::Ordering::SeqCst)
     {
         let _ = window.show();
         let _ = window.set_focus();
-        // Pre-warm the overlay webview after the main window is already visible.
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-            let _ = crate::overlay::ensure_overlay_window(&app);
-        });
+        if let Some(target) = state.pending_navigate.lock().unwrap().take() {
+            let _ = app.emit_to("main", crate::events::NAVIGATE, target);
+        }
     }
 }
 

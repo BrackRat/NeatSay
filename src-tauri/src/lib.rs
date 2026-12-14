@@ -17,7 +17,7 @@ mod state;
 mod tray;
 
 use crate::state::{SharedState, TriggerSource, needs_claim, claim_trigger};
-use crate::tray::{TRAY_MANAGE_STYLES, tray_style_from_id, TrayStyleMenu, fill_tray_style_menu, show_main_window, set_default_style_from_tray};
+use crate::tray::{TRAY_MANAGE_STYLES, tray_style_from_id, TrayStyleMenu, fill_tray_style_menu, show_main_window, show_main_window_at, set_default_style_from_tray};
 use crate::hotkey::{dispatch_hotkey_event, log_hotkey};
 use crate::models::{
     OverlayPayload, OverlayState,
@@ -35,7 +35,7 @@ use crate::storage::{
 };
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri::Manager;
 
 pub(crate) const AGENT_HOST: neatsay_agents::ProcessHost = neatsay_agents::ProcessHost {
     find_command: platform::find_command,
@@ -70,11 +70,7 @@ pub fn run() {
         // Must be registered first: a second launch just surfaces the running window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !is_silent_launch(args.iter()) {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.unminimize();
-                    let _ = win.show();
-                    let _ = win.set_focus();
-                }
+                show_main_window(app);
             }
         }))
         .setup(|app| {
@@ -177,7 +173,8 @@ pub fn run() {
                 flip_refused: std::sync::atomic::AtomicU32::new(0),
                 rehearsal: std::sync::Mutex::new(None),
                 rehearsal_press: std::sync::Mutex::new(None),
-                pending_initial_show: AtomicBool::new(!is_silent_launch(std::env::args())),
+                pending_initial_show: AtomicBool::new(false),
+                pending_navigate: std::sync::Mutex::new(None),
             });
 
             app.manage(shared.clone());
@@ -196,31 +193,12 @@ pub fn run() {
                     }
                 });
             }
-            // Windows are `create: false` in tauri.conf.json and built only now: Tauri
-            // builds config windows before this closure runs, and a page that invokes a
-            // command before `SharedState` is managed gets "state not managed" and never
-            // leaves its loading screen.
-            // Only build `"main"` synchronously here; `"overlay"` is created lazily after
-            // `"main"` reveals (or on first hotkey press) so two WebView2 renderers don't
-            // race during startup.
-            let initial_bg = {
-                if shared.config.lock().unwrap().theme == crate::models::ThemeMode::Light {
-                    tauri::window::Color(0xF3, 0xF4, 0xF6, 0xFF)
-                } else {
-                    tauri::window::Color(0x0A, 0x0A, 0x0B, 0xFF)
-                }
-            };
-            if let Some(main_cfg) = app
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|w| w.label == "main")
-                .cloned()
-            {
-                WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?
-                    .background_color(initial_bg)
-                    .build()?;
+            // Both windows are `create: false` in tauri.conf.json and created on demand
+            // so silent launches and closed main windows don't keep an idle WebView2 in RAM.
+            // `"main"` is created only when opened and destroyed on close;
+            // `"overlay"` is created on the first dictation and kept warm for instant response.
+            if !is_silent_launch(std::env::args()) {
+                show_main_window(app.handle());
             }
             updater::runtime::spawn_update_loop(app.handle().clone());
             // Screenshots handed to agents last only for their session; none survive a restart.
@@ -247,8 +225,7 @@ pub fn run() {
                         app.exit(0);
                     }
                     TRAY_MANAGE_STYLES => {
-                        show_main_window(app);
-                        let _ = app.emit(crate::events::NAVIGATE, "styles");
+                        show_main_window_at(app, Some("styles"));
                     }
                     other => {
                         let config = app.state::<Arc<SharedState>>().config.lock().unwrap().clone();
@@ -264,11 +241,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        if let Some(win) = tray.app_handle().get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
+                        show_main_window(tray.app_handle());
                     }
                 });
 
@@ -276,41 +249,6 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon);
             }
             tray_builder.build(app)?;
-
-            // Main window close -> hide to tray; keep hidden when launched silently at boot.
-            if let Some(main_win) = app.get_webview_window("main") {
-                platform::prepare_webview_window(&main_win);
-                let win_clone = main_win.clone();
-                main_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = win_clone.hide();
-                    }
-                });
-                // Frontend calls `reveal_main_window` after its first painted frame to avoid
-                // flashing a blank WebView2 surface; fall back after 3s if it ever stalls.
-                if shared.pending_initial_show.load(Ordering::SeqCst) {
-                    let app_show = app.handle().clone();
-                    let state_show = shared.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(3)).await;
-                        if state_show.pending_initial_show.swap(false, Ordering::SeqCst) {
-                            if let Some(win) = app_show.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
-                            let _ = crate::overlay::ensure_overlay_window(&app_show);
-                        }
-                    });
-                } else {
-                    // Silent/autostart launch: pre-warm the overlay in the background.
-                    let app_ov = app.handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                        let _ = crate::overlay::ensure_overlay_window(&app_ov);
-                    });
-                }
-            }
 
             // Topmost keepalive while actively recording or polishing so taskbar clicks or
             // OS/antivirus toasts never bury the live capsule.
@@ -430,8 +368,17 @@ pub fn run() {
             updater::runtime::ack_whats_new,
             updater::apply::install_update_now,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running NeatSay");
+        .build(tauri::generate_context!())
+        .expect("error while building NeatSay")
+        .run(|_app_handle, event| {
+            // Closing the last window only frees its WebView2; keep the tray app alive
+            // until an explicit `app.exit(code)` (tray Quit or self-update relaunch).
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

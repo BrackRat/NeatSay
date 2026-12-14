@@ -8,10 +8,10 @@ export async function minimizeWindow(): Promise<void> {
   await getCurrentWindow().minimize();
 }
 
-/** Hides to the tray; the app keeps running. */
+/** Closes the main window to release its WebView2 process; the tray app keeps running. */
 export async function hideWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
-  await getCurrentWindow().hide();
+  await getCurrentWindow().close();
 }
 
 /** Shows the main window once after the initial UI frame is painted. */
