@@ -10,19 +10,31 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 
+/// `NEATSAY_OVERLAY_CAPTURABLE=1` lets screen recorders see the capsule (for demo
+/// recordings); the agent's own screenshots then include it too.
+pub(crate) fn overlay_capturable() -> bool {
+    static CAPTURABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CAPTURABLE.get_or_init(|| {
+        std::env::var("NEATSAY_OVERLAY_CAPTURABLE").is_ok_and(|v| !v.is_empty() && v != "0")
+    })
+}
+
 /// Creates and configures the `"overlay"` WebView2 window on first use so it
 /// does not block main-window startup.
 pub(crate) fn ensure_overlay_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(win) = app.get_webview_window("overlay") {
         return Some(win);
     }
-    let config = app
+    let mut config = app
         .config()
         .app
         .windows
         .iter()
         .find(|w| w.label == "overlay")?
         .clone();
+    if overlay_capturable() {
+        config.content_protected = false;
+    }
     let win = match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
         Ok(w) => w,
         Err(_) => return app.get_webview_window("overlay"),

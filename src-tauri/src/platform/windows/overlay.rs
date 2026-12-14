@@ -65,6 +65,9 @@ pub(crate) fn frameless_style(style: u32) -> u32 {
 
 /// Keep the capsule out of screenshots (both NeatSay's own agent capture and OS/third-party tools).
 unsafe fn ensure_excluded_from_capture(hwnd: HWND) {
+    if crate::overlay::overlay_capturable() {
+        return;
+    }
     let mut affinity = 0u32;
     if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0 || affinity != WDA_EXCLUDEFROMCAPTURE {
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
