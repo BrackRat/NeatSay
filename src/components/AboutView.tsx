@@ -1,10 +1,23 @@
 import * as React from "react";
-import { ArrowsClockwise, Info, ListBullets } from "@phosphor-icons/react";
+import {
+  ArrowUpRight,
+  ArrowsClockwise,
+  CaretRight,
+  ChatsCircle,
+  DiscordLogo,
+  GithubLogo,
+  Globe,
+  ListBullets,
+  Scales,
+  X,
+  type Icon,
+} from "@phosphor-icons/react";
 import { BrandMark } from "@/components/BrandMark";
 import { Collapse, Swap } from "@/components/Swap";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { openUrl } from "@/lib/tauri";
 import type { AppConfig, Release, UpdateStatus } from "@/lib/types";
 import {
   downloadSpeed,
@@ -15,6 +28,19 @@ import {
   statusLine,
 } from "@/lib/updateStatus";
 import { cn } from "@/lib/utils";
+
+const ABOUT_LINKS: { label: string; display: string; href: string; icon: Icon }[] = [
+  { label: "官网", display: "neatsay.app", href: "https://neatsay.app", icon: Globe },
+  { label: "GitHub", display: "BrackRat/NeatSay", href: "https://github.com/BrackRat/NeatSay", icon: GithubLogo },
+  { label: "Discord", display: "discord.gg/9PUPQpCNf", href: "https://discord.gg/9PUPQpCNf", icon: DiscordLogo },
+  { label: "QQ 群", display: "1140277330", href: "https://qm.qq.com/q/VDT4g4IZyO", icon: ChatsCircle },
+  {
+    label: "开源许可",
+    display: "GPL-3.0-or-later",
+    href: "https://github.com/BrackRat/NeatSay/blob/main/LICENSE",
+    icon: Scales,
+  },
+];
 
 interface AboutViewProps {
   config: AppConfig;
@@ -70,6 +96,7 @@ function useDownloadSpeed(status: UpdateStatus): number | null {
 
 export function AboutView({ config, status: liveStatus, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
   const [busy, setBusy] = React.useState(false);
+  const [changelogOpen, setChangelogOpen] = React.useState(false);
   const status = useShownStatus(liveStatus);
   const action = primaryAction(status);
   const downloading = status.phase === "downloading";
@@ -89,30 +116,38 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
   };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 pt-1">
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Info size={16} className="text-ink-3" />
-          <h2 className="text-sm font-semibold">关于</h2>
+    <div className="mx-auto max-w-2xl space-y-5 pb-6 pt-1">
+      <Card className="flex flex-col items-center px-6 py-7 text-center">
+        <BrandMark size={56} />
+        <h1 className="mt-3 text-lg font-semibold tracking-[-0.02em] text-ink">NeatSay</h1>
+        <div className="mt-1 font-mono text-xs tabular-nums text-ink-3">
+          版本 {status.current_version}
         </div>
+      </Card>
 
+      <section className="space-y-2">
+        <h2 className="px-1 text-xs font-medium text-ink-3">更新</h2>
         <Card className="divide-y divide-border/70 px-4">
-          <div className="py-4">
+          <div className="flex items-center justify-between gap-4 py-3.5">
+            <div className="text-[13px] font-medium text-ink">自动更新</div>
+            <Switch
+              checked={config.auto_update}
+              onCheckedChange={(checked) => onSaveConfig({ ...config, auto_update: checked })}
+              aria-label="自动更新"
+            />
+          </div>
+
+          <div className="py-3.5">
             <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <BrandMark size={34} />
-                <div>
-                  <div className="text-sm font-semibold tracking-[-0.01em] text-ink">
-                    NeatSay {status.current_version}
-                  </div>
-                  <div
-                    className={cn(
-                      "mt-0.5 text-xs",
-                      status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
-                    )}
-                  >
-                    <Swap swapKey={status.phase}>{statusLine(status, size)}</Swap>
-                  </div>
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-ink">软件更新</div>
+                <div
+                  className={cn(
+                    "mt-0.5 text-xs",
+                    status.phase === "error" ? "text-err" : status.phase === "idle" ? "text-ink-3" : "text-acc"
+                  )}
+                >
+                  <Swap swapKey={status.phase}>{statusLine(status, size)}</Swap>
                 </div>
               </div>
               <Swap swapKey={downloading ? "progress" : `action-${action}`} pop={!downloading} align="end">
@@ -153,50 +188,157 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
               </div>
             </Collapse>
           </div>
-
-          <div className="flex items-center justify-between gap-4 py-3.5">
-            <div className="text-xs font-medium text-foreground">自动更新</div>
-            <Switch
-              checked={config.auto_update}
-              onCheckedChange={(checked) => onSaveConfig({ ...config, auto_update: checked })}
-              aria-label="自动更新"
-            />
-          </div>
         </Card>
       </section>
 
-      {releases.length > 0 ? (
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <ListBullets size={16} className="text-ink-3" />
-            <h2 className="text-sm font-semibold">更新日志</h2>
-          </div>
+      <section className="space-y-2">
+        <h2 className="px-1 text-xs font-medium text-ink-3">链接</h2>
+        <Card className="divide-y divide-border/70 px-4">
+          {releases.length > 0 ? (
+            <div className="flex items-center justify-between gap-4 py-2.5">
+              <span className="inline-flex items-center gap-2.5 text-[13px] font-medium text-ink">
+                <ListBullets size={16} aria-hidden="true" className="shrink-0 text-ink-3" />
+                更新日志
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setChangelogOpen(true)}
+                className="-mr-2 gap-1 font-normal text-ink-3 hover:text-ink"
+              >
+                查看
+                <CaretRight size={13} />
+              </Button>
+            </div>
+          ) : null}
 
-          <Card className="divide-y divide-border/70 px-4">
-            {releases.map((r) => (
-              <div key={r.version} className="space-y-2.5 py-4">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-[13px] font-semibold text-ink">{r.version}</span>
-                  <span className="text-[11px] tabular-nums text-ink-3">{r.date}</span>
-                </div>
-                {notesSections(r.notes).map((s) => (
-                  <div key={s.title} className="space-y-1">
-                    <div className="text-[11px] font-medium text-ink-3">{s.title}</div>
-                    <ul className="space-y-1 text-xs leading-5 text-ink-2">
-                      {s.items.map((item, i) => (
-                        <li key={i} className="flex gap-2">
-                          <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+          {ABOUT_LINKS.map((link) => {
+            const LinkIcon = link.icon;
+            return (
+              <div key={link.label} className="flex items-center justify-between gap-4 py-2.5">
+                <span className="inline-flex items-center gap-2.5 text-[13px] font-medium text-ink">
+                  <LinkIcon size={16} aria-hidden="true" className="shrink-0 text-ink-3" />
+                  {link.label}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void openUrl(link.href)}
+                  className="-mr-2 gap-1 font-mono font-normal text-ink-3 hover:text-ink"
+                >
+                  {link.display}
+                  <ArrowUpRight size={13} />
+                </Button>
               </div>
-            ))}
-          </Card>
-        </section>
+            );
+          })}
+        </Card>
+      </section>
+
+      <footer className="pt-1 text-center text-[11px] text-ink-3">
+        © 2026 BrackRat
+      </footer>
+
+      {releases.length > 0 ? (
+        <ChangelogDialog
+          open={changelogOpen}
+          releases={releases}
+          onClose={() => setChangelogOpen(false)}
+        />
       ) : null}
     </div>
+  );
+}
+
+function ChangelogDialog({
+  open,
+  releases,
+  onClose,
+}: {
+  open: boolean;
+  releases: Release[];
+  onClose: () => void;
+}) {
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const pressedOutsideRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.setAttribute("autofocus", "");
+      dialog.showModal();
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  // Fallback for engines without native <dialog closedby="any">.
+  const isOutside = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      closedby="any"
+      aria-labelledby="changelog-dialog-title"
+      onClose={onClose}
+      onPointerDown={(e) => {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        pressedOutsideRef.current = isOutside(e, e.currentTarget);
+      }}
+      onPointerUp={(e) => {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        if (pressedOutsideRef.current && isOutside(e, e.currentTarget)) e.currentTarget.close();
+        pressedOutsideRef.current = false;
+      }}
+      className="ns-dialog m-auto hidden w-[min(480px,calc(100vw-2rem))] max-h-[calc(100vh-3rem)] flex-col overflow-hidden rounded-2xl border border-line-2/90 bg-mod text-ink shadow-[0_24px_60px_-16px_rgba(0,0,0,0.35)] dark:shadow-[0_28px_70px_-16px_rgba(0,0,0,0.85)] outline-none open:flex"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-mod-2 text-ink-2">
+            <ListBullets size={15} />
+          </span>
+          <h1 id="changelog-dialog-title" className="text-sm font-semibold tracking-[-0.01em] text-ink">
+            更新日志
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => dialogRef.current?.close()}
+          aria-label="关闭"
+          className="inline-flex h-7 w-7 cursor-default items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-mod-2 hover:text-ink"
+        >
+          <X size={14} />
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 divide-y divide-border/70 overflow-y-auto px-4">
+        {releases.map((r) => (
+          <div key={r.version} className="space-y-2.5 py-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-mono text-[13px] font-semibold tabular-nums text-ink">
+                v{r.version}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-ink-3">{r.date}</span>
+            </div>
+            {notesSections(r.notes).map((s) => (
+              <div key={s.title} className="space-y-1">
+                <div className="text-[11px] font-medium text-ink-3">{s.title}</div>
+                <ul className="space-y-1 text-xs leading-5 text-ink-2">
+                  {s.items.map((item, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-ink-3" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </dialog>
   );
 }
