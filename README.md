@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./src-tauri/icons/128x128@2x.png" alt="NeatSay" width="128" />
+  <img src="./.github/assets/hero-en.webp" alt="NeatSay — Beyond dictation. Speak, and get it done." width="840" />
 </p>
 
 <h1 align="center">NeatSay</h1>
 
 <p align="center">
-  A quiet, restrained AI voice-input tool for Windows.
+  Beyond dictation. Speak, and get it done. A quiet, restrained AI voice-input &amp; local Agent gateway for Windows.
 </p>
 
 <p align="center">
@@ -27,14 +27,58 @@
 
 ## Overview
 
-NeatSay is a native Windows voice-input tool built with Rust, Tauri 2, and React. Press a single global hotkey, speak as naturally as you think, and NeatSay transcribes your speech, optionally polishes it into clean prose, and places it directly at your cursor.
+NeatSay is a native Windows AI voice-input tool built with Rust, Tauri 2, and React. The name says what it tries to do: **say** it as it comes to mind, and land it **neat** enough to send. No subscription lock-in, no relay server, no focus stealing, and no clipboard clutter.
 
-The name says what it tries to do: **say** it as it comes to mind, and land it **neat** enough to send.
+Hold or toggle a single global hotkey (default **Right Alt**), and NeatSay adapts to where you are:
 
-Beyond dictation, the same hotkey adapts to where you are: with text selected, your voice rewrites or summarizes it in place; outside a text field, your spoken instruction goes straight to a local coding or AI agent along with what is on your screen.
+- **In a text field**: real-time streaming dictation and style polishing directly at your cursor.
+- **With text selected**: speak your edit instruction to rewrite or summarize in place.
+- **Outside an input (or tap Right Shift)**: attach your active screen and cursor trail, and delegate tasks straight to a local coding Agent.
 
 <p align="center">
-  <img src="./.github/assets/dashboard.jpg" alt="NeatSay dashboard" width="840" />
+  <img src="./.github/assets/showcase-intro.webp" alt="NeatSay live dictation demo" width="840" />
+</p>
+
+## Point, Speak, and Let a Local Agent Do It
+
+Circle anything on your screen or point at a folder and speak. NeatSay attaches a screenshot, your pointer trail, and File Explorer context, routing the task over **ACP (Agent Client Protocol)** to your local **OpenCode, Claude Code, Codex, Antigravity, Pi, Muse Code, Gemini CLI**, or any custom ACP command.
+
+### Circle on screen and ask
+
+<p align="center">
+  <img src="./.github/assets/showcase-cursor.webp" alt="Circle on screen to ask a local Agent" width="840" />
+</p>
+
+### Delegate local file tasks with approval
+
+Sensitive commands pause for explicit permission (`Deny / Allow / Always Allow`), return structured Markdown summaries, and support multi-turn follow-ups in the same floating session.
+
+<p align="center">
+  <img src="./.github/assets/showcase-png2jpg.webp" alt="Local Agent batch file conversion demo" width="840" />
+</p>
+
+## Per-App Styles & 11+ Providers
+
+Choose from built-in (*Light*, *Natural*, *Concise*) or custom prompt styles, map them automatically per foreground app, and switch on the fly with `1`–`4` or scroll wheel. Split **ASR** and **LLM** freely across 11 providers (Gemini, OpenAI, DeepSeek, Groq, Doubao, DashScope, SiliconFlow, Zhipu AI, iFlytek, Deepgram, or any OpenAI-compatible endpoint) with your own API keys—zero proxy.
+
+<p align="center">
+  <img src="./.github/assets/styles-models.png" alt="Per-app polish styles and split ASR/LLM providers" width="840" />
+</p>
+
+## Personal Dictionary & Voice History
+
+Maintain your terminology once and NeatSay routes it to each speech model's native hotword or prompt channel. History keeps every dictation diff, selection rewrite instruction, and Agent result searchable via `Ctrl+F`.
+
+<p align="center">
+  <img src="./.github/assets/history-dictionary.png" alt="Voice history and personal dictionary" width="840" />
+</p>
+
+## Clean as an Instrument
+
+Native Light, Dark, and System themes with 100% local analytics and zero telemetry.
+
+<p align="center">
+  <img src="./.github/assets/dashboard-themes.png" alt="NeatSay dashboard in light and dark themes" width="840" />
 </p>
 
 ## Design Philosophy
@@ -68,7 +112,7 @@ While listening, scroll on the capsule or press `1`–`4` to pick a polish style
 | Runtime | Microsoft Edge WebView2 (pre-installed on Windows 11 and modern Windows 10) |
 | API Access | An API key for at least one supported ASR / LLM provider |
 
-Download NeatSay from [neatsay.app](https://neatsay.app), grab the [latest installer directly](https://dl.neatsay.app/NeatSay_x64-setup.exe), or browse every version on [GitHub Releases](https://github.com/BrackRat/NeatSay/releases).
+Download NeatSay from [neatsay.app](https://neatsay.app) (with an interactive desktop preview right in the browser), grab the [latest installer directly](https://dl.neatsay.app/NeatSay_x64-setup.exe), or browse every version on [GitHub Releases](https://github.com/BrackRat/NeatSay/releases).
 
 ### Install with an AI Agent
 

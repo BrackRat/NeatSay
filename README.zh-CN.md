@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="./src-tauri/icons/128x128@2x.png" alt="NeatSay" width="128" />
+  <img src="./.github/assets/hero-zh.webp" alt="NeatSay — 不止写字，开口就能办事" width="840" />
 </p>
 
 <h1 align="center">NeatSay</h1>
 
 <p align="center">
-  简单、质朴、克制的 Windows AI 语音输入工具。
+  不止写字，开口就能办事。简单、质朴、克制的 Windows AI 语音输入与本机 Agent 入口。
 </p>
 
 <p align="center">
@@ -27,14 +27,58 @@
 
 ## 概述
 
-NeatSay 是基于 Rust、Tauri 2 与 React 构建的 Windows 原生 AI 语音输入工具。按下全局热键，自然地开口说话，NeatSay 会完成语音识别、按所选风格润色，并将整洁的文字直接送入当前光标处。
+NeatSay 是基于 Rust、Tauri 2 与 React 构建的 Windows 原生 AI 语音输入工具。**说出口的念头（Say），落到屏幕上就已经妥帖整洁（Neat）。** 没有月费订阅，不经过中转服务器，不抢夺窗口焦点，也不弄乱剪贴板。
 
-NeatSay 的名字本身就是它的目标：**说出口的念头（Say），落到屏幕上就已经妥帖整洁（Neat）。**
+按下同一个全局热键（默认 **右 Alt**，支持按住说话或按一下切换），NeatSay 会顺应你此刻所处的上下文：
 
-在听写之外，同一个热键也会顺应你此刻所处的上下文：选中文字时，开口即可就地重写或概述；光标不在输入框内时，说出的指令会连同当前屏幕画面一起，直接交给本机的 AI Agent 执行。
+- **在输入框内**：实时流式听写并按所选风格润色，直接落入光标处；
+- **选中文字时**：口述修改意图，就地改写或概述替换；
+- **非输入区 / 轻点右 Shift**：自动带上屏幕截图与鼠标轨迹，直接交给本机 Coding Agent 动手完成。
 
 <p align="center">
-  <img src="./.github/assets/dashboard.jpg" alt="NeatSay 使用统计主界面" width="840" />
+  <img src="./.github/assets/showcase-intro.webp" alt="NeatSay 实时听写实机演示" width="840" />
+</p>
+
+## 指着屏幕说，直接交给本机 Agent 去办
+
+很多时候看到屏幕上的内容想顺手查一下，或者有一堆本地文件想批量处理，没必要切回终端或新开网页。用鼠标圈一下屏幕上的任意位置、开口提问或下达指令，NeatSay 会自动带上**屏幕截图、鼠标轨迹与资源管理器上下文**，经 **ACP（Agent Client Protocol）** 驱动你本机的 **OpenCode、Claude Code、Codex、Antigravity、Pi、Muse Code、Gemini CLI** 或任意自定义 ACP 命令执行。
+
+### 圈选屏幕，开口就问
+
+<p align="center">
+  <img src="./.github/assets/showcase-cursor.webp" alt="圈选屏幕提问实机演示" width="840" />
+</p>
+
+### 指着文件夹，让 Agent 直接干活
+
+遇到敏感操作会明确弹出权限确认（`拒绝 / 允许 / 总是允许`），完成后以结构化 Markdown 汇报结果，并可在同一会话里继续开口追问。
+
+<p align="center">
+  <img src="./.github/assets/showcase-png2jpg.webp" alt="本机 Agent 批量处理文件实机演示" width="840" />
+</p>
+
+## 按应用自动切换风格，11+ 模型自由拆配
+
+内置「轻度清理」「自然书面」「精炼要点」与任意自定义 Prompt 风格，支持按前台应用自动匹配（微信、Outlook、Cursor、Notion 等），听写中途按 `1`–`4` 或滚轮随时切换。语音识别（ASR）与文本润色（LLM）完全独立选型，自带 Key 原价直连，支持流式 / 离线识别与推理模型深度思考开关。
+
+<p align="center">
+  <img src="./.github/assets/styles-models.png" alt="润色风格与模型服务配置" width="840" />
+</p>
+
+## 个人词典与完整语音记录
+
+在**个人词典**维护一次常用专有名词，自动路由至各语音模型的原生热词或提示词通道。**语音记录**完整保留听写润色前后 Diff、划词修改指令与 Agent 执行结果，支持 `Ctrl+F` 全文检索与自定义保留时长。
+
+<p align="center">
+  <img src="./.github/assets/history-dictionary.png" alt="语音记录与个人词典" width="840" />
+</p>
+
+## 简洁如仪表，数据完全归你
+
+原生支持浅色 / 深色 / 跟随系统，所有统计 100% 基于本机数据，零云端遥测。
+
+<p align="center">
+  <img src="./.github/assets/dashboard-themes.png" alt="NeatSay 使用统计与双主题外观" width="840" />
 </p>
 
 ## 设计哲学
@@ -46,7 +90,7 @@ NeatSay 的名字本身就是它的目标：**说出口的念头（Say），落�
 - **不留痕迹。** 粘贴时完整保留并复原剪贴板中的所有格式，临时写入不进入 `Win+V` 历史与云剪贴板；Ed25519 签名的更新仅在系统空闲时静默完成。
 - **数据归你。** 无中转、无订阅，直连你配置的模型接口；API 密钥、历史记录与个人词库经 Windows DPAPI 本地加密。
 
-## 功能
+## 功能总览
 
 | 方面 | 能力 |
 | --- | --- |
@@ -68,7 +112,7 @@ NeatSay 的名字本身就是它的目标：**说出口的念头（Say），落�
 | 运行时 | Microsoft Edge WebView2（Windows 11 及较新版本 Windows 10 已内置） |
 | 模型密钥 | 至少一家受支持语音识别 / 语言模型服务商的 API Key |
 
-可从官网 [neatsay.app](https://neatsay.app) 下载，也可以直接获取[最新安装程序](https://dl.neatsay.app/NeatSay_x64-setup.exe)，所有历史版本见 [GitHub Releases](https://github.com/BrackRat/NeatSay/releases)。
+可从官网 [neatsay.app](https://neatsay.app) 下载（官网内置可交互客户端预览，无需安装即可体验），也可以直接获取[最新安装程序](https://dl.neatsay.app/NeatSay_x64-setup.exe)，所有历史版本见 [GitHub Releases](https://github.com/BrackRat/NeatSay/releases)。
 
 ### 使用 AI Agent 辅助安装
 
