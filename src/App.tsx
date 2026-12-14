@@ -329,27 +329,68 @@ export function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      if (e.key === "Shift" && !flipKeyIsHotkey) {
+      if (
+        e.key === "Shift" &&
+        !flipKeyIsHotkey &&
+        isRecordingRef.current &&
+        e.code !== "ShiftLeft" &&
+        e.location !== 1
+      ) {
         if (!e.repeat) {
           cancelPending();
-          flipArmed = isRecordingRef.current;
-          if (flipArmed) void triggerWebviewHotkey("flip-arm");
+          flipArmed = true;
+          void triggerWebviewHotkey("flip-arm");
         }
         if (flipArmed) e.preventDefault();
         return;
       }
       if (!e.repeat) flipArmed = false;
-      if (e.key === "Escape" && isRecordingRef.current) {
+      if (e.key === "Escape") {
         cancelPending();
-        e.preventDefault();
-        void triggerWebviewHotkey("cancel");
+        if (isRecordingRef.current) {
+          e.preventDefault();
+          void triggerWebviewHotkey("cancel");
+        }
         return;
       }
       if (e.repeat) return;
       const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
-      if (!entry) return;
+      if (!entry) {
+        cancelPending();
+        return;
+      }
+      // Prune stale modifier bits if a key-up was missed (e.g. screenshot tool ate Ctrl up).
+      if (!e.ctrlKey) {
+        held.delete(0x11);
+        held.delete(0xa2);
+        held.delete(0xa3);
+      }
+      if (!e.altKey) {
+        held.delete(0x12);
+        held.delete(0xa4);
+        held.delete(0xa5);
+      }
+      if (!e.shiftKey) {
+        held.delete(0x10);
+        held.delete(0xa0);
+        held.delete(0xa1);
+      }
+      if (!e.metaKey) {
+        held.delete(0x5b);
+        held.delete(0x5c);
+      }
       if (!keyBelongsToHotkey(bindingKeys, entry.vk)) {
         cancelPending();
+        if (
+          (entry.vk === 0x09 || entry.vk === 0x73) &&
+          pureModifier &&
+          chordActive &&
+          bindingKeys.some((k) => k === 0x12 || k === 0xa4 || k === 0xa5)
+        ) {
+          chordActive = false;
+          autoStopOnUp = false;
+          void triggerWebviewHotkey("cancel");
+        }
       }
       held.add(entry.vk);
       if (
