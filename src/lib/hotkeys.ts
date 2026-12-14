@@ -67,6 +67,42 @@ export function isHotkeyChordSatisfied(keys: number[], held: ReadonlySet<number>
   return keys.length > 0 && keys.every((target) => isVkSatisfied(target, held));
 }
 
+const ALL_CONCRETE_MODIFIERS = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c];
+
+export function isModifierVk(vk: number): boolean {
+  return (
+    vk === 0x10 ||
+    vk === 0x11 ||
+    vk === 0x12 ||
+    ALL_CONCRETE_MODIFIERS.includes(vk)
+  );
+}
+
+export function isModifierOnlyChord(keys: number[]): boolean {
+  return keys.length > 0 && keys.every(isModifierVk);
+}
+
+export function hasExtraModifiers(
+  keys: number[],
+  held: ReadonlySet<number>,
+  e?: Pick<KeyboardEvent, "ctrlKey" | "altKey" | "shiftKey" | "metaKey">
+): boolean {
+  if (ALL_CONCRETE_MODIFIERS.some((m) => !keyBelongsToHotkey(keys, m) && held.has(m))) {
+    return true;
+  }
+  if (!e) return false;
+  const allowsCtrl = keys.some((k) => k === 0x11 || k === 0xa2 || k === 0xa3);
+  const allowsAlt = keys.some((k) => k === 0x12 || k === 0xa4 || k === 0xa5);
+  const allowsShift = keys.some((k) => k === 0x10 || k === 0xa0 || k === 0xa1);
+  const allowsMeta = keys.some((k) => k === 0x5b || k === 0x5c);
+  return (
+    (e.ctrlKey && !allowsCtrl) ||
+    (e.altKey && !allowsAlt) ||
+    (e.shiftKey && !allowsShift) ||
+    (e.metaKey && !allowsMeta)
+  );
+}
+
 export function sameHotkeyBinding(
   a: HotkeyBinding,
   b: HotkeyBinding
