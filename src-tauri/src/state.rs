@@ -77,6 +77,8 @@ pub(crate) struct SharedState {
     pub(crate) rehearsal_press: std::sync::Mutex<Option<crate::dictation::rehearsal::Rehearsal>>,
     /// True until the main window has been revealed once after initial paint (false on silent launch).
     pub(crate) pending_initial_show: AtomicBool,
+    /// Tab to navigate to once a freshly created main window finishes its first paint.
+    pub(crate) pending_navigate: std::sync::Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

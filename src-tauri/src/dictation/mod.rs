@@ -24,7 +24,7 @@ use chrono::{Local, Timelike, Utc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 use crate::{pipeline, platform};
@@ -78,11 +78,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         state.hotkey_ctrl.set_listening(false);
         state.hotkey_ctrl.set_active(false);
         let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
-        }
+        crate::tray::show_main_window(app);
         let _ = app.emit(crate::events::TOAST_WARNING, "请先选择服务商并配置 API Key");
         return Err("请先配置 API Key".to_string());
     }

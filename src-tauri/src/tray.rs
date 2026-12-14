@@ -3,9 +3,11 @@
 use crate::hotkey::log_hotkey;
 use crate::models::{AppConfig, PolishStyle};
 use crate::state::SharedState;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::menu::{CheckMenuItem, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 use crate::styles;
 
@@ -82,11 +84,74 @@ pub(crate) fn sync_tray_styles(app: &AppHandle, config: &AppConfig) {
 }
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    show_main_window_at(app, None);
+}
+
+/// Shows the `"main"` window, creating it on demand if it was closed to save memory.
+/// If `navigate` is given, switches to that tab immediately or once the new window paints.
+pub(crate) fn show_main_window_at(app: &AppHandle, navigate: Option<&str>) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        if let Some(target) = navigate {
+            let _ = app.emit_to("main", crate::events::NAVIGATE, target);
+        }
+        return;
     }
+
+    let state = app.state::<Arc<SharedState>>();
+    if let Some(target) = navigate {
+        *state.pending_navigate.lock().unwrap() = Some(target.to_string());
+    }
+    state.pending_initial_show.store(true, Ordering::SeqCst);
+
+    let initial_bg = if state.config.lock().unwrap().theme == crate::models::ThemeMode::Light {
+        tauri::window::Color(0xF3, 0xF4, 0xF6, 0xFF)
+    } else {
+        tauri::window::Color(0x0A, 0x0A, 0x0B, 0xFF)
+    };
+    let Some(main_cfg) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+    else {
+        return;
+    };
+    let win = match WebviewWindowBuilder::from_config(app, &main_cfg)
+        .and_then(|b| b.background_color(initial_bg).build())
+    {
+        Ok(w) => w,
+        Err(_) => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            return;
+        }
+    };
+    crate::platform::prepare_webview_window(&win);
+
+    // Frontend calls `reveal_main_window` after its first painted frame to avoid
+    // flashing a blank WebView2 surface; fall back after 3s if it ever stalls.
+    let app_show = app.clone();
+    let state_show = state.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if state_show.pending_initial_show.swap(false, Ordering::SeqCst) {
+            if let Some(win) = app_show.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            if let Some(target) = state_show.pending_navigate.lock().unwrap().take() {
+                let _ = app_show.emit_to("main", crate::events::NAVIGATE, target);
+            }
+        }
+    });
 }
 
 /// Tray pick: changes the saved default style, like the settings page does.
