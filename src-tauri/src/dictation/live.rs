@@ -6,7 +6,9 @@
 use crate::audio::AudioSnapshotHandle;
 use crate::models::{AppConfig, ProviderId};
 use crate::pipeline::stream::{LiveUpdate, Session};
-use crate::pipeline::{dashscope_ws, deepgram, doubao, resolve_asr_model, xfyun, LiveAsr};
+use crate::pipeline::{
+    custom_ws, dashscope_ws, deepgram, doubao, resolve_asr_model, xfyun, LiveAsr,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,6 +38,12 @@ pub(crate) fn wants_live(config: &AppConfig) -> bool {
         ProviderId::Dashscope => resolve_asr_model(config, ProviderId::Dashscope)
             .map(|m| dashscope_ws::is_realtime_model(&m))
             .unwrap_or(false),
+        ProviderId::Custom => {
+            let cred = config.credential_for(ProviderId::Custom);
+            resolve_asr_model(config, ProviderId::Custom)
+                .map(|m| !custom_ws::is_unsupported(cred.custom_base_url.as_deref(), &m))
+                .unwrap_or(false)
+        }
         _ => false,
     }
 }
@@ -93,6 +101,10 @@ pub(crate) fn start(
         }
         ProviderId::Deepgram => (deepgram::start_stream(&cred, dictionary, emit_update), None),
         ProviderId::Xfyun => (xfyun::start_stream(&cred, emit_update), None),
+        ProviderId::Custom => {
+            let model = resolve_asr_model(config, ProviderId::Custom).unwrap_or_default();
+            (custom_ws::start_stream(&cred, &model, emit_update), None)
+        }
         _ => unreachable!("wants_live() gated non-streaming provider"),
     };
 
