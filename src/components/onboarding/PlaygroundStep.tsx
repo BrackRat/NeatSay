@@ -380,15 +380,16 @@ export function PlaygroundStep({
   useBackendEvent<boolean>("rehearsal-flipped", setFlipped);
 
   const hold = config.trigger_mode === "hold";
+  const auto = config.trigger_mode === "auto";
   const press = (
     <>
-      {hold ? "按住" : "按一下"}
+      {hold ? "按住" : auto ? "短按或按住" : "按一下"}
       <Key live={recording || demoKey}>{config.hotkey.label}</Key>
     </>
   );
   const end = (
     <>
-      {hold ? "松开" : "再按一下"}
+      {hold ? "松开" : auto ? "松开或再按" : "再按一下"}
       <Key>{config.hotkey.label}</Key>
     </>
   );
