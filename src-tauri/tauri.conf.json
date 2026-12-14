@@ -40,7 +40,7 @@
         "visible": false,
         "shadow": false,
         "resizable": false,
-        "contentProtected": true
+        "contentProtected": false
       }
     ],
     "security": {

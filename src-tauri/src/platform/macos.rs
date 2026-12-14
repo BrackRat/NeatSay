@@ -87,6 +87,8 @@ impl Windowing for MacOs {
     }
 
     fn set_overlay_region(_window: &WebviewWindow, _region: Option<(i32, i32, i32, i32)>) {}
+
+    fn sync_overlay_capture_affinity(_window: &WebviewWindow) {}
 }
 
 impl Autostart for MacOs {
