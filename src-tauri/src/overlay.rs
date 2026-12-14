@@ -5,18 +5,37 @@ use crate::models::{AppConfig, OverlayPayload, OverlayState};
 use crate::platform::{apply_overlay_style_and_position, hide_overlay_window};
 use crate::state::SharedState;
 use crate::style_select::{AppIdentity, DictationStyle};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 
-/// `NEATSAY_OVERLAY_CAPTURABLE=1` lets screen recorders see the capsule (for demo
-/// recordings); the agent's own screenshots then include it too.
+static OVERLAY_CAPTURABLE: AtomicBool = AtomicBool::new(true);
+
+/// Whether screen recorders and screenshots can see the floating capsule.
+/// Controlled by `config.hide_overlay_from_capture` (default `false` => capturable);
+/// `NEATSAY_OVERLAY_CAPTURABLE=1` always forces it capturable.
 pub(crate) fn overlay_capturable() -> bool {
-    static CAPTURABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CAPTURABLE.get_or_init(|| {
+    static ENV_FORCE_CAPTURABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ENV_FORCE_CAPTURABLE.get_or_init(|| {
         std::env::var("NEATSAY_OVERLAY_CAPTURABLE").is_ok_and(|v| !v.is_empty() && v != "0")
-    })
+    }) {
+        return true;
+    }
+    OVERLAY_CAPTURABLE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_overlay_capturable_flag(capturable: bool) {
+    OVERLAY_CAPTURABLE.store(capturable, Ordering::Relaxed);
+}
+
+/// Applies `hide_from_capture` immediately to the overlay window (if already created)
+/// and stores it for future overlay creation/re-styling.
+pub(crate) fn sync_overlay_capture(app: &AppHandle, hide_from_capture: bool) {
+    set_overlay_capturable_flag(!hide_from_capture);
+    if let Some(win) = app.get_webview_window("overlay") {
+        crate::platform::sync_overlay_capture_affinity(&win);
+    }
 }
 
 /// Creates and configures the `"overlay"` WebView2 window on first use so it
@@ -32,9 +51,7 @@ pub(crate) fn ensure_overlay_window(app: &AppHandle) -> Option<tauri::WebviewWin
         .iter()
         .find(|w| w.label == "overlay")?
         .clone();
-    if overlay_capturable() {
-        config.content_protected = false;
-    }
+    config.content_protected = !overlay_capturable();
     let win = match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
         Ok(w) => w,
         Err(_) => return app.get_webview_window("overlay"),

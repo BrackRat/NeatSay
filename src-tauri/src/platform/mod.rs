@@ -119,6 +119,8 @@ pub trait Windowing {
     /// Limits where the overlay draws and takes clicks to `region` (physical px from
     /// the window's top-left); None makes the whole window count again.
     fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>);
+    /// Applies the current capture-visibility setting to the overlay window.
+    fn sync_overlay_capture_affinity(window: &WebviewWindow);
 }
 
 pub trait Autostart {
@@ -281,6 +283,10 @@ pub fn hide_overlay_window(window: &WebviewWindow) {
 
 pub fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
     <Current as Windowing>::set_overlay_region(window, region)
+}
+
+pub fn sync_overlay_capture_affinity(window: &WebviewWindow) {
+    <Current as Windowing>::sync_overlay_capture_affinity(window)
 }
 
 #[cfg_attr(debug_assertions, allow(dead_code))]
