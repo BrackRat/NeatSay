@@ -1,9 +1,10 @@
-import { HandGrabbing, HandTap, type Icon } from "@phosphor-icons/react";
+import { HandGrabbing, HandTap, Sparkle, type Icon } from "@phosphor-icons/react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { TriggerMode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const MODES: { id: TriggerMode; label: string; icon: Icon }[] = [
+  { id: "auto", label: "自动识别长短按", icon: Sparkle },
   { id: "toggle", label: "按下切换", icon: HandTap },
   { id: "hold", label: "按住说话", icon: HandGrabbing },
 ];

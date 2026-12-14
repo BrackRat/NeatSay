@@ -38,7 +38,7 @@ export interface AppIdentity {
 export type ThinkingMode = "off" | "auto" | "on";
 export type RecordStatus = "success" | "failed";
 export type LivePreviewMode = "asr" | "asr_and_polish" | "off";
-export type TriggerMode = "hold" | "toggle";
+export type TriggerMode = "auto" | "hold" | "toggle";
 export type ThemeMode = "light" | "dark" | "system";
 
 export interface DailyStat {

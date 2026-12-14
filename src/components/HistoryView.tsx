@@ -560,7 +560,11 @@ export function HistoryView({
             </Button>
           ) : (
             <p className="mt-2 flex items-center gap-2 text-xs text-ink-3">
-              {config.trigger_mode === "toggle" ? "按一下" : "按住"}
+              {config.trigger_mode === "toggle"
+                ? "按一下"
+                : config.trigger_mode === "auto"
+                  ? "按一下或按住"
+                  : "按住"}
               <span className="keycap">{config.hotkey.label}</span>
               开始说话
             </p>
