@@ -48,8 +48,18 @@ export function onSetupDone(handler: (p: SetupDonePayload) => void): Promise<Unl
   return listen<SetupDonePayload>("setup-done", (e) => handler(e.payload));
 }
 
+export interface SetupWindowFit {
+  viewportW: number;
+  viewportH: number;
+  desiredW: number;
+  desiredH: number;
+}
+
 export const getSetupState = () => invoke<SetupStateDto>("get_setup_state");
-export const showSetupWindow = () => invoke("show_setup_window");
+export const showSetupWindow = (fit?: SetupWindowFit) =>
+  invoke("show_setup_window", fit ? { ...fit } : {});
+export const fitSetupWindow = (fit: SetupWindowFit) =>
+  invoke("fit_setup_window", { ...fit });
 export const minimizeSetupWindow = () => invoke("minimize_setup_window");
 export const closeSetupWindow = () => invoke("close_setup_window");
 export const pickInstallDir = (currentDir: string) => invoke<string | null>("pick_install_dir", { currentDir });
