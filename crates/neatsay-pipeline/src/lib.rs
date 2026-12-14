@@ -2,6 +2,7 @@
 
 mod gemini;
 pub mod asr_hotwords;
+pub mod custom_ws;
 pub mod dashscope_ws;
 pub mod deepgram;
 pub mod doubao;
@@ -123,6 +124,9 @@ pub async fn test_connection(
         | ProviderId::Deepseek
         | ProviderId::Zhipu
         | ProviderId::Custom => {
+            if provider == ProviderId::Custom {
+                custom_ws::clear_unsupported_cache();
+            }
             let base = resolve_openai_base(provider, cred.custom_base_url.as_deref())?;
             let url = format!("{base}/models");
             let resp = client
