@@ -2654,7 +2654,7 @@ dependencies = [
 
 [[package]]
 name = "neatsay"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2726,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "neatsay-setup"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "brotli-decompressor",
  "serde",
