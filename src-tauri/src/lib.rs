@@ -16,7 +16,7 @@ mod rewrite;
 mod state;
 mod tray;
 
-use crate::state::{SharedState, TriggerSource, needs_claim, claim_trigger};
+use crate::state::{claim_trigger, trigger_kind, SharedState, TriggerKind, TriggerSource};
 use crate::tray::{TRAY_MANAGE_STYLES, tray_style_from_id, TrayStyleMenu, fill_tray_style_menu, show_main_window, show_main_window_at, set_default_style_from_tray};
 use crate::hotkey::{dispatch_hotkey_event, log_hotkey};
 use crate::models::{
@@ -156,7 +156,7 @@ pub fn run() {
                 rehearsal_source: std::sync::Mutex::new(None),
                 press_in_guide: AtomicBool::new(false),
                 press_can_flip: AtomicBool::new(false),
-                last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook)),
+                last_trigger: std::sync::Mutex::new((0, TriggerSource::Hook, TriggerKind::Toggle)),
                 dictation: std::sync::Mutex::new(DictationStyle::default()),
                 last_dictation: std::sync::Mutex::new(None),
                 rewrite: std::sync::Mutex::new(None),
@@ -219,6 +219,7 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
+                .show_menu_on_left_click(false)
                 .tooltip("NeatSay — AI 语音输入")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
@@ -295,11 +296,11 @@ pub fn run() {
                             log_hotkey(&state_clone, &format!("diag: {msg}"));
                         }
                         Ok(e) => {
-                            if needs_claim(&e)
-                                && !claim_trigger(&state_clone, TriggerSource::Hook)
-                            {
-                                log_hotkey(&state_clone, &format!("{:?} dup", e));
-                                continue;
+                            if let Some(kind) = trigger_kind(&e) {
+                                if !claim_trigger(&state_clone, TriggerSource::Hook, kind) {
+                                    log_hotkey(&state_clone, &format!("{:?} dup", e));
+                                    continue;
+                                }
                             }
                             log_hotkey(&state_clone, &format!("{:?}", e));
                             dispatch_hotkey_event(&app_handle, &state_clone, e);
