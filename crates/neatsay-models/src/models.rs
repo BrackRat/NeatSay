@@ -309,6 +309,9 @@ pub struct AppConfig {
     /// Built-in agents turned off, by id.
     #[serde(default)]
     pub disabled_agents: Vec<String>,
+    /// Hide the floating overlay capsule from screen recordings and screenshots.
+    #[serde(default)]
+    pub hide_overlay_from_capture: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -366,6 +369,7 @@ impl Default for AppConfig {
             default_agent: None,
             custom_agents: Vec::new(),
             disabled_agents: Vec::new(),
+            hide_overlay_from_capture: false,
         }
     }
 }

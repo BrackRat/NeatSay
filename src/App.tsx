@@ -27,7 +27,13 @@ const WhatsNewDialog = React.lazy(() =>
   import("@/components/WhatsNewDialog").then((m) => ({ default: m.WhatsNewDialog }))
 );
 import { SimpleTooltip, TooltipProvider } from "@/components/ui/tooltip";
-import { getBindingKeys, isHotkeyChordSatisfied, keyBelongsToHotkey } from "@/lib/hotkeys";
+import {
+  getBindingKeys,
+  hasExtraModifiers,
+  isHotkeyChordSatisfied,
+  isModifierOnlyChord,
+  keyBelongsToHotkey,
+} from "@/lib/hotkeys";
 import { keymap, setCurrentPlatform } from "@/lib/platform";
 import { ALL_PROVIDER_LABELS } from "@/lib/providers";
 import {
@@ -294,10 +300,25 @@ export function App() {
     if (bindingKeys.length === 0) return;
     const triggerMode = state.config.trigger_mode;
     const AUTO_HOLD_THRESHOLD_MS = 350;
+    const PURE_MODIFIER_HOLD_GRACE_MS = 160;
+    const pureModifier = isModifierOnlyChord(bindingKeys);
     const held = new Set<number>();
     let chordActive = false;
     let chordDownAt = 0;
     let autoStopOnUp = false;
+    let pendingModifierChord = false;
+    let pendingDownAt = 0;
+    let graceTimer: number | null = null;
+    const clearGraceTimer = () => {
+      if (graceTimer !== null) {
+        window.clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+    };
+    const cancelPending = () => {
+      pendingModifierChord = false;
+      clearGraceTimer();
+    };
     // Right Shift tapped alone while recording flips dictation and agent. The global
     // hook does this in other apps; it can't see keys while this window is in front.
     // WebView2 often reports Shift without a side (code "", location 0: the IME re-sends
@@ -310,6 +331,7 @@ export function App() {
       if (e.defaultPrevented) return;
       if (e.key === "Shift" && !flipKeyIsHotkey) {
         if (!e.repeat) {
+          cancelPending();
           flipArmed = isRecordingRef.current;
           if (flipArmed) void triggerWebviewHotkey("flip-arm");
         }
@@ -318,6 +340,7 @@ export function App() {
       }
       if (!e.repeat) flipArmed = false;
       if (e.key === "Escape" && isRecordingRef.current) {
+        cancelPending();
         e.preventDefault();
         void triggerWebviewHotkey("cancel");
         return;
@@ -325,12 +348,49 @@ export function App() {
       if (e.repeat) return;
       const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
       if (!entry) return;
+      if (!keyBelongsToHotkey(bindingKeys, entry.vk)) {
+        cancelPending();
+      }
       held.add(entry.vk);
       if (
         keyBelongsToHotkey(bindingKeys, entry.vk) &&
         isHotkeyChordSatisfied(bindingKeys, held) &&
         !chordActive
       ) {
+        if (hasExtraModifiers(bindingKeys, held, e)) {
+          cancelPending();
+          return;
+        }
+        if (pureModifier) {
+          if (!pendingModifierChord) {
+            pendingModifierChord = true;
+            pendingDownAt = performance.now();
+            if (triggerMode === "hold" || triggerMode === "auto") {
+              clearGraceTimer();
+              graceTimer = window.setTimeout(() => {
+                graceTimer = null;
+                if (
+                  !pendingModifierChord ||
+                  !isHotkeyChordSatisfied(bindingKeys, held) ||
+                  hasExtraModifiers(bindingKeys, held)
+                ) {
+                  pendingModifierChord = false;
+                  return;
+                }
+                pendingModifierChord = false;
+                chordActive = true;
+                if (triggerMode === "auto") {
+                  chordDownAt = pendingDownAt;
+                  autoStopOnUp = !isRecordingRef.current;
+                  void triggerWebviewHotkey("toggle");
+                } else {
+                  void triggerWebviewHotkey("start");
+                }
+              }, PURE_MODIFIER_HOLD_GRACE_MS);
+            }
+          }
+          return;
+        }
         chordActive = true;
         e.preventDefault();
         if (triggerMode === "auto") {
@@ -352,6 +412,13 @@ export function App() {
       }
       const entry = keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location);
       if (entry) held.delete(entry.vk);
+      if (pendingModifierChord && !isHotkeyChordSatisfied(bindingKeys, held)) {
+        cancelPending();
+        if (triggerMode === "toggle" || triggerMode === "auto") {
+          e.preventDefault();
+          void triggerWebviewHotkey("toggle");
+        }
+      }
       if (chordActive && !isHotkeyChordSatisfied(bindingKeys, held)) {
         chordActive = false;
         if (triggerMode === "hold") {
@@ -371,6 +438,7 @@ export function App() {
     // release outside this window is caught by the global hook.
     const onBlur = () => {
       flipArmed = false;
+      cancelPending();
       held.clear();
       chordActive = false;
       autoStopOnUp = false;
@@ -380,6 +448,7 @@ export function App() {
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
     return () => {
+      clearGraceTimer();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);

@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos,
     ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, GWL_STYLE,
-    WDA_EXCLUDEFROMCAPTURE,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -63,14 +63,24 @@ pub(crate) fn frameless_style(style: u32) -> u32 {
     (style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP
 }
 
-/// Keep the capsule out of screenshots (both NeatSay's own agent capture and OS/third-party tools).
-unsafe fn ensure_excluded_from_capture(hwnd: HWND) {
-    if crate::overlay::overlay_capturable() {
-        return;
-    }
+/// Synchronizes the overlay's display affinity with `overlay_capturable()`.
+unsafe fn sync_capture_affinity(hwnd: HWND) {
+    let desired = if crate::overlay::overlay_capturable() {
+        WDA_NONE
+    } else {
+        WDA_EXCLUDEFROMCAPTURE
+    };
     let mut affinity = 0u32;
-    if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0 || affinity != WDA_EXCLUDEFROMCAPTURE {
-        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0 || affinity != desired {
+        SetWindowDisplayAffinity(hwnd, desired);
+    }
+}
+
+pub fn sync_overlay_capture_affinity(window: &WebviewWindow) {
+    if let Ok(raw_hwnd) = window.hwnd() {
+        unsafe {
+            sync_capture_affinity(raw_hwnd.0 as HWND);
+        }
     }
 }
 
@@ -114,7 +124,7 @@ pub fn apply_overlay_style_and_position(
             SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
             style_changed = true;
         }
-        ensure_excluded_from_capture(hwnd);
+        sync_capture_affinity(hwnd);
 
         let scale = window.scale_factor().unwrap_or(1.0);
         let desired_w = (width_logical * scale).round() as i32;
@@ -268,7 +278,8 @@ mod tests {
             );
             assert!(!hwnd.is_null());
 
-            ensure_excluded_from_capture(hwnd);
+            crate::overlay::set_overlay_capturable_flag(false);
+            sync_capture_affinity(hwnd);
             let rgn = CreateRectRgn(0, 0, 64, 64);
             SetWindowRgn(hwnd, rgn, 0);
             SetWindowLongPtrW(hwnd, GWL_STYLE, frameless_style(WS_POPUP) as i32 as isize);
@@ -284,9 +295,16 @@ mod tests {
 
             let mut affinity = 0u32;
             let ok = GetWindowDisplayAffinity(hwnd, &mut affinity);
-            DestroyWindow(hwnd);
             assert_ne!(ok, 0);
             assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE);
+
+            // Toggling back to capturable clears the affinity live.
+            crate::overlay::set_overlay_capturable_flag(true);
+            sync_capture_affinity(hwnd);
+            let ok2 = GetWindowDisplayAffinity(hwnd, &mut affinity);
+            DestroyWindow(hwnd);
+            assert_ne!(ok2, 0);
+            assert_eq!(affinity, WDA_NONE);
         }
     }
 }

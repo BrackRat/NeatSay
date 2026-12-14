@@ -86,6 +86,9 @@ impl Windowing for super::Windows {
     fn set_overlay_region(window: &WebviewWindow, region: Option<(i32, i32, i32, i32)>) {
         overlay::set_overlay_region(window, region)
     }
+    fn sync_overlay_capture_affinity(window: &WebviewWindow) {
+        overlay::sync_overlay_capture_affinity(window)
+    }
 }
 
 impl Autostart for super::Windows {
