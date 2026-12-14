@@ -2,6 +2,7 @@ import * as React from "react";
 import { motion } from "motion/react";
 import {
   BookBookmark,
+  CaretRight,
   ChartBar,
   ClockCounterClockwise,
   GearSix,
@@ -88,24 +89,41 @@ function applyThemeClass(theme: ThemeMode) {
   }
 }
 
-/** Logo and name in the rail header; the version and an accent dot appear only when an update is available. */
-function BrandContent({ version }: { version?: string }) {
+/** Logo, name, and version in the rail header; an accent dot appears when an update is available. */
+function BrandContent({
+  version,
+  hasUpdate,
+  interactive,
+}: {
+  version?: string;
+  hasUpdate?: boolean;
+  interactive?: boolean;
+}) {
   return (
-    <span className="relative z-10 flex items-center gap-2.5">
+    <span className="relative z-10 flex w-full min-w-0 items-center gap-2.5">
       <BrandMark size={26} />
-      <span className="flex items-center gap-2">
+      <span className="flex min-w-0 items-center gap-1.5">
         <span className="text-sm font-semibold leading-none tracking-[-0.02em] text-ink">NeatSay</span>
         {version ? (
-          <span className="flex items-center gap-1 text-[11px] leading-none tabular-nums text-ink-3 transition-colors group-hover:text-ink-2 group-aria-[current=page]:text-ink-2">
-            {version}
-            <span className="ns-update-dot" aria-hidden>
-              <i className="ns-ring bg-acc" />
-              <i className="ns-ring bg-acc" />
-              <i className="ns-core bg-acc" />
-            </span>
+          <span className="flex items-center gap-1 font-mono text-[10.5px] leading-none tabular-nums text-ink-3 transition-colors group-hover:text-ink-2 group-aria-[current=page]:text-ink-2">
+            v{version}
+            {hasUpdate ? (
+              <span className="ns-update-dot" aria-hidden>
+                <i className="ns-ring bg-acc" />
+                <i className="ns-ring bg-acc" />
+                <i className="ns-core bg-acc" />
+              </span>
+            ) : null}
           </span>
         ) : null}
       </span>
+      {interactive ? (
+        <CaretRight
+          size={12}
+          aria-hidden="true"
+          className="ml-auto shrink-0 text-ink-4 transition-colors group-hover:text-ink-2 group-aria-[current=page]:text-ink-2"
+        />
+      ) : null}
     </span>
   );
 }
@@ -659,24 +677,33 @@ export function App() {
         <aside className="flex w-[200px] shrink-0 flex-col border-r border-line bg-bg px-2.5 pb-2.5 pt-2.5 select-none">
           <div data-tauri-drag-region className="flex items-center pb-3">
             {updateStatus ? (
-              <button
-                type="button"
-                onClick={() => selectTab("about")}
-                aria-label={hasUpdateBadge(updateStatus) ? "关于（有新版本）" : "关于"}
-                aria-current={tab === "about" ? "page" : undefined}
-                className="group relative flex h-[38px] w-full cursor-default items-center rounded-lg pl-2 pr-2.5"
+              <SimpleTooltip
+                content={hasUpdateBadge(updateStatus) ? "关于 NeatSay · 有新版本" : "关于 NeatSay"}
+                side="right"
               >
-                {tab === "about" ? (
-                  <motion.span
-                    layoutId="nav-active"
-                    transition={{ type: "spring", stiffness: 520, damping: 40 }}
-                    className="absolute inset-0 rounded-lg border border-line/90 bg-mod shadow-[0_1px_2px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.04)]"
+                <button
+                  type="button"
+                  onClick={() => selectTab("about")}
+                  aria-label={hasUpdateBadge(updateStatus) ? "关于（有新版本）" : "关于"}
+                  aria-current={tab === "about" ? "page" : undefined}
+                  className="group relative flex h-[38px] w-full cursor-default items-center rounded-lg pl-2 pr-2"
+                >
+                  {tab === "about" ? (
+                    <motion.span
+                      layoutId="nav-active"
+                      transition={{ type: "spring", stiffness: 520, damping: 40 }}
+                      className="absolute inset-0 rounded-lg border border-line/90 bg-mod shadow-[0_1px_2px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.5)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.04)]"
+                    />
+                  ) : (
+                    <span className="absolute inset-0 rounded-lg border border-transparent transition-colors group-hover:border-line/70 group-hover:bg-mod/70" />
+                  )}
+                  <BrandContent
+                    version={updateStatus.current_version}
+                    hasUpdate={hasUpdateBadge(updateStatus)}
+                    interactive
                   />
-                ) : (
-                  <span className="absolute inset-0 rounded-lg border border-transparent transition-colors group-hover:border-line/70 group-hover:bg-mod/70" />
-                )}
-                <BrandContent version={hasUpdateBadge(updateStatus) ? updateStatus.current_version : undefined} />
-              </button>
+                </button>
+              </SimpleTooltip>
             ) : (
               <div className="flex h-[38px] items-center pl-2 pr-2.5">
                 <BrandContent />
@@ -850,6 +877,9 @@ export function App() {
                       onSaveConfig={handleSaveConfig}
                       onClearHistory={handleClearHistory}
                       onReplayOnboarding={() => void handleReplayOnboarding()}
+                      version={updateStatus?.current_version}
+                      hasUpdate={hasUpdateBadge(updateStatus)}
+                      onOpenAbout={() => selectTab("about")}
                       onImportBackup={async (json, includeHistory) => {
                         const next = await importBackup(json, includeHistory);
                         setState(next);
