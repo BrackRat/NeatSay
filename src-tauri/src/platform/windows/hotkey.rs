@@ -22,6 +22,8 @@ const HOOK_REFRESH_MS: u32 = 3000;
 const PAUSE_MAX: Duration = Duration::from_secs(20);
 /// Covers Windows' max 1000 ms repeat delay while recovering quickly from missed key-ups.
 const SWALLOWED_REPEAT_WINDOW_MS: u32 = 1200;
+/// Hold duration at or above which `TriggerMode::Auto` treats a press as hold-to-talk.
+const AUTO_HOLD_THRESHOLD_MS: u32 = 350;
 
 
 struct HookRuntime {
@@ -31,6 +33,8 @@ struct HookRuntime {
     active: AtomicBool,
     pause_gen: AtomicU64,
     chord_active: AtomicBool,
+    chord_down_ms: AtomicU32,
+    auto_stop_on_up: AtomicBool,
     pressed_keys: KeyBitset,
     swallowed_keys: KeyBitset,
     swallowed_down_ms: [AtomicU32; 256],
@@ -108,6 +112,7 @@ impl HotkeyControl for HotkeyController {
 impl HotkeyController {
     fn reset_state(&self) {
         self.runtime.chord_active.store(false, Ordering::SeqCst);
+        self.runtime.auto_stop_on_up.store(false, Ordering::SeqCst);
         self.runtime.pressed_keys.clear_all();
         self.runtime.swallowed_keys.clear_all();
     }
@@ -125,6 +130,8 @@ pub fn start_hotkey_listener(
         active: AtomicBool::new(false),
         pause_gen: AtomicU64::new(0),
         chord_active: AtomicBool::new(false),
+        chord_down_ms: AtomicU32::new(0),
+        auto_stop_on_up: AtomicBool::new(false),
         pressed_keys: KeyBitset::new(),
         swallowed_keys: KeyBitset::new(),
         swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -331,6 +338,12 @@ where
         {
             if !rt.chord_active.swap(true, Ordering::SeqCst) {
                 match mode {
+                    TriggerMode::Auto => {
+                        rt.chord_down_ms.store(time_ms, Ordering::Relaxed);
+                        rt.auto_stop_on_up
+                            .store(!rt.listening.load(Ordering::Relaxed), Ordering::Relaxed);
+                        let _ = rt.tx.send(HotkeyEvent::Toggle);
+                    }
                     TriggerMode::Hold => {
                         let _ = rt.tx.send(HotkeyEvent::Start);
                     }
@@ -364,8 +377,19 @@ where
             && !is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
         {
             rt.chord_active.store(false, Ordering::SeqCst);
-            if mode == TriggerMode::Hold {
-                let _ = rt.tx.send(HotkeyEvent::Stop);
+            match mode {
+                TriggerMode::Hold => {
+                    let _ = rt.tx.send(HotkeyEvent::Stop);
+                }
+                TriggerMode::Auto => {
+                    let should_stop = rt.auto_stop_on_up.swap(false, Ordering::Relaxed)
+                        && time_ms.wrapping_sub(rt.chord_down_ms.load(Ordering::Relaxed))
+                            >= AUTO_HOLD_THRESHOLD_MS;
+                    if should_stop {
+                        let _ = rt.tx.send(HotkeyEvent::Stop);
+                    }
+                }
+                TriggerMode::Toggle => {}
             }
         }
         // Only swallow the release if the system never saw the press. If any
@@ -451,6 +475,8 @@ mod tests {
             active: AtomicBool::new(false),
             pause_gen: AtomicU64::new(0),
             chord_active: AtomicBool::new(false),
+            chord_down_ms: AtomicU32::new(0),
+            auto_stop_on_up: AtomicBool::new(false),
             pressed_keys: KeyBitset::new(),
             swallowed_keys: KeyBitset::new(),
             swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -709,5 +735,57 @@ mod tests {
         handle_key_event(rt, 0xA1, true, false, 1000, |_| false);
         handle_key_event(rt, 0xA1, false, true, 1080, |_| false);
         assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
+    fn auto_short_press_toggles_and_second_press_does_not_double_stop() {
+        let (ctrl, rx) = test_runtime(vec![0xA3], TriggerMode::Auto);
+        let rt = &ctrl.runtime;
+
+        // Short press (< AUTO_HOLD_THRESHOLD_MS): Toggle on down, nothing on up.
+        assert!(handle_key_event(rt, 0xA3, true, false, 1000, |_| false));
+        ctrl.set_listening(true);
+        assert!(handle_key_event(rt, 0xA3, false, true, 1200, |_| false));
+
+        // Second press while already listening (even if held past threshold):
+        // Toggle stops recording on down; release must not emit a duplicate Stop.
+        assert!(handle_key_event(rt, 0xA3, true, false, 2000, |_| false));
+        assert!(handle_key_event(rt, 0xA3, true, false, 2500, |_| false));
+        assert!(handle_key_event(rt, 0xA3, false, true, 2600, |_| false));
+
+        let events: Vec<HotkeyEvent> = rx.try_iter().collect();
+        assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
+    }
+
+    #[test]
+    fn auto_long_press_stops_on_release_even_across_autorepeat_and_wraparound() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Auto);
+        let rt = &ctrl.runtime;
+
+        // Start near u32::MAX to verify wraparound arithmetic.
+        let down = u32::MAX - 100;
+        assert!(handle_key_event(rt, 0xA5, true, false, down, |_| false));
+        ctrl.set_listening(true);
+        // OS auto-repeat must not reset chord_down_ms.
+        assert!(handle_key_event(
+            rt,
+            0xA5,
+            true,
+            false,
+            down.wrapping_add(300),
+            |_| false
+        ));
+        // Release after 400 ms (>= 350 ms) emits Stop.
+        assert!(handle_key_event(
+            rt,
+            0xA5,
+            false,
+            true,
+            down.wrapping_add(400),
+            |_| false
+        ));
+
+        let events: Vec<HotkeyEvent> = rx.try_iter().collect();
+        assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Stop]);
     }
 }

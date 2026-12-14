@@ -293,8 +293,11 @@ export function App() {
     const bindingKeys = getBindingKeys(state.config.hotkey);
     if (bindingKeys.length === 0) return;
     const triggerMode = state.config.trigger_mode;
+    const AUTO_HOLD_THRESHOLD_MS = 350;
     const held = new Set<number>();
     let chordActive = false;
+    let chordDownAt = 0;
+    let autoStopOnUp = false;
     // Right Shift tapped alone while recording flips dictation and agent. The global
     // hook does this in other apps; it can't see keys while this window is in front.
     // WebView2 often reports Shift without a side (code "", location 0: the IME re-sends
@@ -330,7 +333,13 @@ export function App() {
       ) {
         chordActive = true;
         e.preventDefault();
-        void triggerWebviewHotkey(triggerMode === "toggle" ? "toggle" : "start");
+        if (triggerMode === "auto") {
+          chordDownAt = performance.now();
+          autoStopOnUp = !isRecordingRef.current;
+          void triggerWebviewHotkey("toggle");
+        } else {
+          void triggerWebviewHotkey(triggerMode === "toggle" ? "toggle" : "start");
+        }
       }
     };
 
@@ -347,6 +356,13 @@ export function App() {
         chordActive = false;
         if (triggerMode === "hold") {
           void triggerWebviewHotkey("stop");
+        } else if (triggerMode === "auto") {
+          const shouldStop =
+            autoStopOnUp && performance.now() - chordDownAt >= AUTO_HOLD_THRESHOLD_MS;
+          autoStopOnUp = false;
+          if (shouldStop) {
+            void triggerWebviewHotkey("stop");
+          }
         }
       }
     };
@@ -357,6 +373,7 @@ export function App() {
       flipArmed = false;
       held.clear();
       chordActive = false;
+      autoStopOnUp = false;
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -633,8 +650,16 @@ export function App() {
                   </span>
                   <span className="shrink-0 whitespace-nowrap">
                     {isRecording
-                      ? state.config.trigger_mode === "toggle" ? "再按结束" : "松开结束"
-                      : state.config.trigger_mode === "toggle" ? "按一下说话" : "按住说话"}
+                      ? state.config.trigger_mode === "toggle"
+                        ? "再按结束"
+                        : state.config.trigger_mode === "auto"
+                          ? "松开或再按结束"
+                          : "松开结束"
+                      : state.config.trigger_mode === "toggle"
+                        ? "按一下说话"
+                        : state.config.trigger_mode === "auto"
+                          ? "短按或长按说话"
+                          : "按住说话"}
                   </span>
                 </div>
               ) : (
