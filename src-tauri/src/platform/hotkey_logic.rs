@@ -31,6 +31,35 @@ pub fn key_belongs_to_chord(keys: &[u32], vk: u32) -> bool {
     })
 }
 
+/// Concrete modifier virtual-key codes (left/right Shift, Ctrl, Alt, Win).
+const ALL_CONCRETE_MODIFIERS: [u32; 8] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
+
+pub fn is_modifier_vk(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5 | 0x5B | 0x5C
+    )
+}
+
+pub fn is_modifier_only_chord(keys: &[u32]) -> bool {
+    !keys.is_empty() && keys.iter().all(|&k| is_modifier_vk(k))
+}
+
+pub fn chord_contains_alt(keys: &[u32]) -> bool {
+    keys.iter().any(|&k| matches!(k, 0x12 | 0xA4 | 0xA5))
+}
+
+/// Returns true if any modifier key outside `keys` is currently held down.
+/// Prevents e.g. Ctrl+Alt+A from matching a bare Left Alt binding.
+pub fn has_extra_modifiers<F>(keys: &[u32], is_down: F) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    ALL_CONCRETE_MODIFIERS
+        .iter()
+        .any(|&m| !key_belongs_to_chord(keys, m) && is_down(m))
+}
+
 
 /// Which of the 256 virtual keys are down; lock-free for the hook thread.
 pub(crate) struct KeyBitset([AtomicU64; 4]);
@@ -123,5 +152,27 @@ mod tests {
         pressed.set(0x20); // Space
         assert!(is_chord_satisfied(&chord, |k| pressed.is_down(k)));
         assert!(key_belongs_to_chord(&chord, 0xA5));
+        assert!(!is_modifier_only_chord(&chord));
+        assert!(chord_contains_alt(&chord));
+    }
+
+    #[test]
+    fn extra_modifier_detection_rejects_ctrl_plus_alt_for_bare_alt() {
+        let chord = vec![0xA4_u32]; // Left Alt
+        assert!(is_modifier_only_chord(&chord));
+        assert!(chord_contains_alt(&chord));
+
+        let pressed = KeyBitset::new();
+        pressed.set(0xA4);
+        assert!(!has_extra_modifiers(&chord, |k| pressed.is_down(k)));
+
+        // Holding Left Ctrl alongside Left Alt -> extra modifier!
+        pressed.set(0xA2);
+        assert!(has_extra_modifiers(&chord, |k| pressed.is_down(k)));
+
+        // Non-modifier key (e.g. 'W' in a game) is not an extra modifier.
+        pressed.clear(0xA2);
+        pressed.set(0x57);
+        assert!(!has_extra_modifiers(&chord, |k| pressed.is_down(k)));
     }
 }

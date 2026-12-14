@@ -2,18 +2,20 @@
 
 use crate::platform::{HotkeyControl, HotkeyEvent};
 use crate::models::{HotkeyBinding, TriggerMode};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{GetLastError, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_ESCAPE,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    VK_ESCAPE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    HC_ACTION, KBDLLHOOKSTRUCT, MSG,
-    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+    KillTimer, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HC_ACTION,
+    KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_TIMER,
 };
 use super::NEATSAY_EXTRA_INFO;
 use crate::platform::hotkey_logic::*;
@@ -24,6 +26,11 @@ const PAUSE_MAX: Duration = Duration::from_secs(20);
 const SWALLOWED_REPEAT_WINDOW_MS: u32 = 1200;
 /// Hold duration at or above which `TriggerMode::Auto` treats a press as hold-to-talk.
 const AUTO_HOLD_THRESHOLD_MS: u32 = 350;
+/// Grace window before a pure-modifier hotkey starts recording in Hold/Auto mode,
+/// giving system combos like Alt+Tab / Alt+F4 / Alt+Ctrl+A time to press their next key.
+const PURE_MODIFIER_HOLD_GRACE_MS: u32 = 160;
+/// Unassigned VK injected with `NEATSAY_EXTRA_INFO` to cancel Windows' solo-Alt menu bar focus.
+const VK_ALT_MENU_MASK: u16 = 0xE8;
 
 
 struct HookRuntime {
@@ -35,6 +42,12 @@ struct HookRuntime {
     chord_active: AtomicBool,
     chord_down_ms: AtomicU32,
     auto_stop_on_up: AtomicBool,
+    /// A pure-modifier chord went down cleanly (no extra modifiers) and was passed through;
+    /// waiting for clean release (Toggle/Auto tap) or the grace timer (Hold/Auto hold).
+    pending_modifier_chord: AtomicBool,
+    pending_down_ms: AtomicU32,
+    /// Active one-shot Win32 timer ID on the hook thread (0 = none).
+    grace_timer_id: AtomicUsize,
     pressed_keys: KeyBitset,
     swallowed_keys: KeyBitset,
     swallowed_down_ms: [AtomicU32; 256],
@@ -113,6 +126,7 @@ impl HotkeyController {
     fn reset_state(&self) {
         self.runtime.chord_active.store(false, Ordering::SeqCst);
         self.runtime.auto_stop_on_up.store(false, Ordering::SeqCst);
+        self.runtime.pending_modifier_chord.store(false, Ordering::SeqCst);
         self.runtime.pressed_keys.clear_all();
         self.runtime.swallowed_keys.clear_all();
     }
@@ -132,6 +146,9 @@ pub fn start_hotkey_listener(
         chord_active: AtomicBool::new(false),
         chord_down_ms: AtomicU32::new(0),
         auto_stop_on_up: AtomicBool::new(false),
+        pending_modifier_chord: AtomicBool::new(false),
+        pending_down_ms: AtomicU32::new(0),
+        grace_timer_id: AtomicUsize::new(0),
         pressed_keys: KeyBitset::new(),
         swallowed_keys: KeyBitset::new(),
         swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -143,6 +160,7 @@ pub fn start_hotkey_listener(
     });
     let _ = HOOK_RUNTIME.set(runtime.clone());
     let diag_tx = runtime.tx.clone();
+    let loop_rt = runtime.clone();
     let init_keys = binding.effective_keys();
 
     std::thread::spawn(move || unsafe {
@@ -162,29 +180,79 @@ pub fn start_hotkey_listener(
         // is dead with no error. Re-install it periodically so that can't stick.
         // The new hook goes in before the old one comes out, so no key is missed;
         // chord_active guards against an event being counted twice in between.
-        SetTimer(std::ptr::null_mut(), 0, HOOK_REFRESH_MS, None);
+        let refresh_timer_id = SetTimer(std::ptr::null_mut(), 0, HOOK_REFRESH_MS, None);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             if msg.message == WM_TIMER {
-                let fresh = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), hmod, 0);
-                if !fresh.is_null() {
-                    UnhookWindowsHookEx(hook);
-                    hook = fresh;
-                } else {
-                    let _ = diag_tx.send(HotkeyEvent::Diag(format!(
-                        "hook refresh FAILED err={}",
-                        GetLastError()
-                    )));
+                if msg.wParam == refresh_timer_id {
+                    let fresh = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), hmod, 0);
+                    if !fresh.is_null() {
+                        UnhookWindowsHookEx(hook);
+                        hook = fresh;
+                    } else {
+                        let _ = diag_tx.send(HotkeyEvent::Diag(format!(
+                            "hook refresh FAILED err={}",
+                            GetLastError()
+                        )));
+                    }
+                    continue;
+                }
+                let grace_id = loop_rt.grace_timer_id.load(Ordering::SeqCst);
+                if grace_id != 0 && msg.wParam == grace_id {
+                    cancel_grace_timer(&loop_rt);
+                    if handle_grace_timeout(&loop_rt, |k| {
+                        (GetAsyncKeyState(k as i32) as u16 & 0x8000) != 0
+                    }) {
+                        send_alt_menu_mask();
+                    }
+                    continue;
                 }
                 continue;
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        cancel_grace_timer(&loop_rt);
         UnhookWindowsHookEx(hook);
     });
 
     Ok((HotkeyController { runtime }, rx))
+}
+
+unsafe fn cancel_grace_timer(rt: &HookRuntime) {
+    let id = rt.grace_timer_id.swap(0, Ordering::SeqCst);
+    if id != 0 {
+        KillTimer(std::ptr::null_mut(), id);
+    }
+}
+
+unsafe fn start_grace_timer(rt: &HookRuntime) {
+    cancel_grace_timer(rt);
+    let id = SetTimer(std::ptr::null_mut(), 0, PURE_MODIFIER_HOLD_GRACE_MS, None);
+    if id != 0 {
+        rt.grace_timer_id.store(id, Ordering::SeqCst);
+    }
+}
+
+unsafe fn send_alt_menu_mask() {
+    let make = |flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VK_ALT_MENU_MASK,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: NEATSAY_EXTRA_INFO,
+            },
+        },
+    };
+    let inputs = [make(0), make(KEYEVENTF_KEYUP)];
+    SendInput(
+        inputs.len() as u32,
+        inputs.as_ptr(),
+        std::mem::size_of::<INPUT>() as i32,
+    );
 }
 
 unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -195,9 +263,18 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                 let msg = wparam as u32;
                 let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-                let swallow = handle_key_event(rt, kb.vkCode, is_down, is_up, kb.time, |k| {
+                let outcome = handle_key_event(rt, kb.vkCode, is_down, is_up, kb.time, |k| {
                     (GetAsyncKeyState(k as i32) as u16 & 0x8000) != 0
                 });
+                if outcome.cancel_grace_timer {
+                    cancel_grace_timer(rt);
+                }
+                if outcome.start_grace_timer {
+                    start_grace_timer(rt);
+                }
+                if outcome.mask_alt_menu {
+                    send_alt_menu_mask();
+                }
                 // With a NeatSay window in front, the hook still acts on the key but
                 // lets it through, so the window's own listener (App.tsx →
                 // trigger_webview_hotkey) sees it too; the backend drops whichever of
@@ -205,7 +282,7 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                 // own window even if security software hides those keys from the hook,
                 // or if focus sits on the overlay rather than the main window.
                 // Esc stays swallowed: it is only acted on while recording.
-                if swallow
+                if outcome.swallow
                     && (kb.vkCode == VK_ESCAPE as u32 || !foreground_is_own_process())
                 {
                     return 1;
@@ -230,7 +307,64 @@ fn is_within_repeat_window(last_ms: u32, now_ms: u32) -> bool {
     now_ms.wrapping_sub(last_ms) <= SWALLOWED_REPEAT_WINDOW_MS
 }
 
-/// Processes one low-level keyboard event and returns `true` if it should be swallowed.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct KeyOutcome {
+    swallow: bool,
+    start_grace_timer: bool,
+    cancel_grace_timer: bool,
+    mask_alt_menu: bool,
+}
+
+fn cancel_pending(rt: &HookRuntime, outcome: &mut KeyOutcome) {
+    if rt.pending_modifier_chord.swap(false, Ordering::SeqCst) {
+        outcome.cancel_grace_timer = true;
+    }
+}
+
+/// Called when the pure-modifier hold grace timer expires on the hook thread.
+/// Returns `true` if an Alt menu-mask key should be injected.
+fn handle_grace_timeout<F>(rt: &HookRuntime, async_is_down: F) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    if rt.paused.load(Ordering::Relaxed) || !rt.pending_modifier_chord.load(Ordering::SeqCst) {
+        return false;
+    }
+    let keys = rt.keys.lock().map(|g| g.clone()).unwrap_or_default();
+    let mode = rt.mode.lock().map(|g| *g).unwrap_or(TriggerMode::Hold);
+    if !is_modifier_only_chord(&keys)
+        || !is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k) && async_is_down(k))
+        || has_extra_modifiers(&keys, |k| rt.pressed_keys.is_down(k) || async_is_down(k))
+    {
+        rt.pending_modifier_chord.store(false, Ordering::SeqCst);
+        return false;
+    }
+    if !rt.pending_modifier_chord.swap(false, Ordering::SeqCst) {
+        return false;
+    }
+    if !rt.chord_active.swap(true, Ordering::SeqCst) {
+        match mode {
+            TriggerMode::Auto => {
+                rt.chord_down_ms
+                    .store(rt.pending_down_ms.load(Ordering::Relaxed), Ordering::Relaxed);
+                rt.auto_stop_on_up
+                    .store(!rt.listening.load(Ordering::Relaxed), Ordering::Relaxed);
+                let _ = rt.tx.send(HotkeyEvent::Toggle);
+            }
+            TriggerMode::Hold => {
+                let _ = rt.tx.send(HotkeyEvent::Start);
+            }
+            TriggerMode::Toggle => {
+                rt.chord_active.store(false, Ordering::SeqCst);
+                return false;
+            }
+        }
+        return chord_contains_alt(&keys);
+    }
+    false
+}
+
+/// Processes one low-level keyboard event and returns the hook side effects to apply.
 fn handle_key_event<F>(
     rt: &HookRuntime,
     vk: u32,
@@ -238,12 +372,13 @@ fn handle_key_event<F>(
     is_up: bool,
     time_ms: u32,
     async_is_down: F,
-) -> bool
+) -> KeyOutcome
 where
     F: Fn(u32) -> bool,
 {
+    let mut outcome = KeyOutcome::default();
     if rt.paused.load(Ordering::Relaxed) || (!is_down && !is_up) {
-        return false;
+        return outcome;
     }
 
     let keys = rt.keys.lock().map(|g| g.clone()).unwrap_or_default();
@@ -251,6 +386,7 @@ where
 
     if is_down {
         if vk == VK_ESCAPE as u32 && rt.active.load(Ordering::Relaxed) {
+            cancel_pending(rt, &mut outcome);
             if !rt.swallowed_keys.is_down(vk) {
                 let _ = rt.tx.send(HotkeyEvent::Cancel);
             }
@@ -258,7 +394,8 @@ where
                 rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
             }
             rt.swallowed_keys.set(vk);
-            return true;
+            outcome.swallow = true;
+            return outcome;
         }
 
         // A right-Shift tap while listening flips dictation and agent. Both its down and
@@ -272,6 +409,7 @@ where
             && !key_belongs_to_chord(&keys, vk)
             && !async_is_down(vk)
         {
+            cancel_pending(rt, &mut outcome);
             let repeat = rt.swallowed_keys.is_down(vk)
                 && is_within_repeat_window(rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed), time_ms);
             if !repeat {
@@ -279,7 +417,8 @@ where
             }
             rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
             rt.swallowed_keys.set(vk);
-            return true;
+            outcome.swallow = true;
+            return outcome;
         }
         if vk != VK_RSHIFT && !key_belongs_to_chord(&keys, vk) {
             rt.flip_armed.store(false, Ordering::Relaxed);
@@ -292,6 +431,7 @@ where
             && !key_belongs_to_chord(&keys, vk)
         {
             if let Some(style) = crate::style_select::digit_vk_to_slot(vk) {
+                cancel_pending(rt, &mut outcome);
                 // A press we swallowed but whose release we missed goes stale
                 // after the repeat window; treat it as a fresh press then.
                 let repeat = rt.swallowed_keys.is_down(vk)
@@ -307,7 +447,8 @@ where
                     rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
                 }
                 rt.swallowed_keys.set(vk);
-                return true;
+                outcome.swallow = true;
+                return outcome;
             }
         }
 
@@ -321,7 +462,8 @@ where
                 )
             {
                 rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
-                return true;
+                outcome.swallow = true;
+                return outcome;
             }
             rt.swallowed_keys.clear(vk);
         }
@@ -329,6 +471,11 @@ where
         // The async key state is updated after the hook runs, so "up"
         // here means a fresh press rather than auto-repeat.
         let fresh = !async_is_down(vk);
+        // Any fresh key outside the chord cancels a pending pure-modifier press
+        // (e.g. Alt+Tab, Alt+F4, Alt+Ctrl+A) before it can trigger.
+        if fresh && !key_belongs_to_chord(&keys, vk) {
+            cancel_pending(rt, &mut outcome);
+        }
         if fresh && key_belongs_to_chord(&keys, vk) {
             resync_chord_state(rt, &keys, vk, time_ms, &async_is_down);
         }
@@ -336,6 +483,26 @@ where
         if key_belongs_to_chord(&keys, vk)
             && is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
         {
+            // Strict modifier match: ignore if any extra modifier (e.g. Ctrl in Ctrl+Alt+A) is held.
+            if has_extra_modifiers(&keys, |k| rt.pressed_keys.is_down(k) || async_is_down(k)) {
+                cancel_pending(rt, &mut outcome);
+                return outcome;
+            }
+            if is_modifier_only_chord(&keys) {
+                // Pure modifier hotkey (e.g. Left Alt, Right Ctrl, Right Ctrl + Right Shift):
+                // let the key through to Windows so combos like Alt+Tab / Alt+F4 keep working,
+                // and only fire on clean release (Toggle / Auto tap) or after the hold grace window.
+                if fresh
+                    && !rt.chord_active.load(Ordering::SeqCst)
+                    && !rt.pending_modifier_chord.swap(true, Ordering::SeqCst)
+                {
+                    rt.pending_down_ms.store(time_ms, Ordering::Relaxed);
+                    if matches!(mode, TriggerMode::Hold | TriggerMode::Auto) {
+                        outcome.start_grace_timer = true;
+                    }
+                }
+                return outcome;
+            }
             if !rt.chord_active.swap(true, Ordering::SeqCst) {
                 match mode {
                     TriggerMode::Auto => {
@@ -355,9 +522,11 @@ where
                     rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
                 }
                 rt.swallowed_keys.set(vk);
-                return true;
+                outcome.swallow = true;
+                return outcome;
             } else if rt.swallowed_keys.is_down(vk) {
-                return true;
+                outcome.swallow = true;
+                return outcome;
             } else {
                 let _ = rt.tx.send(HotkeyEvent::Diag(format!(
                     "drop vk=0x{vk:X} chord_already_active async_down={}",
@@ -372,6 +541,16 @@ where
             let _ = rt.tx.send(HotkeyEvent::FlipMode);
         }
         rt.pressed_keys.clear(vk);
+        if key_belongs_to_chord(&keys, vk)
+            && !is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
+            && rt.pending_modifier_chord.swap(false, Ordering::SeqCst)
+        {
+            outcome.cancel_grace_timer = true;
+            if matches!(mode, TriggerMode::Toggle | TriggerMode::Auto) {
+                let _ = rt.tx.send(HotkeyEvent::Toggle);
+                outcome.mask_alt_menu = chord_contains_alt(&keys);
+            }
+        }
         if rt.chord_active.load(Ordering::SeqCst)
             && key_belongs_to_chord(&keys, vk)
             && !is_chord_satisfied(&keys, |k| rt.pressed_keys.is_down(k))
@@ -398,11 +577,11 @@ where
         // key is held: eating the release would leave it stuck down system-wide,
         // e.g. a stuck Alt that turns every later keystroke into Alt+key.
         if rt.swallowed_keys.clear_and_was_set(vk) && !async_is_down(vk) {
-            return true;
+            outcome.swallow = true;
         }
     }
 
-    false
+    outcome
 }
 
 /// The hook only knows what it saw. A key-up it missed (focus changes, another
@@ -477,6 +656,9 @@ mod tests {
             chord_active: AtomicBool::new(false),
             chord_down_ms: AtomicU32::new(0),
             auto_stop_on_up: AtomicBool::new(false),
+            pending_modifier_chord: AtomicBool::new(false),
+            pending_down_ms: AtomicU32::new(0),
+            grace_timer_id: AtomicUsize::new(0),
             pressed_keys: KeyBitset::new(),
             swallowed_keys: KeyBitset::new(),
             swallowed_down_ms: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -501,8 +683,8 @@ mod tests {
         ctrl.set_style_keys_enabled(true);
         ctrl.set_listening(true);
         let rt = &ctrl.runtime;
-        assert!(handle_key_event(rt, 0x33, true, false, 1000, |_| false));
-        assert!(handle_key_event(rt, 0x33, false, true, 1050, |_| false));
+        assert!(handle_key_event(rt, 0x33, true, false, 1000, |_| false).swallow);
+        assert!(handle_key_event(rt, 0x33, false, true, 1050, |_| false).swallow);
         assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectSlot(2)]);
     }
 
@@ -511,8 +693,8 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_style_keys_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(!handle_key_event(rt, 0x31, true, false, 1000, |_| false));
-        assert!(!handle_key_event(rt, 0x31, false, true, 1050, |_| false));
+        assert!(!handle_key_event(rt, 0x31, true, false, 1000, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0x31, false, true, 1050, |_| false).swallow);
         assert!(style_events(&rx).is_empty());
     }
 
@@ -521,8 +703,8 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_listening(true);
         let rt = &ctrl.runtime;
-        assert!(!handle_key_event(rt, 0x31, true, false, 1000, |_| false));
-        assert!(!handle_key_event(rt, 0x31, false, true, 1050, |_| false));
+        assert!(!handle_key_event(rt, 0x31, true, false, 1000, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0x31, false, true, 1050, |_| false).swallow);
         assert!(style_events(&rx).is_empty());
     }
 
@@ -543,40 +725,37 @@ mod tests {
         ctrl.set_listening(true);
         let rt = &ctrl.runtime;
         for t in [1000, 1500, 1530, 1560] {
-            assert!(handle_key_event(rt, 0x32, true, false, t, |_| false));
+            assert!(handle_key_event(rt, 0x32, true, false, t, |_| false).swallow);
         }
-        assert!(handle_key_event(rt, 0x32, false, true, 1600, |_| false));
+        assert!(handle_key_event(rt, 0x32, false, true, 1600, |_| false).swallow);
         assert_eq!(style_events(&rx), vec![HotkeyEvent::SelectSlot(1)]);
     }
 
     #[test]
-    fn swallowed_right_ctrl_autorepeat_does_not_double_toggle() {
-        let (ctrl, rx) = test_runtime(vec![0xA3], TriggerMode::Toggle);
+    fn swallowed_non_modifier_autorepeat_does_not_double_toggle() {
+        // Non-modifier hotkey (F2 = 0x71) is swallowed on down and triggers immediately.
+        let (ctrl, rx) = test_runtime(vec![0x71], TriggerMode::Toggle);
         let rt = &ctrl.runtime;
 
-        // Initial press at t=1000 is swallowed, so async state stays false.
-        assert!(handle_key_event(rt, 0xA3, true, false, 1000, |_| false));
-        // OS auto-repeats while held: must be swallowed without re-triggering Toggle.
+        assert!(handle_key_event(rt, 0x71, true, false, 1000, |_| false).swallow);
         for t in [1500, 1530, 1560] {
-            assert!(handle_key_event(rt, 0xA3, true, false, t, |_| false));
+            assert!(handle_key_event(rt, 0x71, true, false, t, |_| false).swallow);
         }
-        // Release is also swallowed.
-        assert!(handle_key_event(rt, 0xA3, false, true, 1600, |_| false));
-        // Second real press toggles again.
-        assert!(handle_key_event(rt, 0xA3, true, false, 1700, |_| false));
+        assert!(handle_key_event(rt, 0x71, false, true, 1600, |_| false).swallow);
+        assert!(handle_key_event(rt, 0x71, true, false, 1700, |_| false).swallow);
 
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
     }
 
     #[test]
-    fn swallowed_right_ctrl_recovers_after_missed_keyup() {
-        let (ctrl, rx) = test_runtime(vec![0xA3], TriggerMode::Toggle);
+    fn swallowed_non_modifier_recovers_after_missed_keyup() {
+        let (ctrl, rx) = test_runtime(vec![0x71], TriggerMode::Toggle);
         let rt = &ctrl.runtime;
 
-        assert!(handle_key_event(rt, 0xA3, true, false, 1000, |_| false));
+        assert!(handle_key_event(rt, 0x71, true, false, 1000, |_| false).swallow);
         // Key-up missed; next press arrives past SWALLOWED_REPEAT_WINDOW_MS.
-        assert!(handle_key_event(rt, 0xA3, true, false, 3000, |_| false));
+        assert!(handle_key_event(rt, 0x71, true, false, 3000, |_| false).swallow);
 
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
@@ -584,18 +763,15 @@ mod tests {
 
     #[test]
     fn keyup_passes_through_when_system_already_saw_the_key_down() {
-        // Holding Right Alt (hold-to-talk). Our first press is swallowed.
-        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        // Holding F2 (hold-to-talk). Our first press is swallowed.
+        let (ctrl, rx) = test_runtime(vec![0x71], TriggerMode::Hold);
         let rt = &ctrl.runtime;
-        assert!(handle_key_event(rt, 0xA5, true, false, 1000, |_| false));
-        // One auto-repeat slips past the hook (LowLevelHooksTimeout under load, or
-        // the hook was being re-installed): the system now believes Right Alt is down.
-        let system_sees_down = |k: u32| k == 0xA5;
-        // The hook is back and keeps swallowing repeats inside the repeat window.
-        assert!(handle_key_event(rt, 0xA5, true, false, 1400, system_sees_down));
-        // The release must reach the system, otherwise Alt stays stuck down
-        // system-wide and every later keystroke turns into Alt+key.
-        assert!(!handle_key_event(rt, 0xA5, false, true, 1450, system_sees_down));
+        assert!(handle_key_event(rt, 0x71, true, false, 1000, |_| false).swallow);
+        // One auto-repeat slips past the hook: the system now believes F2 is down.
+        let system_sees_down = |k: u32| k == 0x71;
+        assert!(handle_key_event(rt, 0x71, true, false, 1400, system_sees_down).swallow);
+        // The release must reach the system so the key never stays stuck down.
+        assert!(!handle_key_event(rt, 0x71, false, true, 1450, system_sees_down).swallow);
 
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Start, HotkeyEvent::Stop]);
@@ -606,7 +782,7 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Toggle);
         ctrl.set_paused(true);
         assert!(ctrl.is_paused());
-        assert!(!handle_key_event(&ctrl.runtime, 0xA3, true, false, 1000, |_| false));
+        assert!(!handle_key_event(&ctrl.runtime, 0xA3, true, false, 1000, |_| false).swallow);
         assert!(rx.try_iter().next().is_none());
 
         ctrl.update_binding(
@@ -622,7 +798,9 @@ mod tests {
         );
         assert!(!ctrl.is_paused());
 
-        assert!(handle_key_event(&ctrl.runtime, 0xA3, true, false, 1100, |_| false));
+        // Pure modifier in Toggle mode passes through and triggers on clean release.
+        assert!(!handle_key_event(&ctrl.runtime, 0xA3, true, false, 1100, |_| false).swallow);
+        assert!(!handle_key_event(&ctrl.runtime, 0xA3, false, true, 1160, |_| false).swallow);
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle]);
     }
@@ -636,13 +814,13 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
         ctrl.set_listening(true);
         // The system saw the press, so the key reads as down during its repeats.
         for t in [1500, 1530, 1560] {
-            assert!(!handle_key_event(rt, 0xA1, true, false, t, |_| true));
+            assert!(!handle_key_event(rt, 0xA1, true, false, t, |_| true).swallow);
         }
-        assert!(!handle_key_event(rt, 0xA1, false, true, 1600, |_| true));
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1600, |_| true).swallow);
         assert_eq!(flips(&rx), 0);
     }
 
@@ -651,8 +829,8 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_listening(true);
         let rt = &ctrl.runtime;
-        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
-        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false).swallow);
         assert_eq!(flips(&rx), 0);
     }
 
@@ -662,8 +840,8 @@ mod tests {
         ctrl.set_listening(true);
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
-        assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
+        assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false).swallow);
         assert_eq!(flips(&rx), 1);
     }
 
@@ -672,8 +850,8 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
-        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false).swallow);
         assert_eq!(flips(&rx), 0);
     }
 
@@ -683,10 +861,10 @@ mod tests {
         ctrl.set_listening(true);
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
-        assert!(!handle_key_event(rt, 0x41, true, false, 1040, |_| false));
-        assert!(!handle_key_event(rt, 0x41, false, true, 1070, |_| false));
-        assert!(handle_key_event(rt, 0xA1, false, true, 1100, |_| false));
+        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0x41, true, false, 1040, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0x41, false, true, 1070, |_| false).swallow);
+        assert!(handle_key_event(rt, 0xA1, false, true, 1100, |_| false).swallow);
         assert_eq!(flips(&rx), 0);
     }
 
@@ -695,9 +873,9 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
         ctrl.set_listening(true);
-        assert!(!handle_key_event(rt, 0xA1, false, true, 1500, |_| true));
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1500, |_| true).swallow);
         assert_eq!(flips(&rx), 0);
     }
 
@@ -708,9 +886,9 @@ mod tests {
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
         for t in [1000, 1500, 1530] {
-            assert!(handle_key_event(rt, 0xA1, true, false, t, |_| false));
+            assert!(handle_key_event(rt, 0xA1, true, false, t, |_| false).swallow);
         }
-        assert!(handle_key_event(rt, 0xA1, false, true, 1600, |_| false));
+        assert!(handle_key_event(rt, 0xA1, false, true, 1600, |_| false).swallow);
         assert_eq!(flips(&rx), 1);
     }
 
@@ -720,9 +898,9 @@ mod tests {
         ctrl.set_listening(true);
         ctrl.set_flip_enabled(true);
         let rt = &ctrl.runtime;
-        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false));
+        assert!(handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
         handle_key_event(rt, 0xA5, true, false, 1030, |_| false);
-        assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false));
+        assert!(handle_key_event(rt, 0xA1, false, true, 1080, |_| false).swallow);
         assert_eq!(flips(&rx), 1);
     }
 
@@ -742,16 +920,22 @@ mod tests {
         let (ctrl, rx) = test_runtime(vec![0xA3], TriggerMode::Auto);
         let rt = &ctrl.runtime;
 
-        // Short press (< AUTO_HOLD_THRESHOLD_MS): Toggle on down, nothing on up.
-        assert!(handle_key_event(rt, 0xA3, true, false, 1000, |_| false));
+        // Short press (< grace window): starts pending on down, Toggle on clean up.
+        let down1 = handle_key_event(rt, 0xA3, true, false, 1000, |_| false);
+        assert!(!down1.swallow);
+        assert!(down1.start_grace_timer);
+        let up1 = handle_key_event(rt, 0xA3, false, true, 1100, |k| k == 0xA3);
+        assert!(!up1.swallow);
+        assert!(up1.cancel_grace_timer);
+        assert!(!up1.mask_alt_menu); // Right Ctrl is not Alt
         ctrl.set_listening(true);
-        assert!(handle_key_event(rt, 0xA3, false, true, 1200, |_| false));
 
-        // Second press while already listening (even if held past threshold):
-        // Toggle stops recording on down; release must not emit a duplicate Stop.
-        assert!(handle_key_event(rt, 0xA3, true, false, 2000, |_| false));
-        assert!(handle_key_event(rt, 0xA3, true, false, 2500, |_| false));
-        assert!(handle_key_event(rt, 0xA3, false, true, 2600, |_| false));
+        // Second press while already listening, held past grace & threshold:
+        // grace timer fires Toggle to stop; release must not emit a duplicate Stop.
+        assert!(handle_key_event(rt, 0xA3, true, false, 2000, |_| false).start_grace_timer);
+        assert!(!handle_grace_timeout(rt, |k| k == 0xA3));
+        handle_key_event(rt, 0xA3, true, false, 2500, |k| k == 0xA3);
+        handle_key_event(rt, 0xA3, false, true, 2600, |k| k == 0xA3);
 
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Toggle]);
@@ -764,28 +948,136 @@ mod tests {
 
         // Start near u32::MAX to verify wraparound arithmetic.
         let down = u32::MAX - 100;
-        assert!(handle_key_event(rt, 0xA5, true, false, down, |_| false));
+        let o = handle_key_event(rt, 0xA5, true, false, down, |_| false);
+        assert!(!o.swallow);
+        assert!(o.start_grace_timer);
+        // Grace timer fires while Right Alt is still held -> emits Toggle + Alt menu mask.
+        assert!(handle_grace_timeout(rt, |k| k == 0xA5));
         ctrl.set_listening(true);
         // OS auto-repeat must not reset chord_down_ms.
-        assert!(handle_key_event(
-            rt,
-            0xA5,
-            true,
-            false,
-            down.wrapping_add(300),
-            |_| false
-        ));
+        handle_key_event(rt, 0xA5, true, false, down.wrapping_add(300), |k| k == 0xA5);
         // Release after 400 ms (>= 350 ms) emits Stop.
-        assert!(handle_key_event(
-            rt,
-            0xA5,
-            false,
-            true,
-            down.wrapping_add(400),
-            |_| false
-        ));
+        handle_key_event(rt, 0xA5, false, true, down.wrapping_add(400), |k| k == 0xA5);
 
         let events: Vec<HotkeyEvent> = rx.try_iter().collect();
         assert_eq!(events, vec![HotkeyEvent::Toggle, HotkeyEvent::Stop]);
+    }
+
+    #[test]
+    fn ctrl_alt_a_does_not_trigger_left_alt_hotkey() {
+        for mode in [TriggerMode::Auto, TriggerMode::Hold, TriggerMode::Toggle] {
+            let (ctrl, rx) = test_runtime(vec![0xA4], mode);
+            let rt = &ctrl.runtime;
+
+            // Ctrl down, then Left Alt down, then A down -> none swallowed, none triggers.
+            assert!(!handle_key_event(rt, 0xA2, true, false, 1000, |_| false).swallow);
+            let alt_down = handle_key_event(rt, 0xA4, true, false, 1020, |k| k == 0xA2);
+            assert!(!alt_down.swallow);
+            assert!(!alt_down.start_grace_timer);
+            assert!(!handle_key_event(rt, 0x41, true, false, 1040, |k| k == 0xA2 || k == 0xA4).swallow);
+
+            // Release in any order (Ctrl first, then Alt, then A): still no trigger.
+            handle_key_event(rt, 0xA2, false, true, 1080, |k| k == 0xA2 || k == 0xA4 || k == 0x41);
+            // Alt auto-repeat while still held after Ctrl released must not re-arm.
+            let alt_rep = handle_key_event(rt, 0xA4, true, false, 1090, |k| k == 0xA4 || k == 0x41);
+            assert!(!alt_rep.start_grace_timer);
+            handle_key_event(rt, 0xA4, false, true, 1100, |k| k == 0xA4 || k == 0x41);
+            handle_key_event(rt, 0x41, false, true, 1120, |k| k == 0x41);
+
+            assert!(rx.try_iter().next().is_none(), "mode={mode:?} should not trigger");
+        }
+    }
+
+    #[test]
+    fn alt_first_then_tab_or_ctrl_a_cancels_pending_and_passes_through() {
+        for mode in [TriggerMode::Auto, TriggerMode::Hold, TriggerMode::Toggle] {
+            let (ctrl, rx) = test_runtime(vec![0xA4], mode);
+            let rt = &ctrl.runtime;
+
+            // Left Alt pressed first -> passes through, enters pending.
+            let alt_down = handle_key_event(rt, 0xA4, true, false, 1000, |_| false);
+            assert!(!alt_down.swallow);
+            assert_eq!(alt_down.start_grace_timer, !matches!(mode, TriggerMode::Toggle));
+
+            // Tab pressed before grace timeout -> cancels pending, passes through!
+            let tab_down = handle_key_event(rt, 0x09, true, false, 1050, |k| k == 0xA4);
+            assert!(!tab_down.swallow);
+            assert!(tab_down.cancel_grace_timer);
+
+            // Even if a stale grace timer callback runs later, it does nothing.
+            assert!(!handle_grace_timeout(rt, |k| k == 0xA4));
+
+            // Releasing Tab and Left Alt emits nothing.
+            handle_key_event(rt, 0x09, false, true, 1080, |k| k == 0xA4 || k == 0x09);
+            let alt_up = handle_key_event(rt, 0xA4, false, true, 1120, |k| k == 0xA4);
+            assert!(!alt_up.mask_alt_menu);
+            assert!(rx.try_iter().next().is_none(), "mode={mode:?} should not trigger");
+        }
+    }
+
+    #[test]
+    fn left_alt_solo_tap_in_toggle_mode_triggers_with_menu_mask() {
+        let (ctrl, rx) = test_runtime(vec![0xA4], TriggerMode::Toggle);
+        let rt = &ctrl.runtime;
+
+        let down = handle_key_event(rt, 0xA4, true, false, 1000, |_| false);
+        assert!(!down.swallow);
+        assert!(!down.start_grace_timer);
+        assert!(rx.try_iter().next().is_none());
+
+        // Auto-repeat while held does not trigger early.
+        handle_key_event(rt, 0xA4, true, false, 1500, |k| k == 0xA4);
+        assert!(rx.try_iter().next().is_none());
+
+        // Clean release triggers Toggle and requests Alt menu mask.
+        let up = handle_key_event(rt, 0xA4, false, true, 1600, |k| k == 0xA4);
+        assert!(!up.swallow);
+        assert!(up.mask_alt_menu);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![HotkeyEvent::Toggle]);
+    }
+
+    #[test]
+    fn left_alt_hold_mode_ignores_short_tap_and_triggers_after_grace() {
+        let (ctrl, rx) = test_runtime(vec![0xA4], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+
+        // Short tap (< grace): ignored, no menu mask needed.
+        assert!(handle_key_event(rt, 0xA4, true, false, 1000, |_| false).start_grace_timer);
+        let up = handle_key_event(rt, 0xA4, false, true, 1080, |k| k == 0xA4);
+        assert!(up.cancel_grace_timer);
+        assert!(!up.mask_alt_menu);
+        assert!(rx.try_iter().next().is_none());
+
+        // Proper hold past grace: Start on timeout (with menu mask), Stop on release.
+        assert!(handle_key_event(rt, 0xA4, true, false, 2000, |_| false).start_grace_timer);
+        assert!(handle_grace_timeout(rt, |k| k == 0xA4));
+        handle_key_event(rt, 0xA4, false, true, 2800, |k| k == 0xA4);
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            vec![HotkeyEvent::Start, HotkeyEvent::Stop]
+        );
+    }
+
+    #[test]
+    fn non_modifier_chord_rejects_extra_modifiers_and_still_swallows_clean_match() {
+        // Alt + Space binding
+        let (ctrl, rx) = test_runtime(vec![0x12, 0x20], TriggerMode::Hold);
+        let rt = &ctrl.runtime;
+
+        // Ctrl + Alt + Space -> extra modifier Ctrl -> ignored, not swallowed.
+        handle_key_event(rt, 0xA2, true, false, 1000, |_| false);
+        handle_key_event(rt, 0xA4, true, false, 1020, |k| k == 0xA2);
+        let sp = handle_key_event(rt, 0x20, true, false, 1040, |k| k == 0xA2 || k == 0xA4);
+        assert!(!sp.swallow);
+        assert!(rx.try_iter().next().is_none());
+        handle_key_event(rt, 0x20, false, true, 1060, |k| k == 0xA2 || k == 0xA4 || k == 0x20);
+        handle_key_event(rt, 0xA4, false, true, 1080, |k| k == 0xA2 || k == 0xA4);
+        handle_key_event(rt, 0xA2, false, true, 1100, |k| k == 0xA2);
+
+        // Clean Alt + Space -> triggers immediately and swallows Space.
+        handle_key_event(rt, 0xA4, true, false, 2000, |_| false);
+        let sp2 = handle_key_event(rt, 0x20, true, false, 2020, |k| k == 0xA4);
+        assert!(sp2.swallow);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![HotkeyEvent::Start]);
     }
 }
