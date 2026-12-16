@@ -1,7 +1,8 @@
 //! Translates macOS hardware virtual keycodes (`CGKeyCode` / HIToolbox `kVK_*`)
 //! to the canonical Windows VK codes stored in NeatSay's config format.
 
-/// macOS `kVK_*` keycodes we need directly (e.g. paste Cmd+V, Right Shift).
+/// macOS `kVK_*` keycodes we need directly (e.g. copy Cmd+C, paste Cmd+V, Right Shift).
+pub const KVK_ANSI_C: u16 = 0x08;
 pub const KVK_ANSI_V: u16 = 0x09;
 pub const KVK_COMMAND: u16 = 0x37;
 pub const KVK_RIGHT_COMMAND: u16 = 0x36;
