@@ -5,7 +5,7 @@
 <h1 align="center">NeatSay</h1>
 
 <p align="center">
-  Beyond dictation. Speak, and get it done. A quiet, restrained AI voice-input &amp; local Agent gateway for Windows.
+  Beyond dictation. Speak, and get it done. A quiet, restrained AI voice-input &amp; local Agent gateway for Windows &amp; macOS.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <a href="https://neatsay.app"><img alt="Website" src="https://img.shields.io/badge/Website-neatsay.app-141517" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <a href="https://github.com/BrackRat/NeatSay/releases"><img alt="Release" src="https://img.shields.io/github/v/release/BrackRat/NeatSay?label=Release&color=FF5A1F" /></a>
-  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-555555" />
+  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%2012%2B-555555" />
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Workspace-b7410e?logo=rust&logoColor=white" />
 </p>

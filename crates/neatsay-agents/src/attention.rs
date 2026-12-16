@@ -582,7 +582,10 @@ mod tests {
         let moved = Summary { moved: true, bbox: (120, 90, 280, 210), dwell: (200, 150), place: "左上" };
         let n = note_text(dir, &moved, (1600, 900));
         assert!(n.starts_with("屏幕：") && !n.contains('（'), "{n}");
-        for part in ["C:\\T\\a\\screen.png", "C:\\T\\a\\trail.png", "C:\\T\\a\\trail.json", "左上", "1600×900", "(200, 150)"] {
+        let screen = dir.join("screen.png").display().to_string();
+        let trail = dir.join("trail.png").display().to_string();
+        let json = dir.join("trail.json").display().to_string();
+        for part in [screen.as_str(), trail.as_str(), json.as_str(), "左上", "1600×900", "(200, 150)"] {
             assert!(n.contains(part), "{part} missing in {n}");
         }
         let still = Summary { moved: false, bbox: (400, 300, 400, 300), dwell: (400, 300), place: "中央" };

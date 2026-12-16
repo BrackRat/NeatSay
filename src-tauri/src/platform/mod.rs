@@ -1,19 +1,14 @@
 //! Everything that differs between operating systems lives under this module.
 //!
 //! Each capability is a trait implemented by a zero-sized type per OS:
-//! [`Windows`] (in `windows/`) and [`MacOs`] (in `macos.rs`). [`Current`] picks
+//! [`Windows`] (in `windows/`) and [`MacOs`] (in `macos/`). [`Current`] picks
 //! one at compile time. The rest of the app calls only the plain functions at
 //! the bottom of this file, never an OS API or a `cfg(windows)` of its own.
-//!
-//! `macos.rs` has no `cfg` and no Mac-only dependency, so every Windows build
-//! type-checks it too: when a trait changes, the Mac side fails to compile
-//! instead of silently falling behind.
 
 mod agent_host_logic;
 mod hotkey_logic;
-// Only the tests use it on Windows; it exists to be type-checked.
-#[cfg_attr(windows, allow(dead_code))]
-mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
 pub(crate) mod overlay_geometry;
 mod scene_logic;
 #[cfg(windows)]
@@ -24,13 +19,6 @@ use crate::style_select::AppIdentity;
 use std::path::Path;
 use std::sync::mpsc;
 use tauri::WebviewWindow;
-
-#[cfg(any(test, target_os = "macos"))]
-use macos::MacOs;
-
-/// Error returned by every capability the macOS build does not have yet.
-#[cfg_attr(windows, allow(dead_code))]
-pub const UNSUPPORTED: &str = "macOS 尚未支持";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyEvent {
@@ -216,8 +204,35 @@ pub trait AgentHost {
     fn adopt_child(child: &tokio::process::Child) -> Result<(), String>;
 }
 
+/// Microphone permission state (macOS; always `Authorized` on Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicPermissionState {
+    Authorized,
+    NotDetermined,
+    Denied,
+    Restricted,
+}
+
+/// Live OS permission status needed for global hotkeys, pasting, recording, and Agent screenshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PermissionsStatus {
+    pub accessibility: bool,
+    pub microphone: MicPermissionState,
+    pub screen_recording: bool,
+}
+
+pub trait Permissions {
+    fn status() -> PermissionsStatus;
+    fn request(kind: &str) -> Result<(), String>;
+}
+
 /// Marker for the Windows implementation (see `windows/`).
+#[allow(dead_code)]
 pub struct Windows;
+/// Marker for the macOS implementation (see `macos/`).
+#[allow(dead_code)]
+pub struct MacOs;
 
 #[cfg(windows)]
 pub type Current = Windows;
@@ -352,6 +367,14 @@ pub fn adopt_agent_child(child: &tokio::process::Child) -> Result<(), String> {
     <Current as AgentHost>::adopt_child(child)
 }
 
+pub fn permissions_status() -> PermissionsStatus {
+    <Current as Permissions>::status()
+}
+
+pub fn request_permission(kind: &str) -> Result<(), String> {
+    <Current as Permissions>::request(kind)
+}
+
 pub mod update {
     use super::{Current, SelfUpdate};
     use std::path::Path;
@@ -377,28 +400,6 @@ pub mod update {
 mod tests {
     use super::*;
 
-    #[test]
-    fn macos_stubs_never_fake_success() {
-        assert_eq!(<MacOs as TextInput>::paste_text_preserving_clipboard("x").unwrap_err(), UNSUPPORTED);
-        assert!(<MacOs as Secrets>::protect(b"k", b"e").is_err());
-        assert!(<MacOs as Secrets>::unprotect(b"k", b"e").is_err());
-        assert!(<MacOs as Autostart>::set_enabled(true).is_err());
-        // Turning autostart off is honestly done (it was never on); save_config calls it every time.
-        assert!(<MacOs as Autostart>::set_enabled(false).is_ok());
-        assert!(!<MacOs as Autostart>::is_enabled());
-        assert!(<MacOs as SelfUpdate>::swap_in(Path::new("a"), Path::new("b")).is_err());
-        assert!(<MacOs as SelfUpdate>::undo_swap(Path::new("a")).is_err());
-        assert!(<MacOs as Foreground>::foreground_app().is_none());
-        assert!(<MacOs as SelectedText>::read_selection().is_none());
-        assert!(!<MacOs as SelectedText>::selection_still_there(&SelectionTarget { window: 1 }, "x"));
-        assert!(<MacOs as Foreground>::app_icon_png("a").is_none());
-        assert_eq!(<MacOs as System>::system_idle_ms(), 0);
-        let mut cmd = tokio::process::Command::new("x");
-        assert_eq!(<MacOs as AgentHost>::prepare_child(&mut cmd).unwrap_err(), UNSUPPORTED);
-        assert!(<MacOs as AgentHost>::extra_bin_dirs().is_empty());
-        assert_eq!(<MacOs as Scene>::read_scene().kind, FocusKind::Unknown);
-    }
-
     #[cfg(windows)]
     #[test]
     fn windows_finds_cmd_on_fresh_path() {
@@ -408,10 +409,11 @@ mod tests {
         assert!(find_command("neatsay-no-such-program").is_none());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn macos_hotkey_listener_never_fires() {
-        let (ctrl, rx) = <MacOs as Hotkeys>::start_listener(HotkeyBinding::default(), TriggerMode::Hold).unwrap();
-        assert!(!ctrl.is_paused());
-        assert!(rx.try_recv().is_err());
+    fn macos_finds_sh_on_fresh_path() {
+        let found = find_command("sh").expect("sh on PATH");
+        assert!(found.to_string_lossy().ends_with("/sh"));
+        assert!(find_command("neatsay-no-such-program").is_none());
     }
 }

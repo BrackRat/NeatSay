@@ -31,6 +31,7 @@ export function signBlockers({ version, refName, liveVersions }) {
 export const SHORT_CACHE = "public, max-age=300";
 export const LONG_CACHE = "public, max-age=31536000, immutable";
 const EXE_TYPE = "application/vnd.microsoft.portable-executable";
+const DMG_TYPE = "application/x-apple-diskimage";
 
 /**
  * The R2 objects of one release, in upload order: versioned payloads first,
@@ -38,13 +39,48 @@ const EXE_TYPE = "application/vnd.microsoft.portable-executable";
  */
 export function uploadPlan(version, files) {
   const setupName = `NeatSay_${version}_x64-setup.exe`;
-  return [
+  const items = [
     { key: `v/${version}/neatsay.exe.br`, file: files.payload, contentType: "application/octet-stream", cacheControl: LONG_CACHE },
     { key: `v/${version}/${setupName}`, file: files.setup, contentType: EXE_TYPE, cacheControl: LONG_CACHE },
     { key: "NeatSay_x64-setup.exe", file: files.setup, contentType: EXE_TYPE, cacheControl: SHORT_CACHE },
-    { key: "releases.json.sig", file: files.sig, contentType: "text/plain", cacheControl: SHORT_CACHE },
-    { key: "releases.json", file: files.manifest, contentType: "application/json", cacheControl: SHORT_CACHE },
   ];
+
+  const macosTargets = [
+    { arch: "arm64", payload: files.macosArm64Payload, dmg: files.macosArm64Dmg },
+    { arch: "x64", payload: files.macosX64Payload, dmg: files.macosX64Dmg },
+  ];
+  for (const { arch, payload, dmg } of macosTargets) {
+    if (payload) {
+      items.push({
+        key: `v/${version}/neatsay-macos-${arch}.br`,
+        file: payload,
+        contentType: "application/octet-stream",
+        cacheControl: LONG_CACHE,
+      });
+    }
+    if (dmg) {
+      items.push(
+        {
+          key: `v/${version}/NeatSay_${version}_${arch}.dmg`,
+          file: dmg,
+          contentType: DMG_TYPE,
+          cacheControl: LONG_CACHE,
+        },
+        {
+          key: `NeatSay_${arch}.dmg`,
+          file: dmg,
+          contentType: DMG_TYPE,
+          cacheControl: SHORT_CACHE,
+        }
+      );
+    }
+  }
+
+  items.push(
+    { key: "releases.json.sig", file: files.sig, contentType: "text/plain", cacheControl: SHORT_CACHE },
+    { key: "releases.json", file: files.manifest, contentType: "application/json", cacheControl: SHORT_CACHE }
+  );
+  return items;
 }
 
 /** Paths from `git status --porcelain` output (untrimmed: the first column can be a space). */

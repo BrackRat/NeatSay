@@ -191,3 +191,16 @@ impl super::Scene for super::Windows {
         scene::warm_up()
     }
 }
+
+impl super::Permissions for super::Windows {
+    fn status() -> super::PermissionsStatus {
+        super::PermissionsStatus {
+            accessibility: true,
+            microphone: super::MicPermissionState::Authorized,
+            screen_recording: true,
+        }
+    }
+    fn request(_kind: &str) -> Result<(), String> {
+        Ok(())
+    }
+}

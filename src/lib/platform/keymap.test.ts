@@ -11,8 +11,12 @@ assert(win.codeToVkAndLabel("Escape", "Escape") === null, "Escape is never a hot
 assert(win.presetHotkeys[0].label === "右 Alt", "Windows default preset first");
 
 const mac = keymapFor("macos");
-assert(mac.codeToVkAndLabel("AltRight", "Alt", 18, 2) === null, "macOS keymap records nothing yet");
-assert(mac.presetHotkeys.length === 0, "macOS has no presets yet");
+const rightOpt = mac.codeToVkAndLabel("AltRight", "Alt", 18, 2);
+assert(rightOpt?.vk === 0xa5 && rightOpt.label === "右 Option", "macOS maps right Option to VK_RMENU");
+const leftCmd = mac.codeToVkAndLabel("MetaLeft", "Meta", 91, 1);
+assert(leftCmd?.vk === 0x5b && leftCmd.label === "左 Command", "macOS maps left Command to VK_LWIN");
+assert(mac.codeToVkAndLabel("Escape", "Escape") === null, "Escape is never a hotkey key on macOS");
+assert(mac.presetHotkeys[0].label === "右 Option", "macOS default preset first");
 
 assert(currentPlatform() === "windows", "defaults to Windows before bootstrap");
 setCurrentPlatform("macos");

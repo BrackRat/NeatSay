@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>NeatSay 需要访问麦克风以录制你的语音并进行语音输入。</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>NeatSay 需要与访达交互以读取当前文件夹和选中的文件上下文。</string>
+</dict>
+</plist>

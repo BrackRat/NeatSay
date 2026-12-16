@@ -37,12 +37,13 @@ pub fn data_url(png: &[u8]) -> String {
     )
 }
 
-/// Only plain exe file names become cache file names.
+/// Only plain app identifiers (e.g. `wechat.exe` on Windows or `com.apple.safari` on macOS)
+/// become cache file names — reject paths and traversal segments.
 fn safe_name(exe: &str) -> bool {
     !exe.is_empty()
-        && exe.ends_with(".exe")
         && !exe.contains(['/', '\\', ':'])
         && !exe.starts_with('.')
+        && !exe.contains("..")
 }
 
 pub struct IconCache {
