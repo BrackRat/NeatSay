@@ -62,11 +62,19 @@ export function buildManifest(notesByVersion, existing, current) {
   const releases = versions.map((version) => {
     const notes = notesByVersion.get(version);
     if (version === current.version) {
-      return { version, date: current.date, notes, payload: current.payload };
+      const entry = { version, date: current.date, notes, payload: current.payload };
+      if (current.platforms && Object.keys(current.platforms).length) {
+        entry.platforms = current.platforms;
+      }
+      return entry;
     }
     const prev = previous.get(version);
     if (!prev) throw new Error(`版本 ${version} 有更新日志，但从未发布过`);
-    return { version, date: prev.date, notes, payload: prev.payload };
+    const entry = { version, date: prev.date, notes, payload: prev.payload };
+    if (prev.platforms && Object.keys(prev.platforms).length) {
+      entry.platforms = prev.platforms;
+    }
+    return entry;
   });
   if (!notesByVersion.has(current.version)) {
     throw new Error(`缺少 ${current.version} 的更新日志`);

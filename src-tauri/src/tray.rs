@@ -126,9 +126,15 @@ pub(crate) fn show_main_window_at(app: &AppHandle, navigate: Option<&str>) {
     let app_build = app.clone();
     let state_show = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        let win = match WebviewWindowBuilder::from_config(&app_build, &main_cfg)
-            .and_then(|b| b.background_color(initial_bg).build())
-        {
+        let win = match WebviewWindowBuilder::from_config(&app_build, &main_cfg).and_then(|b| {
+            let b = b.background_color(initial_bg);
+            #[cfg(target_os = "macos")]
+            let b = b
+                .decorations(true)
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+            b.build()
+        }) {
             Ok(w) => w,
             Err(_) => {
                 if let Some(w) = app_build.get_webview_window("main") {

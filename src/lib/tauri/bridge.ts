@@ -13,6 +13,7 @@ import type {
   ConnectionCheckResult,
   HistoryItem,
   OverlayPayload,
+  PermissionsStatus,
   PolishStyle,
   ProviderId,
   Release,
@@ -109,6 +110,16 @@ export async function triggerWebviewHotkey(
 
 export async function copyText(text: string): Promise<void> {
   return invoke("copy_text", { text });
+}
+
+export async function getPermissionsStatus(): Promise<PermissionsStatus> {
+  return invoke<PermissionsStatus>("get_permissions_status");
+}
+
+export async function requestPermission(
+  kind: "accessibility" | "microphone" | "screen_recording"
+): Promise<void> {
+  return invoke("request_permission", { kind });
 }
 
 export async function dismissOverlay(): Promise<void> {
