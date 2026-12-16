@@ -11,6 +11,7 @@ mod hotkey_logic;
 pub(crate) mod macos;
 pub(crate) mod overlay_geometry;
 mod scene_logic;
+mod selection_logic;
 #[cfg(windows)]
 pub(crate) mod windows;
 
