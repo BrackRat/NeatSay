@@ -32,7 +32,9 @@
 </p>
 
 <p align="center">
-  <a href="https://neatsay.app"><img alt="下载 NeatSay" src="./.github/assets/download-zh.svg" /></a>
+  <a href="https://github.com/BrackRat/NeatSay/releases/latest"><img alt="下载 NeatSay Windows 版" src="./.github/assets/download-win-zh.svg" /></a>
+  &nbsp;
+  <a href="https://github.com/BrackRat/NeatSay/releases/latest"><img alt="下载 NeatSay macOS 版" src="./.github/assets/download-mac-zh.svg" /></a>
 </p>
 
 ## 概述
