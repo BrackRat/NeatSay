@@ -45,4 +45,40 @@ assert(plan.filter((u) => u.key.startsWith("v/")).every((u) => u.cacheControl ==
 assert(plan.filter((u) => !u.key.startsWith("v/")).every((u) => u.cacheControl === SHORT_CACHE), "moving keys short cache");
 assert(plan.every((u) => !u.key.includes("\t") && !u.file.includes("\t")), "tsv-safe");
 
+const multiPlan = uploadPlan("0.3.0", {
+  payload: "p.br",
+  setup: "s.exe",
+  macosArm64Payload: "arm64.br",
+  macosArm64Dmg: "arm64.dmg",
+  macosX64Payload: "x64.br",
+  macosX64Dmg: "x64.dmg",
+  manifest: "r.json",
+  sig: "r.sig",
+});
+assert(
+  JSON.stringify(multiPlan.map((u) => u.key)) ===
+    JSON.stringify([
+      "v/0.3.0/neatsay.exe.br",
+      "v/0.3.0/NeatSay_0.3.0_x64-setup.exe",
+      "NeatSay_x64-setup.exe",
+      "v/0.3.0/neatsay-macos-arm64.br",
+      "v/0.3.0/NeatSay_0.3.0_arm64.dmg",
+      "NeatSay_arm64.dmg",
+      "v/0.3.0/neatsay-macos-x64.br",
+      "v/0.3.0/NeatSay_0.3.0_x64.dmg",
+      "NeatSay_x64.dmg",
+      "releases.json.sig",
+      "releases.json",
+    ]),
+  "multi-platform upload order: " + JSON.stringify(multiPlan.map((u) => u.key))
+);
+assert(
+  multiPlan.filter((u) => u.key.startsWith("v/")).every((u) => u.cacheControl === LONG_CACHE),
+  "multi-platform versioned keys cached forever"
+);
+assert(
+  multiPlan.filter((u) => !u.key.startsWith("v/")).every((u) => u.cacheControl === SHORT_CACHE),
+  "multi-platform moving keys short cache"
+);
+
 console.log("publish.test.mjs: all checks passed");

@@ -12,11 +12,13 @@ import { BrandMark } from "@/components/BrandMark";
 import { ExternalLink } from "@/components/ExternalLink";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { AgentBindStep } from "@/components/onboarding/AgentBindStep";
+import { MacPermissionsStep } from "@/components/onboarding/MacPermissionsStep";
 import { PlaygroundStep } from "@/components/onboarding/PlaygroundStep";
 import { ThemeHeroStep } from "@/components/onboarding/ThemeHeroStep";
 import { TitleBar } from "@/components/TitleBar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { currentPlatform } from "@/lib/platform";
 import { ASR_PROVIDERS, LLM_PROVIDERS, type RoleProviderMeta } from "@/lib/providers";
 import { testProviderConnection } from "@/lib/tauri";
 import type { HeroThemeChoice } from "@/lib/themeSplit";
@@ -33,9 +35,8 @@ interface OnboardingViewProps {
   replay?: boolean;
 }
 
-type Step = "theme" | "asr" | "llm" | "agent" | "playground";
+type Step = "theme" | "permissions" | "asr" | "llm" | "agent" | "playground";
 type Role = "asr" | "llm";
-const STEPS: Step[] = ["theme", "asr", "llm", "agent", "playground"];
 
 /** First-run landing: pick a speech service, a polish service and an agent, then the playground. */
 export function OnboardingView({
@@ -45,12 +46,16 @@ export function OnboardingView({
   onFinish,
   replay = false,
 }: OnboardingViewProps) {
+  const isMac = currentPlatform() === "macos";
+  const steps: Step[] = isMac
+    ? ["theme", "permissions", "asr", "llm", "agent", "playground"]
+    : ["theme", "asr", "llm", "agent", "playground"];
   // Browser preview: ?playground opens the agent playground directly.
   const [step, setStep] = React.useState<Step>(() =>
     new URLSearchParams(window.location.search).has("playground") ? "playground" : isReady && !replay ? "agent" : "theme"
   );
   const [selectedTheme, setSelectedTheme] = React.useState<HeroThemeChoice | null>(null);
-  const stepIndex = STEPS.indexOf(step);
+  const stepIndex = steps.indexOf(step);
 
   const asrProvider: ProviderId = config.split_providers
     ? config.asr_provider ?? config.active_provider
@@ -88,8 +93,8 @@ export function OnboardingView({
                 void onSaveConfig({ ...config, theme });
               }}
               onResetSplit={() => setSelectedTheme(null)}
-              onContinue={() => setStep("asr")}
-              stepCount={STEPS.length}
+              onContinue={() => setStep(isMac ? "permissions" : "asr")}
+              stepCount={steps.length}
             />
           </motion.div>
         ) : step === "playground" ? (
@@ -117,7 +122,7 @@ export function OnboardingView({
                 <BrandMark size={44} />
                 <h1 className="mt-4 text-2xl font-semibold tracking-tight">欢迎使用 NeatSay</h1>
                 <div className="mt-3 flex items-center gap-1.5">
-                  {STEPS.map((s, idx) => (
+                  {steps.map((s, idx) => (
                     <span
                       key={s}
                       className={cn(
@@ -142,7 +147,12 @@ export function OnboardingView({
                   transition={{ duration: 0.2, ease: "easeOut" }}
                   className="mt-8"
                 >
-                  {step === "asr" ? (
+                  {step === "permissions" ? (
+                    <MacPermissionsStep
+                      onBack={() => setStep("theme")}
+                      onContinue={() => setStep("asr")}
+                    />
+                  ) : step === "asr" ? (
                     <ConnectStep
                       role="asr"
                       title="听写"
@@ -150,7 +160,7 @@ export function OnboardingView({
                       options={ASR_PROVIDERS}
                       initial={asrProvider === "deepseek" ? "openai" : asrProvider}
                       config={config}
-                      onBack={() => setStep("theme")}
+                      onBack={() => setStep(isMac ? "permissions" : "theme")}
                       onConnected={async (provider, patch) => {
                         await onSaveConfig(
                           saveCredential(

@@ -554,11 +554,23 @@ mod tests {
     #[test]
     fn selection_and_scene_are_read_at_the_same_time() {
         // Both reads wait on other apps; one after the other they would delay the mic twice.
-        let slow = || std::thread::sleep(Duration::from_millis(120));
-        let started = std::time::Instant::now();
-        let (a, b) = read_together(|| { slow(); 1 }, move || { slow(); 2 });
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        let (a, b) = read_together(
+            move || {
+                tx1.send(()).unwrap();
+                rx2.recv_timeout(Duration::from_secs(2))
+                    .expect("second read did not run concurrently");
+                1
+            },
+            move || {
+                tx2.send(()).unwrap();
+                rx1.recv_timeout(Duration::from_secs(2))
+                    .expect("first read did not run concurrently");
+                2
+            },
+        );
         assert_eq!((a, b), (1, 2));
-        assert!(started.elapsed() < Duration::from_millis(200), "{:?}", started.elapsed());
     }
 
     #[test]

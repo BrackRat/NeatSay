@@ -45,6 +45,7 @@ pub fn is_modifier_only_chord(keys: &[u32]) -> bool {
     !keys.is_empty() && keys.iter().all(|&k| is_modifier_vk(k))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn chord_contains_alt(keys: &[u32]) -> bool {
     keys.iter().any(|&k| matches!(k, 0x12 | 0xA4 | 0xA5))
 }

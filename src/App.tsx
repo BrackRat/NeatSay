@@ -19,6 +19,7 @@ import { ProviderIcon } from "@/components/ProviderIcon";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { StylesView } from "@/components/StylesView";
 import { TitleBar } from "@/components/TitleBar";
+import { MacPermissionsBanner } from "@/components/MacPermissionsBanner";
 
 // Only lazy-load rarely shown flows; keep the 5 main nav tabs synchronous so switching tabs is instant.
 const OnboardingView = React.lazy(() =>
@@ -674,7 +675,15 @@ export function App() {
     <TooltipProvider>
       <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
         {/* Rail */}
-        <aside className="flex w-[200px] shrink-0 flex-col border-r border-line bg-bg px-2.5 pb-2.5 pt-2.5 select-none">
+        <aside
+          className={cn(
+            "flex w-[200px] shrink-0 flex-col border-r border-line bg-bg px-2.5 pb-2.5 select-none",
+            state?.platform === "macos" ? "pt-0" : "pt-2.5"
+          )}
+        >
+          {state?.platform === "macos" && (
+            <div data-tauri-drag-region className="h-9 w-full shrink-0" />
+          )}
           <div data-tauri-drag-region className="flex items-center pb-3">
             {updateStatus ? (
               <SimpleTooltip
@@ -815,6 +824,7 @@ export function App() {
         {/* Main Content Canvas */}
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
+          {state?.platform === "macos" && <MacPermissionsBanner />}
           <main
             ref={mainRef}
             className="flex-1 overflow-y-auto overflow-x-clip px-5 pb-5 [scrollbar-gutter:stable]"

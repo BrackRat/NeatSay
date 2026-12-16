@@ -157,13 +157,17 @@ pub struct HotkeyBinding {
 
 impl Default for HotkeyBinding {
     fn default() -> Self {
+        #[cfg(target_os = "macos")]
+        let label = "右 Option".to_string();
+        #[cfg(not(target_os = "macos"))]
+        let label = "右 Alt".to_string();
         Self {
-            keys: vec![0xA5], // VK_RMENU (Right Alt)
+            keys: vec![0xA5], // VK_RMENU (Right Alt / Right Option)
             vk_code: 0xA5,
             ctrl: false,
             alt: false,
             shift: false,
-            label: "右 Alt".to_string(),
+            label,
         }
     }
 }

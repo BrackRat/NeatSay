@@ -39,10 +39,21 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: neatsay-windows-x64
-          path: artifacts
+          path: artifacts/win
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neatsay-macos-arm64
+          path: artifacts/macos-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neatsay-macos-x64
+          path: artifacts/macos-x64
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: artifacts/NeatSay_*_x64-setup.exe
+          subject-path: |
+            artifacts/win/NeatSay_*_x64-setup.exe
+            artifacts/macos-arm64/NeatSay_*_arm64.dmg
+            artifacts/macos-x64/NeatSay_*_x64.dmg
 
   # Waits for approval. Installs nothing and builds nothing: it signs the
   # artifacts of the build job with the tagged commit's own scripts (node
@@ -68,11 +79,23 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: neatsay-windows-x64
-          path: artifacts
+          path: artifacts/win
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neatsay-macos-arm64
+          path: artifacts/macos-arm64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neatsay-macos-x64
+          path: artifacts/macos-x64
 
       - name: Check artifact hashes
-        working-directory: artifacts
-        run: sha256sum -c SHA256SUMS
+        run: |
+          (cd artifacts/win && sha256sum -c SHA256SUMS)
+          (cd artifacts/macos-arm64 && sha256sum -c SHA256SUMS)
+          (cd artifacts/macos-x64 && sha256sum -c SHA256SUMS)
 
       - name: Sign releases.json
         id: sign
@@ -81,8 +104,12 @@ jobs:
         run: |
           node scripts/release.mjs sign \
             --ref "$GITHUB_REF_NAME" \
-            --payload artifacts/neatsay.exe.br \
-            --setup "$(ls artifacts/NeatSay_*_x64-setup.exe)"
+            --payload artifacts/win/neatsay.exe.br \
+            --setup "$(ls artifacts/win/NeatSay_*_x64-setup.exe)" \
+            --macos-arm64-payload artifacts/macos-arm64/neatsay-macos-arm64.br \
+            --macos-arm64-dmg "$(ls artifacts/macos-arm64/NeatSay_*_arm64.dmg)" \
+            --macos-x64-payload artifacts/macos-x64/neatsay-macos-x64.br \
+            --macos-x64-dmg "$(ls artifacts/macos-x64/NeatSay_*_x64.dmg)"
 
       - name: Upload to Cloudflare R2
         env:
@@ -130,14 +157,30 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: neatsay-windows-x64
-          path: artifacts
+          path: artifacts/win
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neatsay-macos-arm64
+          path: artifacts/macos-arm64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neatsay-macos-x64
+          path: artifacts/macos-x64
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          files=(artifacts/NeatSay_*_x64-setup.exe artifacts/SHA256SUMS)
+          cat artifacts/win/SHA256SUMS artifacts/macos-arm64/SHA256SUMS artifacts/macos-x64/SHA256SUMS > artifacts/SHA256SUMS
+          files=(
+            artifacts/win/NeatSay_*_x64-setup.exe
+            artifacts/macos-arm64/NeatSay_*_arm64.dmg
+            artifacts/macos-x64/NeatSay_*_x64.dmg
+            artifacts/SHA256SUMS
+          )
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else

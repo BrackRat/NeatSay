@@ -7,7 +7,7 @@
 
 | Workflow | 触发 | 机密 | 结果 |
 | --- | --- | --- | --- |
-| `build.yml` | push 到 main、PR（含 fork）、手动 | 无 | Actions artifact `neatsay-windows-x64`（未签名的测试包，保留 30 天） |
+| `build.yml` | push 到 main、PR（含 fork）、手动 | 无 | Actions artifacts `neatsay-windows-x64` / `neatsay-macos-arm64` / `neatsay-macos-x64`（保留 30 天） |
 | `release.yml` | 推送 `v*` tag（fork 中跳过） | 只在 `publish` job 中，经 `production` 环境审批后才提供 | R2 上的新版本 + GitHub Release |
 
 `release.yml` 的执行顺序：

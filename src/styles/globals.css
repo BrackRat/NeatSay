@@ -266,7 +266,8 @@
   .odo .d {
     display: inline-block;
     height: var(--odo-h);
-    overflow: hidden;
+    overflow-x: visible;
+    overflow-y: clip;
   }
   .odo .d i {
     display: block;
@@ -294,7 +295,7 @@
     vertical-align: text-bottom;
   }
   /* Counting wheels: positions are set every frame, so no CSS transition on the strip. */
-  .odo-roll .d,
+  .odo-roll .d { overflow-x: visible; overflow-y: clip; }
   .odo-roll .sep { overflow: hidden; }
   .odo-roll .d i { transition: none; will-change: auto; }
   .odo-roll .d i.spin { will-change: transform; }

@@ -290,6 +290,14 @@ export interface RewriteInfo {
 
 export type Platform = "windows" | "macos";
 
+export type MicPermissionState = "authorized" | "not_determined" | "denied" | "restricted";
+
+export interface PermissionsStatus {
+  accessibility: boolean;
+  microphone: MicPermissionState;
+  screen_recording: boolean;
+}
+
 export interface BootstrapState {
   config: AppConfig;
   history: HistoryItem[];

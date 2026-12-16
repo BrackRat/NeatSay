@@ -196,19 +196,42 @@ function dirtyFiles() {
   return parsePorcelain(execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: ROOT, encoding: "utf8" }));
 }
 
-/** Builds releases.json for `version` around `payloadFile`, signs it, writes both into dist-release/. */
-function writeSignedManifest({ version, payloadFile, notesByVersion, live, privatePem, publicKey }) {
-  const payloadBytes = fs.readFileSync(payloadFile);
+/** Builds a PayloadInfo object for a release payload file. */
+function payloadInfo(filePath, url) {
+  const bytes = fs.readFileSync(filePath);
+  return {
+    url,
+    size: bytes.length,
+    sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+/** Builds releases.json for `version` around `payloadFile` (and optional macOS payloads), signs it, writes both into dist-release/. */
+function writeSignedManifest({
+  version,
+  payloadFile,
+  macosArm64Payload,
+  macosX64Payload,
+  notesByVersion,
+  live,
+  privatePem,
+  publicKey,
+}) {
+  const winPayload = payloadInfo(payloadFile, `${BASE_URL}/v/${version}/neatsay.exe.br`);
+  const platforms = { "windows-x64": winPayload };
+  if (macosArm64Payload) {
+    platforms["macos-arm64"] = payloadInfo(macosArm64Payload, `${BASE_URL}/v/${version}/neatsay-macos-arm64.br`);
+  }
+  if (macosX64Payload) {
+    platforms["macos-x64"] = payloadInfo(macosX64Payload, `${BASE_URL}/v/${version}/neatsay-macos-x64.br`);
+  }
   let manifest;
   try {
     manifest = buildManifest(notesByVersion, live, {
       version,
       date: new Date().toISOString().slice(0, 10),
-      payload: {
-        url: `${BASE_URL}/v/${version}/neatsay.exe.br`,
-        size: payloadBytes.length,
-        sha256: crypto.createHash("sha256").update(payloadBytes).digest("hex"),
-      },
+      payload: winPayload,
+      platforms,
     });
   } catch (e) {
     fail(e.message);
@@ -279,10 +302,22 @@ async function sign(flags) {
   const refName = flags.get("--ref") ?? process.env.GITHUB_REF_NAME ?? "";
   const payloadFile = flags.get("--payload");
   const setupFile = flags.get("--setup");
-  if (!payloadFile || !setupFile) fail("用法：sign --payload <neatsay.exe.br> --setup <setup.exe> [--ref v<version>]");
-  for (const f of [payloadFile, setupFile]) if (!fs.existsSync(f)) fail(`找不到文件：${f}`);
+  const macosArm64Payload = flags.get("--macos-arm64-payload");
+  const macosArm64Dmg = flags.get("--macos-arm64-dmg");
+  const macosX64Payload = flags.get("--macos-x64-payload");
+  const macosX64Dmg = flags.get("--macos-x64-dmg");
+  if (!payloadFile || !setupFile) fail("用法：sign --payload <neatsay.exe.br> --setup <setup.exe> [--macos-arm64-payload ...] [--ref v<version>]");
+  for (const f of [payloadFile, setupFile, macosArm64Payload, macosArm64Dmg, macosX64Payload, macosX64Dmg].filter(Boolean)) {
+    if (!fs.existsSync(f)) fail(`找不到文件：${f}`);
+  }
   const expectedSetup = `NeatSay_${version}_x64-setup.exe`;
   if (path.basename(setupFile) !== expectedSetup) fail(`安装包文件名应为 ${expectedSetup}`);
+  if (macosArm64Dmg && path.basename(macosArm64Dmg) !== `NeatSay_${version}_arm64.dmg`) {
+    fail(`macOS arm64 安装包文件名应为 NeatSay_${version}_arm64.dmg`);
+  }
+  if (macosX64Dmg && path.basename(macosX64Dmg) !== `NeatSay_${version}_x64.dmg`) {
+    fail(`macOS x64 安装包文件名应为 NeatSay_${version}_x64.dmg`);
+  }
 
   const publicKey = readPublicKey();
   const privatePem = loadSigningKey(publicKey);
@@ -291,10 +326,23 @@ async function sign(flags) {
   const blockers = signBlockers({ version, refName, liveVersions: (live?.releases ?? []).map((r) => r.version) });
   if (blockers.length) fail(blockers.join("\n  "));
 
-  const { manifestFile, sigFile } = writeSignedManifest({ version, payloadFile, notesByVersion, live, privatePem, publicKey });
+  const { manifestFile, sigFile } = writeSignedManifest({
+    version,
+    payloadFile,
+    macosArm64Payload,
+    macosX64Payload,
+    notesByVersion,
+    live,
+    privatePem,
+    publicKey,
+  });
   const plan = uploadPlan(version, {
     payload: path.resolve(payloadFile),
     setup: path.resolve(setupFile),
+    macosArm64Payload: macosArm64Payload ? path.resolve(macosArm64Payload) : undefined,
+    macosArm64Dmg: macosArm64Dmg ? path.resolve(macosArm64Dmg) : undefined,
+    macosX64Payload: macosX64Payload ? path.resolve(macosX64Payload) : undefined,
+    macosX64Dmg: macosX64Dmg ? path.resolve(macosX64Dmg) : undefined,
     manifest: manifestFile,
     sig: sigFile,
   });
@@ -346,9 +394,19 @@ async function publish(flags) {
 
 function parseFlags(argv) {
   const flags = new Map();
+  const valueFlags = [
+    "--version",
+    "--payload",
+    "--setup",
+    "--ref",
+    "--macos-arm64-payload",
+    "--macos-arm64-dmg",
+    "--macos-x64-payload",
+    "--macos-x64-dmg",
+  ];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (["--version", "--payload", "--setup", "--ref"].includes(a)) flags.set(a, argv[++i]);
+    if (valueFlags.includes(a)) flags.set(a, argv[++i]);
     else flags.set(a, true);
   }
   return flags;
