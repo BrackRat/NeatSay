@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="244" height="56" viewBox="0 0 244 56" role="img" aria-label="Download NeatSay for Windows 10 and 11">
+  <defs>
+    <linearGradient id="fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF6A2B"/>
+      <stop offset="1" stop-color="#E54812"/>
+    </linearGradient>
+  </defs>
+  <rect width="244" height="56" rx="12" fill="url(#fill)"/>
+  <rect x="0.5" y="0.5" width="243" height="55" rx="11.5" fill="none" stroke="#fff" stroke-opacity="0.22"/>
+  <g transform="translate(20 18)" fill="#fff">
+    <path d="M1.5 2.75L7.25 1.95V7.5H1.5V2.75ZM8.25 1.8L14.5 0.9V7.5H8.25V1.8ZM1.5 8.5H7.25V14.05L1.5 13.25V8.5ZM8.25 8.5H14.5V15.1L8.25 14.2V8.5Z" transform="scale(1.25)"/>
+  </g>
+  <text x="50" y="26" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#fff">Download for Windows</text>
+  <text x="50" y="43" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', Helvetica, Arial, sans-serif" font-size="11.5" fill="#fff" fill-opacity="0.88">Windows 10 · 11 (x64)</text>
+</svg>
