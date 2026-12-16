@@ -30,7 +30,6 @@ extern "C" {
 
 const CG_EVENT_SOURCE_STATE_PRIVATE: i32 = -1;
 const CG_EVENT_SOURCE_STATE_HID_SYSTEM: i32 = 1;
-const CG_EVENT_SOURCE_STATE_COMBINED_SESSION: i32 = 0;
 const CG_HID_EVENT_TAP: u32 = 0;
 const CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 const CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
@@ -172,14 +171,11 @@ fn wait_modifiers_released(max_wait: Duration) {
     }
 }
 
-pub(super) fn post_cmd_key(virtual_key: u16, private_source: bool) -> Result<(), String> {
-    let state_id = if private_source {
-        CG_EVENT_SOURCE_STATE_PRIVATE
-    } else {
-        CG_EVENT_SOURCE_STATE_COMBINED_SESSION
-    };
+pub(super) fn post_cmd_key(virtual_key: u16, _private_source: bool) -> Result<(), String> {
     unsafe {
-        let source = CGEventSourceCreate(state_id);
+        // Always use a private event source so synthetic Cmd+C / Cmd+V never inherits
+        // or pollutes the global HID/session modifier state (prevents sticky Command flags).
+        let source = CGEventSourceCreate(CG_EVENT_SOURCE_STATE_PRIVATE);
         let key_down = CGEventCreateKeyboardEvent(source, virtual_key, true);
         let key_up = CGEventCreateKeyboardEvent(source, virtual_key, false);
         if key_down.is_null() || key_up.is_null() {
@@ -196,7 +192,7 @@ pub(super) fn post_cmd_key(virtual_key: u16, private_source: bool) -> Result<(),
         }
         CGEventSetFlags(key_down, CG_EVENT_FLAG_MASK_COMMAND);
         CGEventSetIntegerValueField(key_down, CG_EVENT_SOURCE_USER_DATA, NEATSAY_EXTRA_INFO as i64);
-        CGEventSetFlags(key_up, CG_EVENT_FLAG_MASK_COMMAND);
+        CGEventSetFlags(key_up, 0);
         CGEventSetIntegerValueField(key_up, CG_EVENT_SOURCE_USER_DATA, NEATSAY_EXTRA_INFO as i64);
 
         CGEventPost(CG_HID_EVENT_TAP, key_down);
@@ -213,7 +209,7 @@ pub(super) fn post_cmd_key(virtual_key: u16, private_source: bool) -> Result<(),
 }
 
 fn post_cmd_v() -> Result<(), String> {
-    post_cmd_key(KVK_ANSI_V, false)
+    post_cmd_key(KVK_ANSI_V, true)
 }
 
 pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
