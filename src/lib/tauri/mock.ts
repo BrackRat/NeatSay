@@ -14,6 +14,7 @@ import type {
   DailyStat,
   HistoryItem,
   OverlayPayload,
+  PermissionsStatus,
   PolishStyle,
   ProviderId,
   Release,
@@ -585,6 +586,24 @@ export async function ackWhatsNew(): Promise<void> {
 export async function openUrl(url: string): Promise<void> {
   if (!url) return;
   window.open(url, "_blank", "noopener");
+}
+
+let mockPerms: PermissionsStatus = {
+  accessibility: false,
+  microphone: "not_determined",
+  screen_recording: false,
+};
+
+export async function getPermissionsStatus(): Promise<PermissionsStatus> {
+  return { ...mockPerms };
+}
+
+export async function requestPermission(
+  kind: "accessibility" | "microphone" | "screen_recording"
+): Promise<void> {
+  if (kind === "accessibility") mockPerms = { ...mockPerms, accessibility: true };
+  if (kind === "microphone") mockPerms = { ...mockPerms, microphone: "authorized" };
+  if (kind === "screen_recording") mockPerms = { ...mockPerms, screen_recording: true };
 }
 
 // ---- agents: a few entries in different states, for the settings preview ----

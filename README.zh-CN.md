@@ -5,7 +5,7 @@
 <h1 align="center">NeatSay</h1>
 
 <p align="center">
-  不止写字，开口就能办事。简单、质朴、克制的 Windows AI 语音输入与本机 Agent 入口。
+  不止写字，开口就能办事。简单、质朴、克制的 Windows &amp; macOS AI 语音输入与本机 Agent 入口。
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <a href="https://neatsay.app"><img alt="Website" src="https://img.shields.io/badge/Website-neatsay.app-141517" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <a href="https://github.com/BrackRat/NeatSay/releases"><img alt="Release" src="https://img.shields.io/github/v/release/BrackRat/NeatSay?label=Release&color=FF5A1F" /></a>
-  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-555555" />
+  <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%2012%2B-555555" />
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Workspace-b7410e?logo=rust&logoColor=white" />
 </p>
@@ -108,11 +108,13 @@ NeatSay 是基于 Rust、Tauri 2 与 React 构建的 Windows 原生 AI 语音输
 
 | 项目 | 要求 |
 | --- | --- |
-| 操作系统 | Windows 10 或 Windows 11（x64） |
-| 运行时 | Microsoft Edge WebView2（Windows 11 及较新版本 Windows 10 已内置） |
+| 操作系统 | Windows 10 / 11（x64）或 macOS 12+（Apple Silicon / Intel） |
+| 运行时 | Windows：Microsoft Edge WebView2；macOS：系统内置 WebKit |
 | 模型密钥 | 至少一家受支持语音识别 / 语言模型服务商的 API Key |
 
-可从官网 [neatsay.app](https://neatsay.app) 下载（官网内置可交互客户端预览，无需安装即可体验），也可以直接获取[最新安装程序](https://dl.neatsay.app/NeatSay_x64-setup.exe)，所有历史版本见 [GitHub Releases](https://github.com/BrackRat/NeatSay/releases)。
+可从官网 [neatsay.app](https://neatsay.app) 下载（官网内置可交互客户端预览，无需安装即可体验），所有历史版本与 macOS `.dmg` 安装包见 [GitHub Releases](https://github.com/BrackRat/NeatSay/releases)。
+
+> **macOS 首次打开提示**：未公证版本从浏览器下载后若提示“无法验证开发者 / 已损坏”，将 `NeatSay.app` 拖入「应用程序」后在终端运行一次 `xattr -cr /Applications/NeatSay.app` 即可打开，随后按应用内指引开启「辅助功能」与「麦克风」权限。
 
 ### 使用 AI Agent 辅助安装
 
@@ -129,7 +131,8 @@ NeatSay 是基于 Rust、Tauri 2 与 React 构建的 Windows 原生 AI 语音输
 ```powershell
 pnpm install
 pnpm tauri dev                 # 启动完整桌面应用（Vite :15420 + Rust）
-pnpm build:installer           # 构建发布版应用与自定义安装程序
+pnpm build:installer           # Windows：构建发布版应用与自定义安装程序
+pnpm build:macos               # macOS：构建签名版 NeatSay.app、.dmg 与更新包
 ```
 
 生成的安装程序位于 `src-tauri/target/release/bundle/NeatSay_<version>_x64-setup.exe`。

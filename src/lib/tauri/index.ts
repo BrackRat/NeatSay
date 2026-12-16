@@ -31,6 +31,8 @@ export const {
   setHotkeyCaptureMode,
   triggerWebviewHotkey,
   copyText,
+  getPermissionsStatus,
+  requestPermission,
   dismissOverlay,
   getOverlayState,
   ackOverlayState,

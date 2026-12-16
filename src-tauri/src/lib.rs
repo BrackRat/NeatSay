@@ -219,7 +219,7 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
-                .show_menu_on_left_click(false)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .tooltip("NeatSay — AI 语音输入")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
@@ -347,6 +347,8 @@ pub fn run() {
             commands::hotkey::set_hotkey_capture_mode,
             commands::hotkey::trigger_webview_hotkey,
             commands::misc::copy_text,
+            commands::misc::get_permissions_status,
+            commands::misc::request_permission,
             commands::misc::reveal_main_window,
             commands::overlay::dismiss_overlay,
             commands::overlay::get_overlay_state,
@@ -372,13 +374,22 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building NeatSay")
-        .run(|_app_handle, event| {
-            // Closing the last window only frees its WebView2; keep the tray app alive
+        .run(|app_handle, event| {
+            // Closing the last window only frees its WebView; keep the tray app alive
             // until an explicit `app.exit(code)` (tray Quit or self-update relaunch).
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() {
-                    api.prevent_exit();
+            match event {
+                tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    if code.is_none() {
+                        api.prevent_exit();
+                    }
                 }
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { has_visible_windows, .. } => {
+                    if !has_visible_windows {
+                        show_main_window(app_handle);
+                    }
+                }
+                _ => {}
             }
         });
 }

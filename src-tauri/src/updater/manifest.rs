@@ -15,6 +15,41 @@ pub struct Release {
     pub date: String,
     pub notes: ReleaseNotes,
     pub payload: PayloadInfo,
+    /// Per-platform update payloads keyed by `"windows-x64"`, `"macos-arm64"`, `"macos-x64"`.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub platforms: std::collections::HashMap<String, PayloadInfo>,
+}
+
+/// Platform key used in `Release.platforms`.
+pub fn current_platform_key() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    { "macos-arm64" }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    { "macos-x64" }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    { "windows-x64" }
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    { "windows-arm64" }
+}
+
+impl Release {
+    /// Selects the payload for `platform_key`, falling back to legacy `payload`
+    /// only when compatible with the target OS.
+    pub fn payload_for(&self, platform_key: &str) -> Option<&PayloadInfo> {
+        if let Some(p) = self.platforms.get(platform_key) {
+            return Some(p);
+        }
+        let is_macos = platform_key.starts_with("macos");
+        let lower = self.payload.url.to_ascii_lowercase();
+        if is_macos && (lower.ends_with(".exe") || lower.ends_with(".exe.br")) {
+            return None;
+        }
+        Some(&self.payload)
+    }
+
+    pub fn payload_for_current_platform(&self) -> Option<&PayloadInfo> {
+        self.payload_for(current_platform_key())
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -93,7 +128,26 @@ mod tests {
             date: "2026-12-20".into(),
             notes: ReleaseNotes { new: vec![format!("note {version}")], ..Default::default() },
             payload: PayloadInfo { url: format!("https://x/{version}"), size: 1, sha256: "00".into() },
+            platforms: std::collections::HashMap::new(),
         }
+    }
+
+    #[test]
+    fn payload_for_selects_platform_and_blocks_windows_payload_on_macos() {
+        let mut r = release("0.13.0");
+        r.payload.url = "https://dl.neatsay.app/v/0.13.0/neatsay.exe.br".into();
+        assert!(r.payload_for("macos-arm64").is_none());
+        assert!(r.payload_for("macos-x64").is_none());
+        assert_eq!(r.payload_for("windows-x64").unwrap().url, r.payload.url);
+
+        let mac = PayloadInfo {
+            url: "https://dl.neatsay.app/v/0.13.0/neatsay-macos-arm64.br".into(),
+            size: 42,
+            sha256: "ab".into(),
+        };
+        r.platforms.insert("macos-arm64".into(), mac.clone());
+        assert_eq!(r.payload_for("macos-arm64").unwrap(), &mac);
+        assert!(r.payload_for("macos-x64").is_none());
     }
 
     #[test]

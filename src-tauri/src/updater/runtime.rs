@@ -311,18 +311,22 @@ pub async fn check_now(app: &AppHandle, user_initiated: bool) -> UpdateStatus {
     state.snapshot()
 }
 
-/// Downloads and verifies the latest release; returns the decompressed exe.
+/// Downloads and verifies the latest release; returns the decompressed binary.
 pub async fn download_latest(app: &AppHandle) -> Result<PathBuf, String> {
     let state = app.state::<UpdaterState>();
     let _guard = state.work.lock().await;
-    let release: Release = {
+    let (release, payload) = {
         let m = state.manifest.lock().unwrap();
         let m = m.as_ref().ok_or("尚未获取更新信息")?;
         let r = latest_release(m).ok_or("更新清单中缺少最新版本")?;
         if !is_newer(&r.version, CURRENT_VERSION) {
             return Err("已是最新版本".to_string());
         }
-        r.clone()
+        let p = r
+            .payload_for_current_platform()
+            .ok_or_else(|| "当前自动更新包仅支持 Windows，请前往 GitHub Releases 获取 macOS 新版本".to_string())?
+            .clone();
+        (r.clone(), p)
     };
     if let Some((v, p)) = state.ready_exe.lock().unwrap().clone() {
         if v == release.version && p.is_file() {
@@ -332,7 +336,7 @@ pub async fn download_latest(app: &AppHandle) -> Result<PathBuf, String> {
 
     let br_path = state.dir.join(format!("{}.br", release.version));
     let exe_path = state.dir.join(format!("{}.exe", release.version));
-    let result = download_and_verify(app, &release, &br_path, &exe_path).await;
+    let result = download_and_verify(app, &payload, &br_path, &exe_path).await;
     let _ = std::fs::remove_file(&br_path);
     match result {
         Ok(()) => {
@@ -358,7 +362,7 @@ pub async fn download_latest(app: &AppHandle) -> Result<PathBuf, String> {
 
 async fn download_and_verify(
     app: &AppHandle,
-    release: &Release,
+    payload: &super::manifest::PayloadInfo,
     br_path: &std::path::Path,
     exe_path: &std::path::Path,
 ) -> Result<(), String> {
@@ -367,19 +371,19 @@ async fn download_and_verify(
         s.phase = UpdatePhase::Downloading;
         s.progress = Some(0);
         s.downloaded = Some(0);
-        s.total = Some(release.payload.size);
+        s.total = Some(payload.size);
         s.error = None;
     });
     let mut resp = client()?
-        .get(&release.payload.url)
+        .get(&payload.url)
         .send()
         .await
         .map_err(|e| format!("下载失败: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("下载失败：服务器返回 {}", resp.status()));
     }
-    let total = release.payload.size.max(1);
-    let mut buf: Vec<u8> = Vec::with_capacity(release.payload.size as usize);
+    let total = payload.size.max(1);
+    let mut buf: Vec<u8> = Vec::with_capacity(payload.size as usize);
     let mut last_pct = 0u8;
     let mut last_emit = std::time::Instant::now();
     loop {
@@ -389,7 +393,7 @@ async fn download_and_verify(
             .map_err(|e| format!("下载中断: {e}"))?;
         let Some(chunk) = chunk else { break };
         buf.extend_from_slice(&chunk);
-        if buf.len() as u64 > release.payload.size {
+        if buf.len() as u64 > payload.size {
             return Err("更新包大小不符".to_string());
         }
         let pct = ((buf.len() as u64 * 100) / total).min(100) as u8;
@@ -405,7 +409,7 @@ async fn download_and_verify(
         }
     }
     std::fs::write(br_path, &buf).map_err(|e| format!("无法保存更新包: {e}"))?;
-    let exe = verify_and_decode(&buf, &release.payload)?;
+    let exe = verify_and_decode(&buf, payload)?;
     write_atomic(exe_path, &exe).map_err(|e| format!("无法保存更新: {e}"))?;
     Ok(())
 }
@@ -469,6 +473,7 @@ mod tests {
                 date: "2026-12-20".into(),
                 notes: ReleaseNotes::default(),
                 payload: PayloadInfo { url: String::new(), size: 0, sha256: String::new() },
+                platforms: std::collections::HashMap::new(),
             }],
         }
     }

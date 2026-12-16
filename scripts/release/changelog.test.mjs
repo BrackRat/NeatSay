@@ -68,4 +68,19 @@ throws(() => buildManifest(withUnpublished, existing, current), "unpublished ver
 const first = buildManifest(new Map([["0.3.0", notes.get("0.3.0")]]), null, current);
 assert(first.releases.length === 1, "first release");
 
+// multi-platform manifest preserves current and previous platforms
+const macPayload = { url: "https://dl.neatsay.app/v/0.3.0/neatsay-macos-arm64.br", size: 30, sha256: "cc" };
+const multi = buildManifest(notes, existing, {
+  ...current,
+  platforms: { "windows-x64": current.payload, "macos-arm64": macPayload },
+});
+assert(same(multi.releases[0].platforms["macos-arm64"], macPayload), "new platforms preserved");
+assert(!("platforms" in multi.releases[1]), "legacy release omits empty platforms");
+const multiNext = buildManifest(
+  new Map([...notes, ["0.4.0", { new: ["D"], improved: [], fixed: [] }]]),
+  multi,
+  { version: "0.4.0", date: "2026-12-25", payload: current.payload }
+);
+assert(same(multiNext.releases[1].platforms["macos-arm64"], macPayload), "previous platforms preserved");
+
 console.log("changelog.test.mjs: all checks passed");

@@ -478,18 +478,19 @@ mod tests {
 
     #[test]
     fn prompt_has_instruction_scene_and_file_links() {
+        let folder = PathBuf::from("C:/Users/me/Downloads");
         let scene = SceneInfo {
             kind: FocusKind::NotEditable,
             window_title: "下载 - 文件资源管理器".into(),
-            folder: Some(PathBuf::from("C:\\Users\\me\\Downloads")),
-            selected_files: vec![PathBuf::from("C:\\Users\\me\\Downloads\\a b.pdf"), PathBuf::from("C:\\Users\\me\\Downloads\\c.png")],
+            folder: Some(folder.clone()),
+            selected_files: vec![folder.join("a b.pdf"), folder.join("c.png")],
         };
         let blocks = build_prompt("把这两个文件重命名", &scene, Some("文件资源管理器"), &[]);
         assert_eq!(blocks[0], ContentBlock::Text("把这两个文件重命名".into()));
         assert_eq!(
             blocks[1],
             ContentBlock::Context(vec![
-                "场景：用户在「文件资源管理器」中 C:\\Users\\me\\Downloads，选中了 2 个文件；窗口标题：下载 - 文件资源管理器".into()
+                format!("场景：用户在「文件资源管理器」中 {}，选中了 2 个文件；窗口标题：下载 - 文件资源管理器", folder.display())
             ])
         );
         assert_eq!(

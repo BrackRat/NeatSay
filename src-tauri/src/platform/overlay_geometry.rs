@@ -1,4 +1,5 @@
 //! Where the capsule goes on a monitor's work area.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 pub fn compute_overlay_rect(
     work_left: i32,
