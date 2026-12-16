@@ -4,6 +4,7 @@
 //! Only sure cases are `NotEditable`; anything unclear is `Unknown`, which the
 //! app treats like a text field (dictation), because starting an agent where
 //! the user meant to type is far worse than the reverse.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 pub use neatsay_models::{FocusKind, SceneInfo};
 

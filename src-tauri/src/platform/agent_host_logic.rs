@@ -21,6 +21,7 @@ pub fn merge_paths(first: &[&str], then: &[&str]) -> Vec<String> {
 }
 
 /// Replaces `%NAME%` with `lookup(NAME)`; unknown names and lone `%` stay as written.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn expand_percent_vars(s: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut rest = s;

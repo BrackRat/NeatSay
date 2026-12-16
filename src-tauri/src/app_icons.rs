@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use base64::Engine;
 
 /// Windows gives BGRA; PNG wants RGBA. Icons with no alpha at all are opaque.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn bgra_to_rgba(px: &mut [u8]) {
     let no_alpha = px.chunks_exact(4).all(|p| p[3] == 0);
     for p in px.chunks_exact_mut(4) {
@@ -18,6 +19,7 @@ pub fn bgra_to_rgba(px: &mut [u8]) {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
