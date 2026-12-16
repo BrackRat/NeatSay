@@ -226,6 +226,15 @@ pub fn is_modifier_down_in_flags(keycode: u16, flags: u64) -> Option<bool> {
     Some((flags & generic) != 0)
 }
 
+/// Checks whether a canonical modifier VK code (`VK_SHIFT_L`, `VK_ALT_R`, etc.)
+/// is active in a `CGEventFlags` bitmask (respecting macOS modifier remapping).
+pub fn is_modifier_vk_down_in_flags(vk: u32, flags: u64) -> bool {
+    let Some(kc) = vk_to_mac_keycode(vk) else {
+        return false;
+    };
+    is_modifier_down_in_flags(kc, flags).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

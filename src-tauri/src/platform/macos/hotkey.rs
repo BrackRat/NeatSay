@@ -4,7 +4,10 @@
 //! pure-modifier chords with a grace window, Escape cancel, 1-4 style switching,
 //! Right Shift agent flip, and auto-expiring pause during hotkey capture.
 
-use super::keymap::{is_modifier_down_in_flags, mac_keycode_to_vk, vk_to_mac_keycode, VK_ESCAPE, VK_SHIFT_R};
+use super::keymap::{
+    is_modifier_down_in_flags, is_modifier_vk_down_in_flags, mac_keycode_to_vk, VK_ESCAPE,
+    VK_SHIFT_R,
+};
 use super::NEATSAY_EXTRA_INFO;
 use crate::models::{HotkeyBinding, TriggerMode};
 use crate::platform::hotkey_logic::*;
@@ -33,7 +36,7 @@ const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
 const K_CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
-const K_CG_EVENT_SOURCE_STATE_HID_SYSTEM: i32 = 1;
+const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION: i32 = 0;
 
 type CGEventTapCallBack = unsafe extern "C" fn(
     proxy: *mut c_void,
@@ -55,7 +58,7 @@ extern "C" {
     fn CGEventTapEnable(tap: *mut c_void, enable: bool);
     fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
     fn CGEventGetFlags(event: *mut c_void) -> u64;
-    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+    fn CGEventSourceFlagsState(state_id: i32) -> u64;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -209,10 +212,8 @@ fn now_ms(rt: &HookRuntime) -> u32 {
 }
 
 fn async_vk_down(vk: u32) -> bool {
-    let Some(kc) = vk_to_mac_keycode(vk) else {
-        return false;
-    };
-    unsafe { CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM, kc) }
+    let flags = unsafe { CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION) };
+    is_modifier_vk_down_in_flags(vk, flags)
 }
 
 fn is_within_repeat_window(last_ms: u32, cur_ms: u32) -> bool {
@@ -471,6 +472,9 @@ unsafe extern "C" fn event_tap_callback(
     if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
         || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
     {
+        // Clear any keys whose key-up may have been missed while the tap was disabled.
+        rt.pressed_keys.clear_all();
+        rt.swallowed_keys.clear_all();
         if let Ok(port) = rt.tap_port.lock() {
             if *port != 0 {
                 CGEventTapEnable(*port as *mut c_void, true);
@@ -492,24 +496,29 @@ unsafe extern "C" fn event_tap_callback(
         return event;
     };
 
+    let flags = CGEventGetFlags(event);
     let (is_down, is_up, is_repeat) = match event_type {
         K_CG_EVENT_KEY_DOWN => {
             let rep = CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0;
             (true, false, rep)
         }
         K_CG_EVENT_KEY_UP => (false, true, false),
-        K_CG_EVENT_FLAGS_CHANGED => {
-            let flags = CGEventGetFlags(event);
-            match is_modifier_down_in_flags(keycode, flags) {
-                Some(true) => (true, false, false),
-                Some(false) => (false, true, false),
-                None => return event,
+        K_CG_EVENT_FLAGS_CHANGED => match is_modifier_down_in_flags(keycode, flags) {
+            Some(true) => {
+                // macOS never auto-repeats FlagsChanged down events for a held modifier;
+                // clear any stale pressed bit so a missed earlier key-up never drops this press.
+                rt.pressed_keys.clear(vk);
+                (true, false, false)
             }
-        }
+            Some(false) => (false, true, false),
+            None => return event,
+        },
         _ => return event,
     };
 
-    let swallow = handle_key_event(rt, vk, is_down, is_up, is_repeat, now_ms(rt), async_vk_down);
+    let swallow = handle_key_event(rt, vk, is_down, is_up, is_repeat, now_ms(rt), |m| {
+        is_modifier_vk_down_in_flags(m, flags)
+    });
     if swallow {
         std::ptr::null_mut()
     } else {
