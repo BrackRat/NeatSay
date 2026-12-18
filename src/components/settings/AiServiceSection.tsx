@@ -266,7 +266,7 @@ function ProviderSlotPanel({
 
       {doubao && !cred.asr_offline_final ? null : (
       <ModelPicker
-        label={doubao ? "离线识别资源" : role === "asr" ? "语音识别模型（ASR）" : "文本润色模型（LLM）"}
+        label={doubao ? "文件识别资源" : role === "asr" ? "语音识别模型（ASR）" : "文本润色模型（LLM）"}
         config={config}
         provider={selectedProvider}
         role={role}

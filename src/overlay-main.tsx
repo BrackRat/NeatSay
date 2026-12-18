@@ -3,6 +3,14 @@ import ReactDOM from "react-dom/client";
 import { OverlayApp } from "./overlay/OverlayApp";
 import "./styles/globals.css";
 
+window.addEventListener(
+  "error",
+  (e) => {
+    if (e.message.startsWith("ResizeObserver loop")) e.stopImmediatePropagation();
+  },
+  true
+);
+
 interface ErrorBoundaryState {
   hasError: boolean;
 }

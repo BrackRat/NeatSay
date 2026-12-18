@@ -6,7 +6,7 @@
 use super::asr_hotwords::{channel_for, pick};
 use super::doubao_proto::*;
 pub use super::stream::{LiveUpdate, Session};
-use super::stream::Rechunk;
+use super::stream::{pcm_from_wav, Rechunk};
 use crate::models::{ProviderCredential, ProviderId};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -17,7 +17,11 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const REALTIME_URL: &str = "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime";
 pub const OFFLINE_URL: &str = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream";
+pub const FLASH_URL: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash";
+pub const SUBMIT_URL: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
+pub const QUERY_URL: &str = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query";
 pub const DEFAULT_RESOURCE: &str = "volc.seedasr.sauc.duration";
+pub const DEFAULT_FILE_RESOURCE: &str = "volc.seedasr.auc";
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -57,6 +61,15 @@ fn resource(cred: &ProviderCredential) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.starts_with("volc."))
         .unwrap_or(DEFAULT_RESOURCE)
+        .to_string()
+}
+
+fn file_resource(cred: &ProviderCredential) -> String {
+    cred.custom_asr_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.starts_with("volc.") && !s.contains(".sauc."))
+        .unwrap_or(DEFAULT_FILE_RESOURCE)
         .to_string()
 }
 
@@ -329,21 +342,173 @@ pub fn start_offline(url: &str, cred: &ProviderCredential, dictionary: &[String]
     Session { audio: tx, task }
 }
 
+// ---------- file recognition (flash & async submit/query) ----------
+
+async fn post_auc(
+    url: &str,
+    client: &reqwest::Client,
+    cred: &ProviderCredential,
+    resource_id: &str,
+    request_id: &str,
+    body: &Value,
+) -> Result<(String, String, String), String> {
+    let resp = client
+        .post(url)
+        .header("X-Api-Key", cred.api_key.trim())
+        .header("X-Api-Resource-Id", resource_id)
+        .header("X-Api-Request-Id", request_id)
+        .header("X-Api-Sequence", "-1")
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| format!("豆包连接失败：{e}"))?;
+
+    let status = resp.status();
+    let api_code = resp
+        .headers()
+        .get("X-Api-Status-Code")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let api_msg = resp
+        .headers()
+        .get("X-Api-Message")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let text = resp.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 => "豆包 API Key 无效".to_string(),
+            403 if text.contains("not granted") || api_msg.contains("not granted") => {
+                format!("豆包录音文件识别未开通（{resource_id}）：请在火山引擎控制台开通对应服务")
+            }
+            s => format!("豆包识别失败（HTTP {s}）{text}"),
+        });
+    }
+
+    Ok((api_code, api_msg, text))
+}
+
+pub async fn recognize_flash(
+    url: &str,
+    client: &reqwest::Client,
+    cred: &ProviderCredential,
+    dictionary: &[String],
+    wav_bytes: &[u8],
+) -> Result<String, String> {
+    let (_, extra) = extra_params(cred);
+    let body = flash_request_json(wav_bytes, &hotwords(dictionary), extra.as_ref());
+    let resource_id = file_resource(cred);
+    let req_id = uuid::Uuid::new_v4().to_string();
+    let (code, msg, text) = post_auc(url, client, cred, &resource_id, &req_id, &body).await?;
+    match code.as_str() {
+        "" | "20000000" => {
+            let json: Value =
+                serde_json::from_str(&text).map_err(|e| format!("解析豆包识别结果失败：{e}"))?;
+            Ok(offline_text(&json).unwrap_or_default())
+        }
+        "20000003" => Ok(String::new()),
+        other => Err(format!("豆包识别失败（{other}）：{msg}")),
+    }
+}
+
+pub async fn recognize_auc(
+    submit_url: &str,
+    query_url: &str,
+    client: &reqwest::Client,
+    cred: &ProviderCredential,
+    dictionary: &[String],
+    wav_bytes: &[u8],
+) -> Result<String, String> {
+    let (_, extra) = extra_params(cred);
+    let body = flash_request_json(wav_bytes, &hotwords(dictionary), extra.as_ref());
+    let resource_id = file_resource(cred);
+    let task_id = uuid::Uuid::new_v4().to_string();
+
+    let (code, msg, _) =
+        post_auc(submit_url, client, cred, &resource_id, &task_id, &body).await?;
+    if !matches!(code.as_str(), "" | "20000000") {
+        return Err(format!("豆包提交任务失败（{code}）：{msg}"));
+    }
+
+    let empty = serde_json::json!({});
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let (qcode, qmsg, qtext) =
+            post_auc(query_url, client, cred, &resource_id, &task_id, &empty).await?;
+        match qcode.as_str() {
+            "" | "20000000" => {
+                let json: Value = serde_json::from_str(&qtext)
+                    .map_err(|e| format!("解析豆包识别结果失败：{e}"))?;
+                return Ok(offline_text(&json).unwrap_or_default());
+            }
+            "20000003" => return Ok(String::new()),
+            "20000001" | "20000002" => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err("豆包录音文件识别超时".to_string());
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            other => return Err(format!("豆包识别失败（{other}）：{qmsg}")),
+        }
+    }
+}
+
 // ---------- whole-file use ----------
 
-/// Recognises a finished recording (retry from history, or no live session).
-pub async fn recognize_pcm(cred: &ProviderCredential, dictionary: &[String], pcm: &[u8]) -> Result<String, String> {
-    let session = if cred.asr_offline_final {
-        start_offline(OFFLINE_URL, cred, dictionary)
-    } else {
-        start_stream(REALTIME_URL, cred, dictionary, |_| {})
-    };
-    session.push(pcm);
+/// Recognises a finished recording (file recognition mode, or retry from history).
+pub async fn recognize_wav(
+    client: &reqwest::Client,
+    cred: &ProviderCredential,
+    dictionary: &[String],
+    wav_bytes: &[u8],
+) -> Result<String, String> {
+    if cred.asr_offline_final {
+        if file_resource(cred).contains("turbo") {
+            return recognize_flash(FLASH_URL, client, cred, dictionary, wav_bytes).await;
+        }
+        return recognize_auc(SUBMIT_URL, QUERY_URL, client, cred, dictionary, wav_bytes).await;
+    }
+    let session = start_stream(REALTIME_URL, cred, dictionary, |_| {});
+    session.push(pcm_from_wav(wav_bytes));
     session.finish().await
 }
 
-/// Opens a realtime session and waits for it to be created.
-pub async fn test_connection(cred: &ProviderCredential) -> Result<(), String> {
+fn silent_probe_wav() -> Vec<u8> {
+    let pcm_len: u32 = 3200; // 0.1s at 16 kHz mono 16-bit
+    let mut wav = Vec::with_capacity(44 + pcm_len as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(&32000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&pcm_len.to_le_bytes());
+    wav.resize(44 + pcm_len as usize, 0);
+    wav
+}
+
+/// Tests Doubao connectivity using the currently selected recognition mode.
+pub async fn test_connection(
+    client: &reqwest::Client,
+    cred: &ProviderCredential,
+) -> Result<(), String> {
+    if cred.asr_offline_final {
+        let probe = silent_probe_wav();
+        if file_resource(cred).contains("turbo") {
+            recognize_flash(FLASH_URL, client, cred, &[], &probe).await?;
+        } else {
+            recognize_auc(SUBMIT_URL, QUERY_URL, client, cred, &[], &probe).await?;
+        }
+        return Ok(());
+    }
     let mut req = REALTIME_URL.into_client_request().map_err(|e| e.to_string())?;
     req.headers_mut()
         .insert("X-Api-Key", cred.api_key.trim().parse().map_err(|_| "豆包 API Key 格式不对".to_string())?);
@@ -554,7 +719,8 @@ mod tests {
         let pcm = pcm_from_wav(&wav);
         let mut c = cred();
         c.api_key = key;
-        test_connection(&c).await.unwrap();
+        let client = reqwest::Client::new();
+        test_connection(&client, &c).await.unwrap();
         let updates = Arc::new(Mutex::new(0));
         let u2 = updates.clone();
         let stream = start_stream(REALTIME_URL, &c, &["NeatSay".into()], move |_| *u2.lock().unwrap() += 1);
@@ -576,5 +742,92 @@ mod tests {
         assert_eq!(extra_params(&c), (Some(json!({"a": 1})), Some(json!({"b": 2}))));
         c.asr_extra = Some("{oops".into());
         assert_eq!(extra_params(&c), (None, None));
+    }
+
+    #[test]
+    fn file_resource_ignores_legacy_sauc_and_defaults_to_seedasr_auc() {
+        let mut c = cred();
+        assert_eq!(file_resource(&c), DEFAULT_FILE_RESOURCE);
+        c.custom_asr_model = Some("volc.seedasr.sauc.duration".into());
+        assert_eq!(file_resource(&c), DEFAULT_FILE_RESOURCE);
+        c.custom_asr_model = Some("volc.bigasr.auc_turbo".into());
+        assert_eq!(file_resource(&c), "volc.bigasr.auc_turbo");
+    }
+
+    #[tokio::test]
+    async fn flash_sends_headers_and_parses_result() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(String::new()));
+        let cap2 = captured.clone();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap();
+            *cap2.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body = json!({"result": {"text": "文件识别成功。"}}).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Api-Status-Code: 20000000\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let mut c = cred();
+        c.custom_asr_model = Some("volc.bigasr.auc_turbo".into());
+        let url = format!("http://{addr}/api/v3/auc/bigmodel/recognize/flash");
+        let text = recognize_flash(&url, &client, &c, &["NeatSay".into()], &silent_probe_wav())
+            .await
+            .unwrap();
+        assert_eq!(text, "文件识别成功。");
+        let req = captured.lock().unwrap();
+        assert!(req.contains("x-api-key: k") || req.contains("X-Api-Key: k"));
+        assert!(req.contains("volc.bigasr.auc_turbo"));
+        assert!(req.contains("NeatSay"));
+    }
+
+    #[tokio::test]
+    async fn auc_submit_then_polls_query() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // 1. submit -> 20000000
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let _ = s1.read(&mut buf).await.unwrap();
+            s1.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nX-Api-Status-Code: 20000000\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            drop(s1);
+            // 2. query #1 -> 20000001 (processing)
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let _ = s2.read(&mut buf).await.unwrap();
+            s2.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nX-Api-Status-Code: 20000001\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            drop(s2);
+            // 3. query #2 -> 20000000 (done)
+            let (mut s3, _) = listener.accept().await.unwrap();
+            let _ = s3.read(&mut buf).await.unwrap();
+            let body = json!({"result": {"text": "异步2.0成功。"}}).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nX-Api-Status-Code: 20000000\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            s3.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let submit_url = format!("http://{addr}/submit");
+        let query_url = format!("http://{addr}/query");
+        let text = recognize_auc(&submit_url, &query_url, &client, &cred(), &[], &silent_probe_wav())
+            .await
+            .unwrap();
+        assert_eq!(text, "异步2.0成功。");
     }
 }

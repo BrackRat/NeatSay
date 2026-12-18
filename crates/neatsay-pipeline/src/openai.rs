@@ -34,8 +34,7 @@ pub(super) async fn transcribe_audio(
             "DeepSeek 仅支持文本润色，请在语音识别中选择硅基流动、百炼或其他服务商",
         )),
         ProviderId::Doubao => {
-            let pcm = pcm_from_wav(wav_bytes);
-            let text = super::doubao::recognize_pcm(cred, dictionary, pcm)
+            let text = super::doubao::recognize_wav(client, cred, dictionary, wav_bytes)
                 .await
                 .map_err(PipelineFailure::err)?;
             let text = clean_asr_text(&text);

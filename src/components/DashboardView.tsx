@@ -490,9 +490,16 @@ function CalendarTile({ dailyStats }: { dailyStats: Record<string, DailyStat> })
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
 
   const cells = React.useMemo(() => {

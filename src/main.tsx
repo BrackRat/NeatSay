@@ -5,6 +5,14 @@ import App from "./App";
 import "./styles/globals.css";
 
 window.addEventListener("contextmenu", (e) => e.preventDefault());
+// Benign Chromium ResizeObserver notification from UI primitives; stop before @vite/client logs it.
+window.addEventListener(
+  "error",
+  (e) => {
+    if (e.message.startsWith("ResizeObserver loop")) e.stopImmediatePropagation();
+  },
+  true
+);
 
 // Phosphor's regular weight is 1px at 16px (sub-pixel at 12–14px on Windows DPI);
 // bold (~1.5px at 16px) stays crisp across the UI while explicit weights still override.
