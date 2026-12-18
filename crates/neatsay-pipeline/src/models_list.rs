@@ -26,10 +26,9 @@ pub async fn fetch_provider_models(
         ProviderId::Doubao => {
             return Ok(if role == "asr" {
                 [
-                    "volc.seedasr.sauc.duration",
-                    "volc.seedasr.sauc.concurrent",
-                    "volc.bigasr.sauc.duration",
-                    "volc.bigasr.sauc.concurrent",
+                    "volc.seedasr.auc",
+                    "volc.bigasr.auc_turbo",
+                    "volc.bigasr.auc",
                 ]
                 .map(str::to_string)
                 .to_vec()

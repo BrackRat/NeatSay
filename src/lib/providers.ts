@@ -114,7 +114,7 @@ export const ASR_PROVIDERS: RoleProviderMeta[] = [
     hint: "Seed-ASR 2.0",
     keyPlaceholder: "xxxxxxxx-xxxx-…",
     keyUrl: "https://console.volcengine.com/speech/new/setting/apikeys",
-    defaultModel: "volc.seedasr.sauc.duration",
+    defaultModel: "volc.seedasr.auc",
   },
   {
     id: "deepgram",
@@ -225,7 +225,7 @@ export const DEFAULT_ASR_MODELS: Record<ProviderId, string> = {
   deepseek: "",
   groq: "whisper-large-v3-turbo",
   custom: "",
-  doubao: "volc.seedasr.sauc.duration",
+  doubao: "volc.seedasr.auc",
   deepgram: "nova-3",
   zhipu: "glm-asr-2512",
   xfyun: "rtasr",
