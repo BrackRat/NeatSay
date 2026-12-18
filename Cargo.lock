@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "neatsay"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "neatsay-setup"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "brotli-decompressor",
  "serde",
