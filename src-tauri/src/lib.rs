@@ -375,6 +375,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building NeatSay")
         .run(|app_handle, event| {
+            let _ = &app_handle;
             // Closing the last window only frees its WebView; keep the tray app alive
             // until an explicit `app.exit(code)` (tray Quit or self-update relaunch).
             match event {
