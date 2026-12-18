@@ -243,7 +243,7 @@ const MOCK_MODELS: Record<ProviderId, { asr: string[]; llm: string[] }> = {
     llm: ["gpt-4o-mini"],
   },
   doubao: {
-    asr: ["volc.seedasr.sauc.duration", "volc.seedasr.sauc.concurrent", "volc.bigasr.sauc.duration", "volc.bigasr.sauc.concurrent"],
+    asr: ["volc.seedasr.auc", "volc.bigasr.auc_turbo", "volc.bigasr.auc"],
     llm: [],
   },
   deepgram: {

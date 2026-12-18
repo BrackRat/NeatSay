@@ -94,7 +94,7 @@ pub async fn test_connection(
 
     match provider {
         ProviderId::Doubao => {
-            doubao::test_connection(&cred).await?;
+            doubao::test_connection(&client, &cred).await?;
             Ok("豆包 连接成功，已就绪".to_string())
         }
         ProviderId::Deepgram => {
@@ -406,7 +406,7 @@ pub fn resolve_asr_model(config: &AppConfig, provider: ProviderId) -> Result<Str
         ProviderId::Gemini => Ok("gemini-3.5-transcribe".to_string()),
         ProviderId::Deepseek => Err("DeepSeek 不支持语音识别".to_string()),
         ProviderId::Custom => Err("自定义接口需要填写语音识别模型名".to_string()),
-        ProviderId::Doubao => Ok("volc.seedasr.sauc.duration".to_string()),
+        ProviderId::Doubao => Ok(doubao::DEFAULT_FILE_RESOURCE.to_string()),
         ProviderId::Deepgram => Ok(deepgram::DEFAULT_MODEL.to_string()),
         ProviderId::Zhipu => Ok("glm-asr-2512".to_string()),
         ProviderId::Xfyun => Ok("rtasr".to_string()),

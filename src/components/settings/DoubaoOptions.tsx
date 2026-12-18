@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 type SavePatch = (patch: Partial<ProviderCredential>) => void | Promise<void>;
 
-/** 识别方式: the stream's text is final (default), or an offline pass gives it. */
+/** 识别方式: realtime stream (default), or file recognition after recording stops. */
 export function DoubaoModeRow({ cred, onSave }: { cred: ProviderCredential; onSave: SavePatch }) {
   const offline = Boolean(cred.asr_offline_final);
   return (
@@ -23,7 +23,7 @@ export function DoubaoModeRow({ cred, onSave }: { cred: ProviderCredential; onSa
         onChange={(next) => onSave({ asr_offline_final: next === "offline" })}
         options={[
           { value: "stream", label: "流式识别" },
-          { value: "offline", label: "离线识别" },
+          { value: "offline", label: "文件识别" },
         ]}
       />
     </div>

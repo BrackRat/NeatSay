@@ -133,33 +133,63 @@ pub fn decode_server(bytes: &[u8]) -> Result<ServerFrame, String> {
     }
 }
 
-/// The offline request. `hotwords` go into `corpus.context` as a JSON *string*.
-pub fn offline_request_json(hotwords: &[String], extra: Option<&Value>) -> Value {
+fn build_bigmodel_request(hotwords: &[String], extra: Option<&Value>) -> Value {
     let mut req = json!({
-        "audio": { "format": "pcm", "rate": 16000, "bits": 16, "channel": 1 },
-        "request": {
-            "model_name": "bigmodel",
-            "enable_itn": true,
-            "enable_punc": true,
-            "show_utterances": true
-        }
+        "model_name": "bigmodel",
+        "enable_itn": true,
+        "enable_punc": true,
+        "show_utterances": true
     });
     if let Some(extra) = extra {
-        merge(&mut req["request"], extra);
+        merge(&mut req, extra);
     }
-    // App-owned: the audio we actually send and the only model this endpoint has.
-    req["request"]["model_name"] = json!("bigmodel");
+    // App-owned: the only model these endpoints have.
+    req["model_name"] = json!("bigmodel");
     if !hotwords.is_empty() {
         let words: Vec<Value> = hotwords.iter().map(|w| json!({ "word": w })).collect();
-        req["request"]["corpus"]["context"] =
-            Value::String(json!({ "hotwords": words }).to_string());
+        req["corpus"]["context"] = Value::String(json!({ "hotwords": words }).to_string());
     }
     req
 }
 
-/// Final text of an offline response: `result.text`.
+/// The offline request. `hotwords` go into `corpus.context` as a JSON *string*.
+pub fn offline_request_json(hotwords: &[String], extra: Option<&Value>) -> Value {
+    json!({
+        "audio": { "format": "pcm", "rate": 16000, "bits": 16, "channel": 1 },
+        "request": build_bigmodel_request(hotwords, extra)
+    })
+}
+
+/// The flash file-recognition request (`auc/bigmodel/recognize/flash`).
+pub fn flash_request_json(wav_bytes: &[u8], hotwords: &[String], extra: Option<&Value>) -> Value {
+    use base64::Engine as _;
+    json!({
+        "user": { "uid": "neatsay" },
+        "audio": {
+            "format": "wav",
+            "data": base64::engine::general_purpose::STANDARD.encode(wav_bytes)
+        },
+        "request": build_bigmodel_request(hotwords, extra)
+    })
+}
+
+/// Final text of an offline / flash response: `result.text`, falling back to joined `utterances`.
 pub fn offline_text(json: &Value) -> Option<String> {
-    json.pointer("/result/text").and_then(|v| v.as_str()).map(str::to_string)
+    if let Some(t) = json.pointer("/result/text").and_then(|v| v.as_str()) {
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let utterances = json.pointer("/result/utterances")?.as_array()?;
+    let joined: String = utterances
+        .iter()
+        .filter_map(|u| u.get("text").and_then(|v| v.as_str()))
+        .collect();
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
 }
 
 // ---------- realtime JSON events ----------

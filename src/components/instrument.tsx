@@ -272,10 +272,17 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setW(el.clientWidth));
+    });
     ro.observe(el);
     setW(el.clientWidth);
-    return () => ro.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
   return [ref, w];
 }

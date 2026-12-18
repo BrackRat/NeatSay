@@ -20,7 +20,6 @@ const FEED_EVERY: Duration = Duration::from_millis(80);
 
 pub(crate) struct LiveDictation {
     stream: Session,
-    offline: Option<Session>,
     stop: Arc<AtomicBool>,
     feeder: JoinHandle<()>,
 }
@@ -28,13 +27,15 @@ pub(crate) struct LiveDictation {
 /// Whether this configuration recognises while recording.
 pub(crate) fn wants_live(config: &AppConfig) -> bool {
     let provider = config.effective_asr_provider();
-    let key = config.credential_for(provider).api_key;
+    let cred = config.credential_for(provider);
+    let key = &cred.api_key;
     if key.trim().is_empty() {
         return false;
     }
     match provider {
-        ProviderId::Doubao | ProviderId::Deepgram => true,
-        ProviderId::Xfyun => xfyun::parse_credentials(&key).is_ok(),
+        ProviderId::Doubao => !cred.asr_offline_final,
+        ProviderId::Deepgram => true,
+        ProviderId::Xfyun => xfyun::parse_credentials(key).is_ok(),
         ProviderId::Dashscope => resolve_asr_model(config, ProviderId::Dashscope)
             .map(|m| dashscope_ws::is_realtime_model(&m))
             .unwrap_or(false),
@@ -83,34 +84,24 @@ pub(crate) fn start(
         );
     };
 
-    let (stream, offline) = match provider {
-        ProviderId::Doubao => {
-            let s = doubao::start_stream(doubao::REALTIME_URL, &cred, dictionary, emit_update);
-            let o = cred
-                .asr_offline_final
-                .then(|| doubao::start_offline(doubao::OFFLINE_URL, &cred, dictionary));
-            (s, o)
-        }
+    let stream = match provider {
+        ProviderId::Doubao => doubao::start_stream(doubao::REALTIME_URL, &cred, dictionary, emit_update),
         ProviderId::Dashscope => {
             let model = resolve_asr_model(config, ProviderId::Dashscope)
                 .unwrap_or_else(|_| "qwen3-asr-flash-realtime".to_string());
-            (
-                dashscope_ws::start_stream(&cred, &model, dictionary, emit_update),
-                None,
-            )
+            dashscope_ws::start_stream(&cred, &model, dictionary, emit_update)
         }
-        ProviderId::Deepgram => (deepgram::start_stream(&cred, dictionary, emit_update), None),
-        ProviderId::Xfyun => (xfyun::start_stream(&cred, emit_update), None),
+        ProviderId::Deepgram => deepgram::start_stream(&cred, dictionary, emit_update),
+        ProviderId::Xfyun => xfyun::start_stream(&cred, emit_update),
         ProviderId::Custom => {
             let model = resolve_asr_model(config, ProviderId::Custom).unwrap_or_default();
-            (custom_ws::start_stream(&cred, &model, emit_update), None)
+            custom_ws::start_stream(&cred, &model, emit_update)
         }
         _ => unreachable!("wants_live() gated non-streaming provider"),
     };
 
-    // The feeder holds the only extra senders; when it ends, the sessions see the end of audio.
-    let mut pushers = vec![stream.pusher()];
-    pushers.extend(offline.as_ref().map(Session::pusher));
+    // The feeder holds the only extra sender; when it ends, the session sees the end of audio.
+    let pushers = vec![stream.pusher()];
     let stop = Arc::new(AtomicBool::new(false));
     let stop_feeder = stop.clone();
     let mut feed = audio.feed();
@@ -129,7 +120,7 @@ pub(crate) fn start(
             tokio::time::sleep(FEED_EVERY).await;
         }
     });
-    LiveDictation { stream, offline, stop, feeder }
+    LiveDictation { stream, stop, feeder }
 }
 
 impl LiveDictation {
@@ -142,21 +133,10 @@ impl LiveDictation {
         }
     }
 
-    /// The final text: the offline result when it runs (stream as fallback), else the stream's.
+    /// The final text from the live stream.
     pub(crate) fn into_final(self) -> LiveAsr {
-        let LiveDictation { stream, offline, .. } = self;
-        Box::pin(async move {
-            match offline {
-                Some(offline) => {
-                    let (s, o) = tokio::join!(stream.finish(), offline.finish());
-                    match o {
-                        Ok(t) if !t.trim().is_empty() => Ok(t),
-                        Ok(_) | Err(_) => s,
-                    }
-                }
-                None => stream.finish().await,
-            }
-        })
+        let LiveDictation { stream, .. } = self;
+        Box::pin(stream.finish())
     }
 
     pub(crate) fn abort(mut self) {
@@ -167,9 +147,6 @@ impl LiveDictation {
         self.stop.store(true, Ordering::SeqCst);
         self.feeder.abort();
         self.stream.abort();
-        if let Some(o) = &self.offline {
-            o.abort();
-        }
     }
 }
 
