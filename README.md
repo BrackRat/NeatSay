@@ -17,7 +17,7 @@
   <img alt="Windows 10 | 11 x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-FF5A1F?style=flat-square&labelColor=141517" />
   <img alt="macOS 12+ Apple Silicon | Intel" src="https://img.shields.io/badge/macOS-12%2B%20Apple%20Silicon%20%7C%20Intel-FF5A1F?style=flat-square&logo=apple&logoColor=white&labelColor=141517" />
   <a href="https://github.com/BrackRat/NeatSay/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/BrackRat/NeatSay?style=flat-square&label=Release&color=FF5A1F&labelColor=141517" /></a>
-  <a href="./LICENSE"><img alt="License GPL-3.0-or-later" src="https://img.shields.io/badge/License-GPL--3.0--or--later-FF5A1F?style=flat-square&labelColor=141517" /></a>
+  <a href="./LICENSE"><img alt="License MITNC-1.0" src="https://img.shields.io/badge/License-MITNC--1.0-FF5A1F?style=flat-square&labelColor=141517" /></a>
   <a href="https://discord.gg/9PUPQpCNf"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-FF5A1F?style=flat-square&logo=discord&logoColor=white&labelColor=141517" /></a>
   <a href="https://qm.qq.com/q/VDT4g4IZyO"><img alt="QQ Group 1140277330" src="https://img.shields.io/badge/QQ%20Group-1140277330-FF5A1F?style=flat-square&logo=qq&logoColor=white&labelColor=141517" /></a>
 </p>
@@ -196,7 +196,7 @@ Contributions are welcome. Please read [CONTRIBUTING.md](.github/CONTRIBUTING.md
 
 ## License
 
-NeatSay is licensed under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
+NeatSay is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
 
 ## Star History
 

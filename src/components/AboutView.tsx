@@ -35,8 +35,8 @@ const ABOUT_LINKS: { label: string; display: string; href: string; icon: Icon }[
   { label: "Discord", display: "discord.gg/9PUPQpCNf", href: "https://discord.gg/9PUPQpCNf", icon: DiscordLogo },
   { label: "QQ 群", display: "1140277330", href: "https://qm.qq.com/q/VDT4g4IZyO", icon: ChatsCircle },
   {
-    label: "开源许可",
-    display: "GPL-3.0-or-later",
+    label: "许可证",
+    display: "MITNC-1.0",
     href: "https://github.com/BrackRat/NeatSay/blob/main/LICENSE",
     icon: Scales,
   },

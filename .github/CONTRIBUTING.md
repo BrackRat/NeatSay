@@ -50,4 +50,4 @@ Please do not edit version numbers (`package.json`, `Cargo.toml`, `tauri.conf.js
 
 ## License
 
-By contributing to NeatSay, you agree that your contributions will be licensed under the [GNU General Public License v3.0 or later](../LICENSE).
+By contributing to NeatSay, you agree that your contributions will be licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE).
