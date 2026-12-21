@@ -588,6 +588,7 @@ export function App() {
           }
         : prev
     );
+    return item.polished_text;
   };
 
   const navItems: { id: NavTab; label: string; icon: Icon }[] = [

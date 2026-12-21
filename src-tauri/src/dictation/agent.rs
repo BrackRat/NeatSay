@@ -451,11 +451,10 @@ pub(crate) fn start_task(app: &AppHandle, state: &Arc<SharedState>, job: AgentJo
         let retention = state.config.lock().unwrap().history_retention_days;
         {
             let mut history = state.history.lock().unwrap();
-            history.insert(0, item);
-            for audio in crate::storage::prune_history_by_retention(&mut history, retention, chrono::Utc::now()) {
-                state.storage.delete_recording(&audio);
+            if let Err(err) = state.storage.store_item(&mut history, item, false, retention) {
+                let _ = app.emit(crate::events::TOAST_WARNING, format!("未保存任务记录: {err}"));
+                return;
             }
-            let _ = state.storage.save_history(&history);
         }
         let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
     });

@@ -52,6 +52,28 @@ where
         .any(|arg| matches!(arg.as_ref(), "--autostart" | "--silent"))
 }
 
+// A release build has no console. Tell the user which file needs recovery
+// before exiting, without starting hotkeys or opening a writable empty profile.
+fn report_load_error(message: &str) {
+    eprintln!("{message}");
+    #[cfg(windows)]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        unsafe {
+            let _ = MessageBoxW(None, &HSTRING::from(message), w!("NeatSay 数据加载失败"), MB_OK | MB_ICONERROR);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", "on run argv", "-e",
+                "display alert \"NeatSay 数据加载失败\" message (item 1 of argv) as critical",
+                "-e", "end run", "--", message])
+            .status();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(windows)]
@@ -78,9 +100,22 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
-            let storage = Storage::new(data_dir)?;
-            #[allow(unused_mut)]
-            let mut config = storage.load_config();
+            let load = || -> Result<_, String> {
+                let storage = Storage::new(data_dir)?;
+                let config = storage.load_config()?;
+                let history = storage.load_history()?;
+                let dictionary = storage.load_dictionary()?;
+                let stats = storage.load_daily_stats()?;
+                Ok((storage, config, history, dictionary, stats))
+            };
+            let (storage, mut config, mut history, dictionary, mut daily_stats) = match load() {
+                Ok(data) => data,
+                Err(error) => {
+                    report_load_error(&error);
+                    app.handle().exit(1);
+                    return Ok(());
+                }
+            };
             #[cfg(not(debug_assertions))]
             {
                 let reg_autostart = platform::is_autostart_enabled();
@@ -110,16 +145,17 @@ pub fn run() {
             let updater_state = updater::runtime::UpdaterState::new(updates_dir, whats_new_from);
             updater_state.load_cache();
             app.manage(updater_state);
-            let mut history = storage.load_history();
-            let dictionary = storage.load_dictionary();
-            let mut daily_stats = storage.load_daily_stats();
             if daily_stats.is_empty() && !history.is_empty() {
                 daily_stats = backfill_stats_from_history(&history);
                 let _ = storage.save_daily_stats(&daily_stats);
             } else if backfill_hours_from_history(&mut daily_stats, &history) {
                 let _ = storage.save_daily_stats(&daily_stats);
             }
-            commands::config::apply_history_retention(&storage, &mut history, config.history_retention_days);
+            if let Err(error) = commands::config::apply_history_retention(
+                &storage, &mut history, config.history_retention_days,
+            ) {
+                report_load_error(&error);
+            }
 
             let icons_dir = storage
                 .history_path()
@@ -139,9 +175,8 @@ pub fn run() {
                 daily_stats: std::sync::Mutex::new(daily_stats),
                 recorder: std::sync::Mutex::new(None),
                 live: std::sync::Mutex::new(None),
-                last_audio: std::sync::Mutex::new(None),
+                history_retry: tokio::sync::Mutex::new(()),
                 last_raw_text: std::sync::Mutex::new(None),
-                last_failed_item_id: std::sync::Mutex::new(None),
                 hotkey_ctrl,
                 is_recording: AtomicBool::new(false),
                 is_processing: AtomicBool::new(false),
@@ -160,7 +195,6 @@ pub fn run() {
                 dictation: std::sync::Mutex::new(DictationStyle::default()),
                 last_dictation: std::sync::Mutex::new(None),
                 rewrite: std::sync::Mutex::new(None),
-                last_rewrite: std::sync::Mutex::new(None),
                 overlay_hover: AtomicBool::new(false),
                 overlay_hover_left_at: AtomicU64::new(0),
                 icons: app_icons::IconCache::new(icons_dir),
@@ -169,7 +203,6 @@ pub fn run() {
                 agent_job: std::sync::Mutex::new(None),
                 agent_panel: AtomicBool::new(false),
                 agent_view: std::sync::Mutex::new(None),
-                last_agent_job: std::sync::Mutex::new(None),
                 press_scene: std::sync::Mutex::new(None),
                 flip_refused: std::sync::atomic::AtomicU32::new(0),
                 rehearsal: std::sync::Mutex::new(None),

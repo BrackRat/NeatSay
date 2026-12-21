@@ -9,6 +9,17 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 
+#[derive(Clone)]
+pub(crate) struct LastDictation {
+    pub wav: Arc<[u8]>,
+    pub duration_ms: u64,
+    pub style: PolishStyle,
+    pub app: Option<AppIdentity>,
+    pub rewrite: Option<crate::rewrite::RewriteJob>,
+    pub agent: Option<crate::dictation::agent::AgentJob>,
+    pub failed_id: Option<String>,
+}
+
 pub(crate) struct SharedState {
     pub(crate) storage: Storage,
     pub(crate) config: std::sync::Mutex<AppConfig>,
@@ -18,9 +29,8 @@ pub(crate) struct SharedState {
     pub(crate) recorder: std::sync::Mutex<Option<AudioRecorder>>,
     /// Recognition running alongside the current recording, if any.
     pub(crate) live: std::sync::Mutex<Option<crate::dictation::live::LiveDictation>>,
-    pub(crate) last_audio: std::sync::Mutex<Option<(Vec<u8>, u64)>>,
+    pub(crate) history_retry: tokio::sync::Mutex<()>,
     pub(crate) last_raw_text: std::sync::Mutex<Option<String>>,
-    pub(crate) last_failed_item_id: std::sync::Mutex<Option<String>>,
     pub(crate) hotkey_ctrl: HotkeyController,
     pub(crate) is_recording: AtomicBool,
     pub(crate) is_processing: AtomicBool,
@@ -43,12 +53,10 @@ pub(crate) struct SharedState {
     pub(crate) last_trigger: std::sync::Mutex<(u64, TriggerSource, TriggerKind)>,
     /// Style of the dictation being recorded; locked when recording stops.
     pub(crate) dictation: std::sync::Mutex<DictationStyle>,
-    /// Locked style and app of the last recording, for retry and "remember".
-    pub(crate) last_dictation: std::sync::Mutex<Option<(PolishStyle, Option<AppIdentity>)>>,
+    /// One snapshot for the capsule retry and the app style rule.
+    pub(crate) last_dictation: std::sync::Mutex<Option<LastDictation>>,
     /// The selection the dictation being recorded rewrites, read at the hotkey press.
     pub(crate) rewrite: std::sync::Mutex<Option<crate::rewrite::RewriteJob>>,
-    /// The last recording's rewrite, for retry from the capsule.
-    pub(crate) last_rewrite: std::sync::Mutex<Option<crate::rewrite::RewriteJob>>,
     /// Pointer is over the done capsule's "remember" offer; keeps it from hiding.
     pub(crate) overlay_hover: AtomicBool,
     /// monotonic_ms() when the pointer last left it; 0 = never entered.
@@ -64,8 +72,6 @@ pub(crate) struct SharedState {
     pub(crate) agent_panel: AtomicBool,
     /// What the panel last showed, to bring it back after a dictation.
     pub(crate) agent_view: std::sync::Mutex<Option<crate::models::AgentView>>,
-    /// The agent the last press went to, so retrying it goes there again.
-    pub(crate) last_agent_job: std::sync::Mutex<Option<crate::dictation::agent::AgentJob>>,
     /// Where the current press happened (read only when an agent is ready), so a
     /// right-Shift flip can hand the press to the agent.
     pub(crate) press_scene: std::sync::Mutex<Option<crate::dictation::agent::SceneInfo>>,

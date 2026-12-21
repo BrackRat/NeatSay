@@ -50,17 +50,17 @@ pub(crate) fn apply_history_retention(
     storage: &Storage,
     history: &mut Vec<HistoryItem>,
     retention_days: u32,
-) -> bool {
-    let before = history.len();
-    let removed_audio = prune_history_by_retention(history, retention_days, Utc::now());
-    let changed = history.len() != before;
-    if changed {
-        let _ = storage.save_history(history);
-        for audio in removed_audio {
-            storage.delete_recording(&audio);
-        }
+) -> Result<bool, String> {
+    if retention_days == 0 {
+        return Ok(false);
     }
-    changed
+    let mut next = history.clone();
+    let removed = prune_history_by_retention(&mut next, retention_days, Utc::now());
+    if next.len() == history.len() {
+        return Ok(false);
+    }
+    storage.commit_history(history, next, removed)?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -114,7 +114,7 @@ pub fn save_config(
     if next_retention > 0 && next_retention != prev_retention {
         let pruned_snapshot = {
             let mut history = state.history.lock().unwrap();
-            if apply_history_retention(&state.storage, &mut history, next_retention) {
+            if apply_history_retention(&state.storage, &mut history, next_retention)? {
                 Some(history.clone())
             } else {
                 None
@@ -214,9 +214,9 @@ pub fn import_backup(
                 item.audio_file = None;
             }
             prune_history_by_retention(&mut imported_history, retention_days, Utc::now());
-            state.storage.save_history(&imported_history)?;
             let old_files: Vec<String> = {
                 let mut history = state.history.lock().unwrap();
+                state.storage.save_history(&imported_history)?;
                 let files = history
                     .iter()
                     .filter_map(|i| i.audio_file.clone())
@@ -237,7 +237,7 @@ pub fn import_backup(
     } else if retention_days > 0 {
         let pruned_snapshot = {
             let mut history = state.history.lock().unwrap();
-            if apply_history_retention(&state.storage, &mut history, retention_days) {
+            if apply_history_retention(&state.storage, &mut history, retention_days)? {
                 Some(history.clone())
             } else {
                 None

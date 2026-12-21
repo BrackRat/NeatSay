@@ -63,44 +63,37 @@ impl Storage {
         self.dir.join("recordings")
     }
 
-    pub fn load_config(&self) -> AppConfig {
+    pub fn load_config(&self) -> Result<AppConfig, String> {
         let toml_path = self.config_path();
-        if toml_path.exists() {
-            let mut cfg: AppConfig = read_toml_or_default(&toml_path);
-            let mut migrated_inline_key = false;
-            for cred in cfg.credentials.values_mut() {
-                if !cred.api_key.trim().is_empty() {
-                    migrated_inline_key = true;
-                }
-            }
-            if let Some(secrets) = self.load_secrets_map() {
-                for (provider, key) in secrets {
-                    if !key.trim().is_empty() {
-                        let entry = cfg.credentials.entry(provider).or_default();
-                        if entry.api_key.trim().is_empty() {
-                            entry.api_key = key;
-                        }
-                    }
-                }
-            }
-            let styles_changed = crate::styles::normalize(&mut cfg);
-            if migrated_inline_key || styles_changed {
-                let _ = self.save_config(&cfg);
-            }
-            return cfg;
-        }
-
+        let secrets = self.load_secrets_map()?;
         let legacy = self.legacy_config_path();
-        if legacy.exists() {
-            let mut cfg: AppConfig = read_json_or_default(&legacy);
-            crate::styles::normalize(&mut cfg);
-            if self.save_config(&cfg).is_ok() {
+        let (mut cfg, migrating) = match read_toml::<AppConfig>(&toml_path)? {
+            Some(cfg) => (cfg, false),
+            None => match read_json::<AppConfig>(&legacy)? {
+                Some(cfg) => (cfg, true),
+                None => (AppConfig::default(), false),
+            },
+        };
+        let inline_keys = cfg
+            .credentials
+            .values()
+            .any(|cred| !cred.api_key.trim().is_empty());
+        for (provider, key) in secrets.unwrap_or_default() {
+            if !key.trim().is_empty() {
+                let entry = cfg.credentials.entry(provider).or_default();
+                if entry.api_key.trim().is_empty() {
+                    entry.api_key = key;
+                }
+            }
+        }
+        let styles_changed = crate::styles::normalize(&mut cfg);
+        if migrating || inline_keys || styles_changed {
+            self.save_config(&cfg)?;
+            if migrating {
                 let _ = fs::remove_file(&legacy);
             }
-            return cfg;
         }
-
-        AppConfig::default()
+        Ok(cfg)
     }
 
     pub fn save_config(&self, config: &AppConfig) -> Result<(), String> {
@@ -118,7 +111,7 @@ impl Storage {
         write_toml_atomic(&self.config_path(), &clean_cfg)
     }
 
-    fn load_secrets_map(&self) -> Option<HashMap<ProviderId, String>> {
+    fn load_secrets_map(&self) -> Result<Option<HashMap<ProviderId, String>>, String> {
         read_encrypted_json(&self.secrets_path(), ENTROPY_SECRETS)
     }
 
@@ -126,60 +119,97 @@ impl Storage {
         write_encrypted_json_atomic(&self.secrets_path(), secrets, ENTROPY_SECRETS)
     }
 
-    pub fn load_history(&self) -> Vec<HistoryItem> {
-        let enc_path = self.history_path();
-        if enc_path.exists() {
-            return read_encrypted_json(&enc_path, ENTROPY_HISTORY).unwrap_or_default();
+    pub fn load_history(&self) -> Result<Vec<HistoryItem>, String> {
+        if let Some(data) = read_encrypted_json(&self.history_path(), ENTROPY_HISTORY)? {
+            return Ok(data);
         }
         let legacy = self.legacy_history_path();
-        if legacy.exists() {
-            let items: Vec<HistoryItem> = read_json_or_default(&legacy);
-            if self.save_history(&items).is_ok() {
-                let _ = fs::remove_file(&legacy);
-            }
-            return items;
+        if let Some(data) = read_json::<Vec<HistoryItem>>(&legacy)? {
+            self.save_history(&data)?;
+            let _ = fs::remove_file(&legacy);
+            return Ok(data);
         }
-        Vec::new()
+        Ok(Default::default())
     }
 
     pub fn save_history(&self, items: &[HistoryItem]) -> Result<(), String> {
         write_encrypted_json_atomic(&self.history_path(), items, ENTROPY_HISTORY)
     }
 
-    pub fn load_dictionary(&self) -> Vec<String> {
-        let enc_path = self.dictionary_path();
-        if enc_path.exists() {
-            return read_encrypted_json(&enc_path, ENTROPY_DICTIONARY).unwrap_or_default();
+    /// Publish a new snapshot only after the write succeeds. Audio belongs to
+    /// the previous snapshot until then, even when retention removes a row.
+    pub fn commit_history(
+        &self,
+        current: &mut Vec<HistoryItem>,
+        next: Vec<HistoryItem>,
+        removed: Vec<String>,
+    ) -> Result<(), String> {
+        self.save_history(&next)?;
+        *current = next;
+        for filename in removed {
+            self.delete_recording(&filename);
+        }
+        Ok(())
+    }
+
+    pub fn store_item(
+        &self,
+        history: &mut Vec<HistoryItem>,
+        mut item: HistoryItem,
+        retry: bool,
+        retention_days: u32,
+    ) -> Result<HistoryItem, String> {
+        let mut next = history.clone();
+        let mut removed = Vec::new();
+        if retry {
+            let old = next
+                .iter_mut()
+                .find(|row| row.id == item.id)
+                .ok_or("该记录已删除，重试结果已丢弃")?;
+            if old.status != RecordStatus::Failed {
+                return Err("该记录已处理".into());
+            }
+            item.created_at.clone_from(&old.created_at);
+            if item.audio_file != old.audio_file {
+                removed.extend(old.audio_file.take());
+            }
+            *old = item.clone();
+        } else {
+            next.insert(0, item.clone());
+            removed = prune_history_by_retention(&mut next, retention_days, Utc::now());
+        }
+        self.commit_history(history, next, removed)?;
+        Ok(item)
+    }
+
+    pub fn load_dictionary(&self) -> Result<Vec<String>, String> {
+        if let Some(data) = read_encrypted_json(&self.dictionary_path(), ENTROPY_DICTIONARY)? {
+            return Ok(data);
         }
         let legacy = self.legacy_dictionary_path();
-        if legacy.exists() {
-            let words: Vec<String> = read_json_or_default(&legacy);
-            if self.save_dictionary(&words).is_ok() {
-                let _ = fs::remove_file(&legacy);
-            }
-            return words;
+        if let Some(data) = read_json::<Vec<String>>(&legacy)? {
+            self.save_dictionary(&data)?;
+            let _ = fs::remove_file(&legacy);
+            return Ok(data);
         }
-        Vec::new()
+        Ok(Default::default())
     }
 
     pub fn save_dictionary(&self, words: &[String]) -> Result<(), String> {
         write_encrypted_json_atomic(&self.dictionary_path(), words, ENTROPY_DICTIONARY)
     }
 
-    pub fn load_daily_stats(&self) -> HashMap<String, DailyStat> {
-        let toml_path = self.stats_path();
-        if toml_path.exists() {
-            return read_toml_or_default(&toml_path);
+    pub fn load_daily_stats(&self) -> Result<HashMap<String, DailyStat>, String> {
+        if let Some(data) = read_toml(&self.stats_path())? {
+            return Ok(data);
         }
         let legacy = self.legacy_stats_path();
-        if legacy.exists() {
-            let stats: HashMap<String, DailyStat> = read_json_or_default(&legacy);
-            if self.save_daily_stats(&stats).is_ok() {
-                let _ = fs::remove_file(&legacy);
-            }
-            return stats;
+        if let Some(data) = read_json::<HashMap<String, DailyStat>>(&legacy)? {
+            self.save_daily_stats(&data)?;
+            let _ = fs::remove_file(&legacy);
+            return Ok(data);
         }
-        HashMap::new()
+        Ok(Default::default())
     }
 
     pub fn save_daily_stats(&self, stats: &HashMap<String, DailyStat>) -> Result<(), String> {
@@ -315,7 +345,9 @@ fn local_day_and_hour(item: &HistoryItem) -> Option<(String, u32)> {
     if item.status != RecordStatus::Success {
         return None;
     }
-    let dt = DateTime::parse_from_rfc3339(&item.created_at).ok()?.with_timezone(&Local);
+    let dt = DateTime::parse_from_rfc3339(&item.created_at)
+        .ok()?
+        .with_timezone(&Local);
     Some((dt.format("%Y-%m-%d").to_string(), dt.hour()))
 }
 
@@ -354,18 +386,35 @@ pub fn backfill_stats_from_history(history: &[HistoryItem]) -> HashMap<String, D
     stats
 }
 
-fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
-    match fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-        Err(_) => T::default(),
-    }
+// Only a missing file may be initialized with defaults. Never log file contents.
+fn read_optional<T>(
+    path: &Path,
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("读取 {} 失败: {e}", path.display())),
+    };
+    decode(&bytes).map(Some).map_err(|e| {
+        format!(
+            "无法加载 {}: {e}。原文件已保留，请检查文件或从备份恢复。",
+            path.display()
+        )
+    })
 }
 
-fn read_toml_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
-    match fs::read_to_string(path) {
-        Ok(raw) => toml::from_str(&raw).unwrap_or_default(),
-        Err(_) => T::default(),
-    }
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    read_optional(path, |bytes| {
+        serde_json::from_slice(bytes).map_err(|_| "JSON 格式错误".into())
+    })
+}
+
+fn read_toml<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    read_optional(path, |bytes| {
+        let raw = std::str::from_utf8(bytes).map_err(|_| "无效的 UTF-8")?;
+        toml::from_str(raw).map_err(|_| "TOML 格式错误".into())
+    })
 }
 
 fn write_toml_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<(), String> {
@@ -373,10 +422,14 @@ fn write_toml_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()
     write_bytes_atomic(path, content.as_bytes())
 }
 
-fn read_encrypted_json<T: DeserializeOwned>(path: &Path, entropy: &[u8]) -> Option<T> {
-    let raw = fs::read(path).ok()?;
-    let plain = unprotect_payload(&raw, entropy).ok()?;
-    serde_json::from_slice(&plain).ok()
+fn read_encrypted_json<T: DeserializeOwned>(
+    path: &Path,
+    entropy: &[u8],
+) -> Result<Option<T>, String> {
+    read_optional(path, |bytes| {
+        let plain = unprotect_payload(bytes, entropy)?;
+        serde_json::from_slice(&plain).map_err(|_| "数据格式错误".into())
+    })
 }
 
 fn write_encrypted_json_atomic<T: Serialize + ?Sized>(
@@ -393,19 +446,28 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }
-    let tmp_name = format!(
-        "{}.tmp",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("data")
-    );
-    let tmp = path.with_file_name(tmp_name);
-    fs::write(&tmp, bytes).map_err(|e| format!("写入临时文件失败: {e}"))?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    write_replacing(path, bytes, |tmp, dest| fs::rename(tmp, dest))
+}
+
+fn write_replacing(
+    path: &Path,
+    bytes: &[u8],
+    replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = path.with_file_name(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| format!("创建临时文件失败: {e}"))?;
+    let written = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| replace(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path).map_err(|e| format!("替换数据文件失败: {e}"))?;
-    Ok(())
+    result.map_err(|e| format!("保存 {} 失败: {e}", path.display()))
 }
 
 fn protect_payload(plain: &[u8], entropy: &[u8]) -> Result<Vec<u8>, String> {
@@ -448,8 +510,111 @@ mod tests {
         }
     }
 
+    fn test_storage() -> Storage {
+        Storage::new(std::env::temp_dir().join(format!("neatsay_{}", uuid::Uuid::new_v4())))
+            .unwrap()
+    }
+
+    #[test]
+    fn failed_replace_keeps_previous_contents_and_removes_temp() {
+        let storage = test_storage();
+        let path = storage.config_path();
+        fs::write(&path, "old").unwrap();
+        let result = write_replacing(&path, b"new", |tmp, dest| {
+            assert_eq!(fs::read(tmp).unwrap(), b"new");
+            assert_eq!(fs::read(dest).unwrap(), b"old");
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&storage.dir).unwrap().count(), 1);
+        fs::remove_dir_all(storage.dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_legacy_data_is_never_migrated_or_deleted() {
+        let storage = test_storage();
+        let paths = [
+            storage.legacy_history_path(),
+            storage.legacy_config_path(),
+            storage.legacy_dictionary_path(),
+            storage.legacy_stats_path(),
+        ];
+        for path in &paths {
+            fs::write(path, "{").unwrap();
+        }
+        assert!(storage.load_config().is_err());
+        assert!(storage.load_history().is_err());
+        assert!(storage.load_dictionary().is_err());
+        assert!(storage.load_daily_stats().is_err());
+        assert_eq!(fs::read_dir(&storage.dir).unwrap().count(), paths.len());
+        for path in paths {
+            assert_eq!(fs::read(path).unwrap(), b"{");
+        }
+        fs::remove_dir_all(storage.dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_snapshots_are_distinct_from_missing_files() {
+        let storage = test_storage();
+        assert!(storage.load_history().unwrap().is_empty());
+        fs::write(storage.history_path(), b"NSENC1").unwrap();
+        fs::write(storage.config_path(), "[").unwrap();
+        assert!(storage.load_history().is_err());
+        assert!(storage.load_config().is_err());
+        fs::write(storage.config_path(), "").unwrap();
+        fs::write(storage.secrets_path(), "invalid").unwrap();
+        assert!(storage.load_config().is_err());
+        assert_eq!(fs::read(storage.secrets_path()).unwrap(), b"invalid");
+        fs::remove_dir_all(storage.dir).unwrap();
+    }
+
+    #[test]
+    fn deleted_retry_is_not_recreated_on_success_or_failure() {
+        let storage = test_storage();
+        let mut history = Vec::new();
+        for status in [RecordStatus::Success, RecordStatus::Failed] {
+            let item = done_item(&Utc::now().to_rfc3339(), "retry", status);
+            assert!(storage.store_item(&mut history, item, true, 0).is_err());
+            assert!(history.is_empty());
+            assert!(!storage.history_path().exists());
+        }
+        fs::remove_dir_all(storage.dir).unwrap();
+    }
+
+    #[test]
+    fn retry_keeps_audio_until_history_is_committed() {
+        let storage = test_storage();
+        let mut item = done_item(&Utc::now().to_rfc3339(), "retry", RecordStatus::Failed);
+        let file = storage.save_recording(&item.id, b"audio").unwrap();
+        item.audio_file = Some(file.clone());
+        let mut history = vec![item.clone()];
+        item.status = RecordStatus::Success;
+        item.audio_file = None;
+        // A directory at the destination forces replacement to fail.
+        fs::create_dir(storage.history_path()).unwrap();
+        assert!(storage
+            .store_item(&mut history, item.clone(), true, 0)
+            .is_err());
+        assert_eq!(history[0].status, RecordStatus::Failed);
+        assert_eq!(storage.load_recording(&file).unwrap(), b"audio");
+        fs::remove_dir(storage.history_path()).unwrap();
+        storage
+            .store_item(&mut history, item.clone(), true, 0)
+            .unwrap();
+        assert_eq!(
+            storage.load_history().unwrap()[0].status,
+            RecordStatus::Success
+        );
+        assert!(storage.load_recording(&file).is_err());
+        assert!(storage.store_item(&mut history, item, true, 0).is_err());
+        fs::remove_dir_all(storage.dir).unwrap();
+    }
+
     fn local_key_and_hour(rfc3339: &str) -> (String, usize) {
-        let dt = DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Local);
+        let dt = DateTime::parse_from_rfc3339(rfc3339)
+            .unwrap()
+            .with_timezone(&Local);
         (dt.format("%Y-%m-%d").to_string(), dt.hour() as usize)
     }
 
@@ -487,7 +652,15 @@ mod tests {
         let (_, hb) = local_key_and_hour(b);
         // Stats recorded before hours existed: totals only.
         let mut stats = HashMap::new();
-        stats.insert(key.clone(), DailyStat { count: 5, chars: 99, duration_ms: 7, hours: Vec::new() });
+        stats.insert(
+            key.clone(),
+            DailyStat {
+                count: 5,
+                chars: 99,
+                duration_ms: 7,
+                hours: Vec::new(),
+            },
+        );
         let history = vec![
             done_item(a, "一", RecordStatus::Success),
             done_item(b, "二", RecordStatus::Success),
@@ -498,7 +671,11 @@ mod tests {
 
         assert!(backfill_hours_from_history(&mut stats, &history));
         let day = &stats[&key];
-        assert_eq!((day.count, day.chars, day.duration_ms), (5, 99, 7), "totals untouched");
+        assert_eq!(
+            (day.count, day.chars, day.duration_ms),
+            (5, 99, 7),
+            "totals untouched"
+        );
         assert_eq!(day.hours[ha] + if ha == hb { 0 } else { day.hours[hb] }, 2);
         assert_eq!(day.hours.iter().sum::<u32>(), 2);
         assert_eq!(stats.len(), 1, "no entry created for days without stats");
@@ -526,8 +703,10 @@ mod tests {
             .lines()
             .filter(|l| !l.starts_with("polish_style"))
             .collect::<Vec<_>>()
-            .join("
-");
+            .join(
+                "
+",
+            );
         // The library is the last table; old configs have none of it.
         let cut = old.find("[[styles]]").unwrap();
         old.truncate(cut);
@@ -541,14 +720,17 @@ custom = \"整理成邮件\"
         );
         fs::write(storage.config_path(), old).unwrap();
 
-        let cfg = storage.load_config();
+        let cfg = storage.load_config().unwrap();
         let ids: Vec<&str> = cfg.styles.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec!["light", "natural", "concise", "custom"]);
         assert_eq!(cfg.styles[3].name, "邮件");
         assert_eq!(cfg.polish_style, PolishStyle::Custom);
 
         let saved = fs::read_to_string(storage.config_path()).unwrap();
-        assert!(saved.contains("[[styles]]"), "migrated library is written back");
+        assert!(
+            saved.contains("[[styles]]"),
+            "migrated library is written back"
+        );
         assert!(!saved.contains("custom_style_prompts"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -580,7 +762,7 @@ custom = \"整理成邮件\"
             .windows("sk-super-secret-token-12345".len())
             .any(|w| w == b"sk-super-secret-token-12345"));
 
-        let loaded_cfg = storage.load_config();
+        let loaded_cfg = storage.load_config().unwrap();
         assert_eq!(loaded_cfg.active_provider, ProviderId::Siliconflow);
         assert_eq!(
             loaded_cfg.credential_for(ProviderId::Siliconflow).api_key,
@@ -594,7 +776,7 @@ custom = \"整理成邮件\"
         assert!(!raw_dict
             .windows("SecretProject".len())
             .any(|w| w == b"SecretProject"));
-        assert_eq!(storage.load_dictionary(), dict);
+        assert_eq!(storage.load_dictionary().unwrap(), dict);
 
         let items: Vec<HistoryItem> = (0..520)
             .map(|idx| HistoryItem {
@@ -622,7 +804,7 @@ custom = \"整理成邮件\"
             .windows("sensitive polished 0".len())
             .any(|w| w == b"sensitive polished 0"));
 
-        let loaded_history = storage.load_history();
+        let loaded_history = storage.load_history().unwrap();
         assert_eq!(loaded_history.len(), 520);
         assert_eq!(loaded_history[0].id, "0");
         assert_eq!(loaded_history[0].polished_text, "sensitive polished 0");
@@ -747,7 +929,7 @@ custom = \"整理成邮件\"
         .unwrap();
 
         // Loading migrates to TOML + encrypted .dat and deletes legacy .json files
-        let migrated_cfg = storage.load_config();
+        let migrated_cfg = storage.load_config().unwrap();
         assert_eq!(migrated_cfg.active_provider, ProviderId::Openai);
         assert_eq!(
             migrated_cfg.credential_for(ProviderId::Openai).api_key,
@@ -756,14 +938,17 @@ custom = \"整理成邮件\"
         assert!(!storage.legacy_config_path().exists());
         assert!(storage.config_path().exists());
 
-        assert_eq!(storage.load_dictionary(), vec!["AlphaTerm".to_string()]);
+        assert_eq!(
+            storage.load_dictionary().unwrap(),
+            vec!["AlphaTerm".to_string()]
+        );
         assert!(!storage.legacy_dictionary_path().exists());
 
-        let migrated_history = storage.load_history();
+        let migrated_history = storage.load_history().unwrap();
         assert_eq!(migrated_history.len(), 2);
         assert!(!storage.legacy_history_path().exists());
 
-        let loaded_stats = storage.load_daily_stats();
+        let loaded_stats = storage.load_daily_stats().unwrap();
         assert_eq!(loaded_stats.len(), 1);
         assert!(!storage.legacy_stats_path().exists());
         assert!(storage.stats_path().exists());

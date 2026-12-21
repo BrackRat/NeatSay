@@ -9,7 +9,7 @@ use crate::audio::AudioRecorder;
 use crate::dictation::style::{config_for_style, style_label};
 use crate::hotkey::log_hotkey;
 use crate::models::{
-    AppConfig, HistoryItem, OverlayPayload, OverlayState, PolishStyle, RecordStatus,
+    AppConfig, HistoryItem, OverlayPayload, OverlayState, RecordStatus,
 };
 use crate::overlay::{
     attach_app_icon, done_hide_due, hide_overlay, listening_payload, overlay_style_fields,
@@ -17,8 +17,8 @@ use crate::overlay::{
 };
 use crate::platform::{paste_text_preserving_clipboard, HotkeyControl};
 use crate::rewrite::RewriteJob;
-use crate::state::{monotonic_ms, SharedState};
-use crate::storage::{prune_history_by_retention, record_daily_stat};
+use crate::state::{monotonic_ms, LastDictation, SharedState};
+use crate::storage::record_daily_stat;
 use crate::style_select::{AppIdentity, DictationStyle};
 use chrono::{Local, Timelike, Utc};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -102,10 +102,7 @@ pub(crate) fn begin_recording(app: &AppHandle, state: &Arc<SharedState>) -> Resu
         let source = state.rehearsal_source.lock().unwrap().clone();
         *state.rewrite.lock().unwrap() = rehearsal::rewrite_source(r.beat, source.as_deref())
             .map(|source| RewriteJob { source, target: None });
-        rehearsal::forget_retry(
-            &mut state.last_audio.lock().unwrap(),
-            &mut state.last_failed_item_id.lock().unwrap(),
-        );
+        rehearsal::forget_retry(&mut *state.last_dictation.lock().unwrap());
         if r.to_agent {
             // The real pointer trail: harmless, and what the user will see later.
             let _ = agent::start_capture(state);
@@ -297,17 +294,8 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         (d.style.clone(), d.app.clone())
     };
     let rehearsing = state.rehearsal_press.lock().unwrap().take();
-    if rehearsing.is_none() {
-        *state.last_dictation.lock().unwrap() = Some((locked_style.clone(), locked_app.clone()));
-    }
     let rewrite = state.rewrite.lock().unwrap().take();
-    if rehearsing.is_none() {
-        *state.last_rewrite.lock().unwrap() = rewrite.clone();
-    }
     let agent_job = state.agent_job.lock().unwrap().take();
-    if rehearsing.is_none() {
-        *state.last_agent_job.lock().unwrap() = agent_job.clone();
-    }
     let _ = app.emit_to("main", crate::events::RECORDING_STATE, false);
 
     let recorder = state.recorder.lock().unwrap().take();
@@ -401,39 +389,31 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
         return;
     }
 
-    *state.last_audio.lock().unwrap() = Some((recorded.wav_bytes.clone(), recorded.duration_ms));
-    *state.last_failed_item_id.lock().unwrap() = None;
-
-    let live_final = live.0.take().map(live::LiveDictation::into_final);
-    let _ = process_recorded_audio(
-        app,
-        state,
-        recorded.wav_bytes,
-        recorded.duration_ms,
-        None,
-        true,
-        locked_style,
-        locked_app,
-        live_final,
+    let saved = LastDictation {
+        wav: recorded.wav_bytes.into(),
+        duration_ms: recorded.duration_ms,
+        style: locked_style,
+        app: locked_app,
         rewrite,
-        agent_job,
-    )
-    .await;
+        agent: agent_job,
+        failed_id: None,
+    };
+    *state.last_dictation.lock().unwrap() = Some(saved.clone());
+    let live_final = live.0.take().map(live::LiveDictation::into_final);
+    let _ = process_recorded_audio(app, state, saved, live_final).await;
 }
 
+/// Only the live capsule owns the active pipeline and automatic paste.
 pub(crate) async fn process_recorded_audio(
     app: AppHandle,
     state: Arc<SharedState>,
-    wav_bytes: Vec<u8>,
-    duration_ms: u64,
-    existing_item_id: Option<String>,
-    auto_paste: bool,
-    style: PolishStyle,
-    app_id: Option<AppIdentity>,
+    saved: LastDictation,
     live_asr: Option<pipeline::LiveAsr>,
-    rewrite: Option<RewriteJob>,
-    agent_job: Option<agent::AgentJob>,
 ) -> Result<HistoryItem, String> {
+    let LastDictation {
+        wav: wav_bytes, duration_ms, failed_id: existing_item_id,
+        style, app: app_id, rewrite, agent: agent_job,
+    } = saved;
     let rewrite_info = rewrite.as_ref().map(|j| crate::rewrite::overlay_info(&j.source));
     let rewrite_source = rewrite.as_ref().map(|j| j.source.clone());
     let app_exe = app_id.as_ref().map(|a| a.exe.clone());
@@ -455,7 +435,7 @@ pub(crate) async fn process_recorded_audio(
     }
     state.is_processing.store(true, Ordering::SeqCst);
 
-    if auto_paste {
+    {
         state.hotkey_ctrl.set_active(true);
         show_overlay(
             &app,
@@ -487,7 +467,7 @@ pub(crate) async fn process_recorded_audio(
 
     let wav_for_task = wav_bytes.clone();
     let cfg_for_task = config.clone();
-    let dict_for_task = dictionary.clone();
+    let dict_for_task = dictionary;
     let source_for_task = rewrite_source.clone();
     let task = tokio::spawn(async move {
         pipeline::dictate_streaming_live(
@@ -506,9 +486,7 @@ pub(crate) async fn process_recorded_audio(
     if state.pipeline_gen.load(Ordering::SeqCst) == my_gen {
         let _ = state.active_pipeline.lock().unwrap().take();
         state.is_processing.store(false, Ordering::SeqCst);
-        if auto_paste {
-            state.hotkey_ctrl.set_active(false);
-        }
+        state.hotkey_ctrl.set_active(false);
     } else {
         // Superseded by a cancel or a new recording. Don't let the dictation
         // vanish: keep a retryable record (with its audio) in history.
@@ -547,7 +525,6 @@ pub(crate) async fn process_recorded_audio(
                 ),
             );
             *state.last_raw_text.lock().unwrap() = Some(result.raw_text.clone());
-            *state.last_failed_item_id.lock().unwrap() = None;
 
             // A task for the agent: it is sent, not pasted, and saved when it ends.
             if let Some(job) = agent_job {
@@ -572,109 +549,56 @@ pub(crate) async fn process_recorded_audio(
                 return Ok(item);
             }
 
-            let updated_item = {
-                let mut history = state.history.lock().unwrap();
-                if let Some(ref target_id) = existing_item_id {
-                    if let Some(existing) = history.iter_mut().find(|i| &i.id == target_id) {
-                        if let Some(old_file) = existing.audio_file.take() {
-                            state.storage.delete_recording(&old_file);
-                        }
-                        existing.provider = config.effective_asr_provider();
-                        existing.style = config.polish_style.clone();
-                        existing.style_name = Some(style_label(&config.polish_style, &config));
-                        existing.app_exe = app_exe.clone();
-                        existing.app_name = app_name.clone();
-                        existing.raw_text = result.raw_text;
-                        existing.polished_text = result.polished_text.clone();
-                        existing.rewrite_source = rewrite_source.clone();
-                        existing.status = RecordStatus::Success;
-                        existing.error_message = None;
-                        let cloned = existing.clone();
-                        let _ = state.storage.save_history(&history);
-                        cloned
-                    } else {
-                        let new_item = HistoryItem {
-                            id: Uuid::new_v4().to_string(),
-                            created_at: Utc::now().to_rfc3339(),
-                            duration_ms,
-                            provider: config.effective_asr_provider(),
-                            style: config.polish_style.clone(),
-                            raw_text: result.raw_text,
-                            polished_text: result.polished_text.clone(),
-                            status: RecordStatus::Success,
-                            audio_file: None,
-                            error_message: None,
-                            app_exe: app_exe.clone(),
-                            app_name: app_name.clone(),
-                            style_name: Some(style_label(&config.polish_style, &config)),
-                            rewrite_source: rewrite_source.clone(),
-                            agent: None,
-                        };
-                        history.insert(0, new_item.clone());
-                        for audio in prune_history_by_retention(
-                            &mut history,
-                            config.history_retention_days,
-                            Utc::now(),
-                        ) {
-                            state.storage.delete_recording(&audio);
-                        }
-                        let _ = state.storage.save_history(&history);
-                        new_item
-                    }
-                } else {
-                    let new_item = HistoryItem {
-                        id: Uuid::new_v4().to_string(),
-                        created_at: Utc::now().to_rfc3339(),
+            let new_item = HistoryItem {
+                id: existing_item_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
+                created_at: Utc::now().to_rfc3339(),
+                duration_ms,
+                provider: config.effective_asr_provider(),
+                style: config.polish_style.clone(),
+                raw_text: result.raw_text,
+                polished_text: result.polished_text.clone(),
+                status: RecordStatus::Success,
+                audio_file: None,
+                error_message: None,
+                app_exe: app_exe.clone(),
+                app_name: app_name.clone(),
+                style_name: Some(style_label(&config.polish_style, &config)),
+                rewrite_source: rewrite_source.clone(),
+                agent: None,
+            };
+            let stored = state.storage.store_item(
+                &mut state.history.lock().unwrap(), new_item.clone(),
+                existing_item_id.is_some(), config.history_retention_days,
+            );
+            let updated_item = match stored {
+                Ok(item) => item,
+                Err(err) => {
+                    show_overlay(&app, &state, OverlayPayload {
+                        state: OverlayState::Error,
                         duration_ms,
-                        provider: config.effective_asr_provider(),
-                        style: config.polish_style.clone(),
-                        raw_text: result.raw_text,
-                        polished_text: result.polished_text.clone(),
-                        status: RecordStatus::Success,
-                        audio_file: None,
-                        error_message: None,
-                        app_exe: app_exe.clone(),
-                        app_name: app_name.clone(),
-                        style_name: Some(style_label(&config.polish_style, &config)),
-                        rewrite_source: rewrite_source.clone(),
-                        agent: None,
-                    };
-                    history.insert(0, new_item.clone());
-                    for audio in prune_history_by_retention(
-                        &mut history,
-                        config.history_retention_days,
-                        Utc::now(),
-                    ) {
-                        state.storage.delete_recording(&audio);
-                    }
-                    let _ = state.storage.save_history(&history);
-                    new_item
+                        raw_text: Some(new_item.polished_text),
+                        error: Some(format!("未保存听写结果: {err}")),
+                        ..Default::default()
+                    }, true);
+                    return Err(err);
                 }
             };
-
+            if let Some(last) = state.last_dictation.lock().unwrap().as_mut() {
+                if state.pipeline_gen.load(Ordering::SeqCst) == my_gen {
+                    last.failed_id = None;
+                }
+            }
             record_stat_and_emit(&app, &state, &updated_item);
             let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
 
-            // A rewrite replaces the selection only if it is still there, unchanged:
-            // pasting over whatever is selected now could destroy other text.
-            let target = rewrite.as_ref().and_then(|j| j.target.clone().map(|t| (t, j.source.clone())));
-            let still_there = match target {
-                Some((target, source)) if auto_paste => tokio::task::spawn_blocking(move || {
-                    platform::selection_still_there(&target, &source)
-                })
-                .await
-                .unwrap_or(false),
-                _ => true,
-            };
-            if auto_paste && !still_there {
-                log_hotkey(&state, "selection changed, rewrite not pasted");
+            if let Err(err) = deliver_text(&state, rewrite.as_ref(), &updated_item.polished_text).await {
                 show_overlay(
                     &app,
                     &state,
                     OverlayPayload {
                         state: OverlayState::Error,
                         raw_text: Some(updated_item.polished_text.clone()),
-                        error: Some("选区已变化，没有替换".to_string()),
+                        error: Some(err),
                         rewrite: rewrite_info.clone(),
                         ..Default::default()
                     },
@@ -683,33 +607,7 @@ pub(crate) async fn process_recorded_audio(
                 return Ok(updated_item);
             }
 
-            if auto_paste {
-                let text_to_paste = updated_item.polished_text.clone();
-                let paste_res = tokio::task::spawn_blocking(move || {
-                    paste_text_preserving_clipboard(&text_to_paste)
-                })
-                .await;
-
-                match &paste_res {
-                    Ok(Ok(report)) => log_hotkey(&state, report),
-                    Ok(Err(err)) => log_hotkey(&state, &format!("paste failed: {err}")),
-                    Err(_) => log_hotkey(&state, "paste failed: task crashed"),
-                }
-                if let Ok(Err(err)) = paste_res {
-                    show_overlay(
-                        &app,
-                        &state,
-                        OverlayPayload {
-                            state: OverlayState::Error,
-                            raw_text: Some(updated_item.polished_text.clone()),
-                            error: Some(format!("文字已生成但自动粘贴失败: {err}")),
-                            ..Default::default()
-                        },
-                        true,
-                    );
-                    return Ok(updated_item);
-                }
-
+            {
                 let preview = updated_item.polished_text.clone();
                 let offered_rule = rewrite.is_none()
                     && !config.skip_polish
@@ -764,8 +662,6 @@ pub(crate) async fn process_recorded_audio(
                         hide_overlay(&app_hide, &state_hide);
                     }
                 });
-            } else {
-                let _ = crate::commands::misc::copy_text(updated_item.polished_text.clone());
             }
 
             Ok(updated_item)
@@ -785,7 +681,7 @@ pub(crate) async fn process_recorded_audio(
                 ),
             );
             if failure.is_silent {
-                if auto_paste {
+                {
                     let silent_gen = show_overlay(
                         &app,
                         &state,
@@ -812,61 +708,51 @@ pub(crate) async fn process_recorded_audio(
                 *state.last_raw_text.lock().unwrap() = Some(raw.clone());
             }
 
+            let retry = existing_item_id.is_some();
             let item_id = existing_item_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            let saved_audio = state.storage.save_recording(&item_id, &wav_bytes).ok();
-
-            {
+            let stored = {
                 let mut history = state.history.lock().unwrap();
-                if let Some(existing) = history.iter_mut().find(|i| i.id == item_id) {
-                    existing.status = RecordStatus::Failed;
-                    existing.error_message = Some(failure.message.clone());
-                    if let Some(ref raw) = failure.raw_text {
-                        existing.raw_text = raw.clone();
-                    }
-                    existing.rewrite_source = rewrite_source.clone();
-                    if let Some(job) = agent_job.as_ref() {
-                        existing.agent = Some(agent::record(job, "failed"));
-                    }
-                    if existing.audio_file.is_none() {
-                        existing.audio_file = saved_audio;
-                    }
+                let existing = history.iter().find(|row| row.id == item_id);
+                let audio_file = if retry {
+                    existing.and_then(|row| row.audio_file.clone())
                 } else {
-                    history.insert(
-                        0,
-                        HistoryItem {
-                            id: item_id.clone(),
-                            created_at: Utc::now().to_rfc3339(),
-                            duration_ms,
-                            provider: config.effective_asr_provider(),
-                            style: config.polish_style.clone(),
-                            raw_text: failure.raw_text.clone().unwrap_or_default(),
-                            polished_text: String::new(),
-                            status: RecordStatus::Failed,
-                            audio_file: saved_audio,
-                            error_message: Some(failure.message.clone()),
-                            app_exe: app_exe.clone(),
-                            app_name: app_name.clone(),
-                            style_name: Some(style_label(&config.polish_style, &config)),
-                            rewrite_source: rewrite_source.clone(),
-                            // Still the agent's: retrying must not paste the instruction.
-                            agent: agent_job.as_ref().map(|job| agent::record(job, "failed")),
-                        },
-                    );
+                    save_failed_audio(&app, &state, &item_id, &wav_bytes)
+                };
+                let item = HistoryItem {
+                    id: item_id.clone(),
+                    created_at: Utc::now().to_rfc3339(),
+                    duration_ms,
+                    provider: config.effective_asr_provider(),
+                    style: config.polish_style.clone(),
+                    raw_text: failure.raw_text.clone()
+                        .or_else(|| existing.map(|row| row.raw_text.clone())).unwrap_or_default(),
+                    polished_text: String::new(),
+                    status: RecordStatus::Failed,
+                    audio_file,
+                    error_message: Some(failure.message.clone()),
+                    app_exe,
+                    app_name,
+                    style_name: Some(style_label(&config.polish_style, &config)),
+                    rewrite_source,
+                    agent: agent_job.as_ref().map(|job| agent::record(job, "failed")),
+                };
+                state.storage.store_item(&mut history, item, retry, config.history_retention_days)
+            };
+            match stored {
+                Ok(_) => {
+                    let _ = app.emit(crate::events::HISTORY_UPDATED, &*state.history.lock().unwrap());
+                    if let Some(last) = state.last_dictation.lock().unwrap().as_mut() {
+                        if state.pipeline_gen.load(Ordering::SeqCst) == my_gen {
+                            last.failed_id = Some(item_id);
+                        }
+                    }
                 }
-                for audio in prune_history_by_retention(
-                    &mut history,
-                    config.history_retention_days,
-                    Utc::now(),
-                ) {
-                    state.storage.delete_recording(&audio);
+                Err(err) => {
+                    let _ = app.emit(crate::events::TOAST_WARNING, format!("未保存失败记录: {err}"));
                 }
-                let _ = state.storage.save_history(&history);
-                let _ = app.emit(crate::events::HISTORY_UPDATED, &*history);
             }
 
-            *state.last_failed_item_id.lock().unwrap() = Some(item_id);
-
-            if auto_paste {
+            {
                 show_overlay(
                     &app,
                     &state,
@@ -884,6 +770,42 @@ pub(crate) async fn process_recorded_audio(
             }
 
             Err(failure.message)
+        }
+    }
+}
+
+/// Verify the original selection immediately before pasting a rewrite.
+async fn deliver_text(
+    state: &SharedState,
+    rewrite: Option<&RewriteJob>,
+    text: &str,
+) -> Result<(), String> {
+    if let Some(job) = rewrite {
+        if let Some(target) = job.target.clone() {
+            let source = job.source.clone();
+            let unchanged = tokio::task::spawn_blocking(move || {
+                platform::selection_still_there(&target, &source)
+            })
+            .await
+            .unwrap_or(false);
+            if !unchanged {
+                log_hotkey(state, "selection changed, rewrite not pasted");
+                return Err("选区已变化，没有替换".into());
+            }
+        }
+    }
+    let text = text.to_owned();
+    let result = tokio::task::spawn_blocking(move || paste_text_preserving_clipboard(&text))
+        .await
+        .unwrap_or_else(|_| Err("粘贴任务异常退出".into()));
+    match result {
+        Ok(report) => {
+            log_hotkey(state, &report);
+            Ok(())
+        }
+        Err(err) => {
+            log_hotkey(state, &format!("paste failed: {err}"));
+            Err(format!("文字已生成但自动粘贴失败: {err}"))
         }
     }
 }
@@ -938,23 +860,28 @@ pub(crate) fn save_interrupted_dictation(
         Err(_) => {}
     }
     if item.status == RecordStatus::Failed {
-        item.audio_file = state.storage.save_recording(&id, wav_bytes).ok();
+        item.audio_file = save_failed_audio(app, state, &id, wav_bytes);
     }
     {
         let mut history = state.history.lock().unwrap();
-        history.insert(0, item.clone());
-        for audio in
-            prune_history_by_retention(&mut history, config.history_retention_days, Utc::now())
-        {
-            state.storage.delete_recording(&audio);
+        if let Err(err) = state.storage.store_item(&mut history, item.clone(), false, config.history_retention_days) {
+            let _ = app.emit(crate::events::TOAST_WARNING, format!("未保存中断记录: {err}"));
+            return;
         }
-        let _ = state.storage.save_history(&history);
         let _ = app.emit(crate::events::HISTORY_UPDATED, &*history);
     }
     if item.status == RecordStatus::Success {
         record_stat_and_emit(app, state, &item);
-    } else {
-        *state.last_failed_item_id.lock().unwrap() = Some(id);
+    }
+}
+
+fn save_failed_audio(app: &AppHandle, state: &SharedState, id: &str, wav: &[u8]) -> Option<String> {
+    match state.storage.save_recording(id, wav) {
+        Ok(file) => Some(file),
+        Err(err) => {
+            let _ = app.emit(crate::events::TOAST_WARNING, format!("录音保存失败: {err}"));
+            None
+        }
     }
 }
 
@@ -968,7 +895,9 @@ pub(crate) fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, it
     let snapshot = {
         let mut stats = state.daily_stats.lock().unwrap();
         record_daily_stat(&mut stats, &today_key, now.hour(), chars, item.duration_ms);
-        let _ = state.storage.save_daily_stats(&stats);
+        if let Err(err) = state.storage.save_daily_stats(&stats) {
+            let _ = app.emit(crate::events::TOAST_WARNING, format!("统计保存失败: {err}"));
+        }
         stats.clone()
     };
     let _ = app.emit(crate::events::STATS_UPDATED, &snapshot);
