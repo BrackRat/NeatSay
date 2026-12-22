@@ -292,14 +292,14 @@
   /* Odometer sized to the surrounding text (dashboard readouts and deltas). */
   .odo.odo-em {
     --odo-h: 1em;
-    vertical-align: text-bottom;
+    vertical-align: baseline;
   }
   /* Counting wheels: positions are set every frame, so no CSS transition on the strip. */
   .odo-roll .d { overflow-x: visible; overflow-y: clip; }
   .odo-roll .sep { overflow: hidden; }
   .odo-roll .d i { transition: none; will-change: auto; }
   .odo-roll .d i.spin { will-change: transform; }
-  .ns-delta { transition: color 0.9s var(--ease-out-quint); }
+  .ns-delta { display: inline-flex; align-items: baseline; transition: color 0.9s var(--ease-out-quint); }
   /* Incoming amount beside a readout: rises in, drains, then lifts away. */
   .ns-incoming {
     display: inline-flex;
