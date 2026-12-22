@@ -28,33 +28,10 @@ pub async fn retry_last_dictation(
     state: State<'_, Arc<SharedState>>,
 ) -> Result<(), String> {
     log_hotkey(state.inner(), "ui retry_last");
-    let saved = state.last_audio.lock().unwrap().clone();
-    let existing_id = state.last_failed_item_id.lock().unwrap().clone();
-    if let Some((wav_bytes, duration_ms)) = saved {
-        let default_style = state.config.lock().unwrap().polish_style.clone();
-        let (style, app_id) = state
-            .last_dictation
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or((default_style, None));
-        let rewrite = state.last_rewrite.lock().unwrap().clone();
-        // A press that went to the agent goes there again.
-        let agent_job = state.last_agent_job.lock().unwrap().clone();
-        let _ = process_recorded_audio(
-            app,
-            state.inner().clone(),
-            wav_bytes,
-            duration_ms,
-            existing_id,
-            true,
-            style,
-            app_id,
-            None,
-            rewrite,
-            agent_job,
-        )
-        .await;
+    let saved = state.last_dictation.lock().unwrap().clone();
+    if let Some(saved) = saved {
+        // The capsule itself reports recognition and storage errors.
+        let _ = process_recorded_audio(app, state.inner().clone(), saved, None).await;
     } else {
         hide_overlay(&app, state.inner());
     }
@@ -121,7 +98,8 @@ pub fn remember_app_style(
         .last_dictation
         .lock()
         .unwrap()
-        .clone()
+        .as_ref()
+        .map(|last| (last.style.clone(), last.app.clone()))
         .ok_or_else(|| "没有可记住的听写".to_string())?;
     let app_id = app_id.ok_or_else(|| "未识别到应用".to_string())?;
     let config = {

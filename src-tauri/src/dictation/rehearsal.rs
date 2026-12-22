@@ -77,9 +77,8 @@ pub(crate) fn guide_in_front(app: &AppHandle) -> bool {
 
 /// A rehearsal press clears what 重试 would replay, so an error capsule in the
 /// playground can never re-run (and paste) an earlier real dictation.
-pub(crate) fn forget_retry(audio: &mut Option<(Vec<u8>, u64)>, failed: &mut Option<String>) {
-    *audio = None;
-    *failed = None;
+pub(crate) fn forget_retry<T>(last: &mut Option<T>) {
+    *last = None;
 }
 
 /// A scripted frame: the first of a run opens the panel; later ones only redraw
@@ -269,10 +268,8 @@ mod tests {
     #[test]
     fn a_rehearsal_press_leaves_nothing_to_retry() {
         let mut audio = Some((vec![1u8, 2, 3], 900));
-        let mut failed = Some("item-1".to_string());
-        forget_retry(&mut audio, &mut failed);
+        forget_retry(&mut audio);
         assert_eq!(audio, None);
-        assert_eq!(failed, None);
     }
 
     #[test]

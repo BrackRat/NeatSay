@@ -376,7 +376,7 @@ async fn post_auc(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let text = resp.text().await.unwrap_or_default();
+    let text = resp.text().await.map_err(|e| format!("读取豆包响应失败：{e}"))?;
 
     if !status.is_success() {
         return Err(match status.as_u16() {
@@ -388,7 +388,32 @@ async fn post_auc(
         });
     }
 
+    if api_code.is_empty() {
+        return Err("豆包响应缺少 X-Api-Status-Code".into());
+    }
     Ok((api_code, api_msg, text))
+}
+
+// Only the explicit no-speech status or a well-formed empty transcript
+// can be discarded. A protocol error must keep the recording retryable.
+fn file_transcript(code: &str, msg: &str, body: &str) -> Result<String, String> {
+    match code {
+        "20000003" => Ok(String::new()),
+        "20000000" => {
+            let json: Value = serde_json::from_str(body)
+                .map_err(|e| format!("解析豆包识别结果失败：{e}"))?;
+            if let Some(text) = offline_text(&json) {
+                return Ok(text);
+            }
+            if json.pointer("/result/text").and_then(Value::as_str) == Some("")
+                && json.pointer("/result/utterances").is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+            {
+                return Ok(String::new());
+            }
+            Err("豆包识别响应缺少有效的转写结果".into())
+        }
+        other => Err(format!("豆包识别失败（{other}）：{msg}")),
+    }
 }
 
 pub async fn recognize_flash(
@@ -403,15 +428,7 @@ pub async fn recognize_flash(
     let resource_id = file_resource(cred);
     let req_id = uuid::Uuid::new_v4().to_string();
     let (code, msg, text) = post_auc(url, client, cred, &resource_id, &req_id, &body).await?;
-    match code.as_str() {
-        "" | "20000000" => {
-            let json: Value =
-                serde_json::from_str(&text).map_err(|e| format!("解析豆包识别结果失败：{e}"))?;
-            Ok(offline_text(&json).unwrap_or_default())
-        }
-        "20000003" => Ok(String::new()),
-        other => Err(format!("豆包识别失败（{other}）：{msg}")),
-    }
+    file_transcript(&code, &msg, &text)
 }
 
 pub async fn recognize_auc(
@@ -429,7 +446,7 @@ pub async fn recognize_auc(
 
     let (code, msg, _) =
         post_auc(submit_url, client, cred, &resource_id, &task_id, &body).await?;
-    if !matches!(code.as_str(), "" | "20000000") {
+    if code != "20000000" {
         return Err(format!("豆包提交任务失败（{code}）：{msg}"));
     }
 
@@ -439,19 +456,13 @@ pub async fn recognize_auc(
         let (qcode, qmsg, qtext) =
             post_auc(query_url, client, cred, &resource_id, &task_id, &empty).await?;
         match qcode.as_str() {
-            "" | "20000000" => {
-                let json: Value = serde_json::from_str(&qtext)
-                    .map_err(|e| format!("解析豆包识别结果失败：{e}"))?;
-                return Ok(offline_text(&json).unwrap_or_default());
-            }
-            "20000003" => return Ok(String::new()),
             "20000001" | "20000002" => {
                 if tokio::time::Instant::now() >= deadline {
                     return Err("豆包录音文件识别超时".to_string());
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            other => return Err(format!("豆包识别失败（{other}）：{qmsg}")),
+            _ => return file_transcript(&qcode, &qmsg, &qtext),
         }
     }
 }
@@ -543,6 +554,16 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn file_errors_do_not_become_silence() {
+        for body in [r#"{"error":"upstream"}"#, "{}", "invalid", r#"{"result":{"text":12}}"#] {
+            assert!(file_transcript("20000000", "", body).is_err());
+        }
+        assert!(file_transcript("", "", "{}").is_err());
+        assert_eq!(file_transcript("20000003", "", "").unwrap(), "");
+        assert_eq!(file_transcript("20000000", "", r#"{"result":{"text":""}}"#).unwrap(), "");
+    }
 
     fn partial(item: &str, text: &str) -> RealtimeEvent {
         RealtimeEvent::Partial { item: item.into(), text: text.into(), end_ms: None }

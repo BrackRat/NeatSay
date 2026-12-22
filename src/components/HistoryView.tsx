@@ -30,6 +30,7 @@ import {
 } from "@/lib/historyFilter";
 import { ALL_PROVIDER_LABELS } from "@/lib/providers";
 import { styleName } from "@/lib/styleLibrary";
+import { retryAndCopy } from "@/lib/historyRetry";
 import { copyText } from "@/lib/tauri";
 import type { AppConfig, HistoryItem, PolishStyle, StyleDef } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -43,7 +44,7 @@ interface HistoryViewProps {
   history: HistoryItem[];
   onDeleteItem: (id: string) => Promise<void>;
   onRepolishItem: (id: string, style: PolishStyle) => Promise<void>;
-  onRetryItem: (id: string) => Promise<void>;
+  onRetryItem: (id: string) => Promise<string>;
 }
 
 function HighlightText({
@@ -82,6 +83,7 @@ interface HistoryRowProps {
   expanded: boolean;
   isRepolishing: boolean;
   isRetrying: boolean;
+  retryBusy: boolean;
   onToggleDiff: (id: string) => void;
   onCopy: (text: string) => void;
   onRepolish: (id: string, style: PolishStyle) => void;
@@ -101,6 +103,7 @@ const HistoryRow = React.memo(function HistoryRow({
   expanded,
   isRepolishing,
   isRetrying,
+  retryBusy,
   onToggleDiff,
   onCopy,
   onRepolish,
@@ -256,7 +259,7 @@ const HistoryRow = React.memo(function HistoryRow({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={isRetrying}
+                    disabled={retryBusy}
                     onClick={() => onRetry(item.id)}
                   >
                     <ArrowClockwise
@@ -451,8 +454,12 @@ export function HistoryView({
     async (id: string) => {
       setRetryingId(id);
       try {
-        await onRetryItem(id);
-        toast.success("重试成功，文字已复制到剪贴板");
+        const copied = await retryAndCopy(id, onRetryItem, copyText);
+        if (copied) {
+          toast.success("重试成功，文字已复制到剪贴板");
+        } else {
+          toast.warning("重试成功，但复制失败，请手动复制");
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err));
       } finally {
@@ -598,6 +605,7 @@ export function HistoryView({
                     tokens={tokens}
                     expanded={Boolean(expandedDiff[entry.item.id])}
                     isRepolishing={repolishingId === entry.item.id}
+                    retryBusy={retryingId !== null}
                     isRetrying={retryingId === entry.item.id}
                     onToggleDiff={handleToggleDiff}
                     appIcons={appIcons}

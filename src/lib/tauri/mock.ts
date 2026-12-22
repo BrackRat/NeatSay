@@ -429,7 +429,7 @@ export async function triggerWebviewHotkey(
 ): Promise<void> {}
 
 export async function copyText(text: string): Promise<void> {
-  await navigator.clipboard?.writeText(text);
+  await navigator.clipboard.writeText(text);
   return;
 }
 
