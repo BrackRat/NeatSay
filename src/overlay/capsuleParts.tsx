@@ -23,6 +23,13 @@ export const REWRITE_LABEL: Partial<Record<OverlayState, string>> = {
   done: "已修改",
 };
 
+/** Processing label inside `polishing`: honest per-stage wording for two-step vs single-step. */
+export function polishingLabel(stage?: string | null, rewrite?: boolean): string {
+  if (stage === "asr") return "转录中";
+  if (stage === "llm") return rewrite ? "修改中" : "润色中";
+  return rewrite ? "修改中" : "整理中";
+}
+
 export function formatTimer(ms: number): string {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

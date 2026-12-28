@@ -24,7 +24,8 @@ import { CLOSED_PICKER, PICKER_CLOSE_DELAY_MS, pickerReducer, type PickerEvent }
 import type { AppConfig, OverlayPayload, OverlayState, PolishStyle } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AppIcon } from "@/components/AppIcon";
-import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, PrintLabel, REWRITE_LABEL, Slot } from "./capsuleParts";
+import { ACC, EASE, ERR, formatTimer, HIDDEN_PAYLOAD, INK, LABEL, polishingLabel, PrintLabel, REWRITE_LABEL, Slot } from "./capsuleParts";
+import { DevStateSwitcher } from "./DevStateSwitcher";
 import { useDevCapsuleLoop } from "./useDevCapsuleLoop";
 import { AgentPanel, type Handoff, type Reserve } from "./AgentPanel";
 import { createRewriteText } from "./rewriteText";
@@ -73,6 +74,9 @@ export function OverlayApp() {
   const [exiting, setExiting] = React.useState<OverlayPayload | null>(null);
   const [liveMs, setLiveMs] = React.useState(0);
   const [elapsed, setElapsed] = React.useState(0);
+  const [readoutRoll, setReadoutRoll] = React.useState<{ seq: number; prev: string; tint: "acc" | "ink" } | null>(null);
+  const readoutSeqRef = React.useRef(0);
+  const prevReadoutRef = React.useRef<{ kind: string; text: string }>({ kind: "none", text: "" });
   const [copied, setCopied] = React.useState(false);
   const [canvasW, setCanvasW] = React.useState(114);
   const [config, setConfig] = React.useState<
@@ -333,7 +337,7 @@ export function OverlayApp() {
     (window as unknown as { __nsLive?: (t: string, d: number) => void }).__nsLive = (text, definite) =>
       glyphsRef.current?.applyText(text, definite, spokenAt(performance.now(), listenStartRef.current, null, 0));
   }
-  useDevCapsuleLoop(commitPayload, engineRef, setLiveMs, (text, definite) =>
+  const devLoop = useDevCapsuleLoop(commitPayload, engineRef, setLiveMs, (text, definite) =>
     glyphsRef.current?.applyText(text, definite, spokenAt(performance.now(), listenStartRef.current, null, 0))
   );
 
@@ -349,9 +353,9 @@ export function OverlayApp() {
       glyphs.reset(rewriteExcerpt === null);
       listenStartRef.current = performance.now();
     } else if (state === "polishing") {
-      glyphs.flush();
+      glyphs.flush(rewriteExcerpt === null);
     } else {
-      glyphs.flush();
+      glyphs.flush(false);
       glyphs.close();
     }
   }, [state]);
@@ -360,8 +364,10 @@ export function OverlayApp() {
   React.useEffect(() => {
     const engine = engineRef.current;
     const motion: MotionState = state === "hidden" ? "idle" : state === "agent" ? "polishing" : state;
-    // Before the state: entering listening with a selection lays the text out first.
+    // Before the state: entering listening with a selection lays the text out first,
+    // and entering polishing sets the sub-stage before the dot engine chooses its layout.
     rewriteTextRef.current?.setState(state, rewriteExcerpt);
+    engine?.setStage(state === "polishing" ? payload.live_stage ?? null : null);
     engine?.setState(motion);
     if (state !== "listening") engine?.setLevel(0);
 
@@ -378,16 +384,60 @@ export function OverlayApp() {
         { duration: 320, easing: "linear" }
       );
     }
-  }, [state, payload.preview, rewriteExcerpt]);
+  }, [state, payload.live_stage, payload.preview, rewriteExcerpt]);
 
-  // Polishing: elapsed seconds, to the tenth.
-  React.useEffect(() => {
-    if (state !== "polishing") return;
+  // Keep the outgoing readout string synced while staying in the same state/stage,
+  // so every transition (listening -> ASR -> LLM -> done) rolls the exact previous value out.
+  const readoutKind =
+    state === "listening"
+      ? "listening"
+      : state === "polishing"
+        ? `polishing:${payload.live_stage ?? ""}`
+        : state === "done"
+          ? "done"
+          : "none";
+  const currentReadoutText =
+    state === "listening"
+      ? timerText
+      : state === "polishing"
+        ? elapsedText
+        : state === "done"
+          ? `${doneCount}字`
+          : "";
+  if (prevReadoutRef.current.kind === readoutKind) {
+    prevReadoutRef.current.text = currentReadoutText;
+  }
+
+  // Unified mechanical roll whenever the right-hand readout changes meaning
+  // (recording time -> ASR time -> LLM time -> character count).
+  // useLayoutEffect commits before paint so the stale readout never flashes for a frame.
+  React.useLayoutEffect(() => {
+    const prev = prevReadoutRef.current;
+    const enteringPolishing = readoutKind.startsWith("polishing:");
+    let clearId = 0;
+    if (prev.kind !== "none" && readoutKind !== "none" && prev.kind !== readoutKind && prev.text) {
+      const tint = readoutKind === "polishing:llm" || readoutKind === "polishing:" ? "acc" : "ink";
+      readoutSeqRef.current += 1;
+      setReadoutRoll({ seq: readoutSeqRef.current, prev: prev.text, tint });
+      clearId = window.setTimeout(() => setReadoutRoll(null), 620);
+    } else {
+      setReadoutRoll(null);
+    }
+    prevReadoutRef.current = { kind: readoutKind, text: enteringPolishing ? "0.0s" : currentReadoutText };
+    if (!enteringPolishing) {
+      return () => {
+        if (clearId) window.clearTimeout(clearId);
+      };
+    }
     const start = performance.now();
     setElapsed(0);
     const id = window.setInterval(() => setElapsed((performance.now() - start) / 1000), 100);
-    return () => clearInterval(id);
-  }, [state]);
+    return () => {
+      clearInterval(id);
+      if (clearId) window.clearTimeout(clearId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readoutKind]);
 
   // Listening: the lamp's brightness and glow follow the voice envelope.
   React.useEffect(() => {
@@ -427,9 +477,11 @@ export function OverlayApp() {
       ? ""
       : shownState === "error" || shownState === "silent"
         ? shown.error ?? LABEL[shownState]
-        : join
-          ? LABEL[shownState]
-          : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
+        : shownState === "polishing"
+          ? polishingLabel(shown.live_stage, !!rw && !join)
+          : join
+            ? LABEL[shownState]
+            : (rw ? REWRITE_LABEL[shownState] : undefined) ?? LABEL[shownState];
 
   const card = ALU_CARD;
   // The title keeps its words while the card folds away after a flip back to dictation.
@@ -715,6 +767,7 @@ export function OverlayApp() {
 
   return (
     <div className="flex h-screen w-screen flex-col items-center justify-end gap-2.5 bg-transparent pb-10 select-none">
+      {devLoop ? <DevStateSwitcher dev={devLoop} /> : null}
       <canvas ref={fxRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
       {agentView ? (
         <AgentPanel view={agentView} visible={visible} takeHandoff={takeHandoff} onReserve={onReserve} />
@@ -942,15 +995,47 @@ export function OverlayApp() {
           }
           className={cn("font-mono text-[12px] leading-none transition-colors", join ? "text-[#6E737D]" : "text-[#8A8A90]")}
         >
-          {shownState === "listening" ? (
-            <Odometer text={timerText} />
-          ) : shownState === "polishing" ? (
-            <span className="inline-flex h-4 items-center leading-none tabular-nums">{elapsedText}</span>
-          ) : shownState === "done" ? (
-            <>
-              <Odometer text={doneCount} />
-              <span className="inline-flex h-4 items-center font-sans text-[11.5px] leading-none">字</span>
-            </>
+          {shownState === "listening" || shownState === "polishing" || shownState === "done" ? (
+            <span className="relative inline-flex h-4 items-center overflow-hidden leading-none tabular-nums">
+              {readoutRoll ? (
+                <span
+                  key={`out-${readoutRoll.seq}`}
+                  aria-hidden="true"
+                  className="ns-timer-out pointer-events-none absolute inset-0 inline-flex items-center justify-end whitespace-nowrap"
+                  style={{ animation: "ns-timer-out 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards" }}
+                >
+                  {readoutRoll.prev}
+                </span>
+              ) : null}
+              <span
+                key={`in-${readoutSeqRef.current}`}
+                className={cn(
+                  "inline-flex items-center gap-1.5 whitespace-nowrap",
+                  readoutRoll && "ns-timer-in",
+                  readoutRoll && (readoutRoll.tint === "acc" ? "ns-timer-tint-acc" : "ns-timer-tint-ink"),
+                )}
+                style={
+                  readoutRoll
+                    ? {
+                        animation: `ns-timer-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both, ${
+                          readoutRoll.tint === "acc" ? "ns-timer-tint-acc" : "ns-timer-tint-ink"
+                        } 0.55s ease-out both`,
+                      }
+                    : undefined
+                }
+              >
+                {shownState === "listening" ? (
+                  <Odometer text={timerText} />
+                ) : shownState === "polishing" ? (
+                  elapsedText
+                ) : (
+                  <>
+                    <Odometer text={doneCount} />
+                    <span className="inline-flex h-4 items-center font-sans text-[11.5px] leading-none">字</span>
+                  </>
+                )}
+              </span>
+            </span>
           ) : null}
         </Slot>
 

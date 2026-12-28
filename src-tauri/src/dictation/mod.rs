@@ -403,6 +403,49 @@ pub(crate) async fn finish_recording(app: AppHandle, state: Arc<SharedState>) {
     let _ = process_recorded_audio(app, state, saved, live_final).await;
 }
 
+/// Initial processing stage shown after recording ends.
+/// - Gemini single-step polishing/rewriting has no separate ASR request -> `None` ("整理中").
+/// - Streaming live ASR already transcribed while speaking; when an LLM step follows,
+///   skip the fleeting "转录中" hop and enter "llm" ("润色中"/"修改中") directly.
+pub(crate) fn initial_stage(
+    config: &AppConfig,
+    is_rewrite: bool,
+    has_live_asr: bool,
+) -> Option<&'static str> {
+    let has_llm = !config.skip_polish || is_rewrite;
+    let single_step = config.effective_asr_provider() == crate::models::ProviderId::Gemini
+        && config.effective_llm_provider() == crate::models::ProviderId::Gemini;
+    if single_step && has_llm {
+        None
+    } else if has_live_asr && has_llm {
+        Some("llm")
+    } else {
+        Some("asr")
+    }
+}
+
+/// Switches an active polishing overlay to `stage` once (guards against stale gens and duplicate emits).
+pub(crate) fn set_overlay_stage(
+    app: &AppHandle,
+    state: &Arc<SharedState>,
+    my_gen: u64,
+    stage: &str,
+) {
+    if state.pipeline_gen.load(Ordering::SeqCst) != my_gen {
+        return;
+    }
+    let next = {
+        let guard = state.overlay_payload.lock().unwrap();
+        if guard.state != OverlayState::Polishing || guard.live_stage.as_deref() == Some(stage) {
+            return;
+        }
+        let mut p = guard.clone();
+        p.live_stage = Some(stage.to_string());
+        p
+    };
+    show_overlay(app, state, next, true);
+}
+
 /// Only the live capsule owns the active pipeline and automatic paste.
 pub(crate) async fn process_recorded_audio(
     app: AppHandle,
@@ -435,6 +478,14 @@ pub(crate) async fn process_recorded_audio(
     }
     state.is_processing.store(true, Ordering::SeqCst);
 
+    let (config, dictionary) = {
+        let c = config_for_style(&state.config.lock().unwrap(), style);
+        let d = state.dictionary.lock().unwrap().clone();
+        (c, d)
+    };
+    let start_stage = initial_stage(&config, rewrite_source.is_some(), live_asr.is_some());
+    let has_llm_step = !config.skip_polish || rewrite_source.is_some();
+
     {
         state.hotkey_ctrl.set_active(true);
         show_overlay(
@@ -444,10 +495,11 @@ pub(crate) async fn process_recorded_audio(
                 let mut p = OverlayPayload {
                     state: OverlayState::Polishing,
                     duration_ms,
+                    live_stage: start_stage.map(str::to_string),
                     caption: live_asr.is_some(),
                     ..Default::default()
                 };
-                overlay_style_fields(&shown, &state.config.lock().unwrap(), &mut p);
+                overlay_style_fields(&shown, &config, &mut p);
                 attach_app_icon(&state, shown.app.as_ref(), &mut p);
                 p.rewrite = rewrite_info.clone();
                 // Keeps the agent window, so the capsule can morph into the panel.
@@ -459,16 +511,13 @@ pub(crate) async fn process_recorded_audio(
         );
     }
 
-    let (config, dictionary) = {
-        let c = config_for_style(&state.config.lock().unwrap(), style);
-        let d = state.dictionary.lock().unwrap().clone();
-        (c, d)
-    };
-
     let wav_for_task = wav_bytes.clone();
     let cfg_for_task = config.clone();
     let dict_for_task = dictionary;
     let source_for_task = rewrite_source.clone();
+    let app_stage = app.clone();
+    let state_stage = state.clone();
+    let mut switched_to_llm = false;
     let task = tokio::spawn(async move {
         pipeline::dictate_streaming_live(
             &cfg_for_task,
@@ -476,7 +525,12 @@ pub(crate) async fn process_recorded_audio(
             &wav_for_task,
             live_asr,
             source_for_task.as_deref(),
-            |_, _| {},
+            |stage, _| {
+                if start_stage == Some("asr") && has_llm_step && !switched_to_llm && stage == "asr" {
+                    switched_to_llm = true;
+                    set_overlay_stage(&app_stage, &state_stage, my_gen, "llm");
+                }
+            },
         )
         .await
     });
@@ -901,4 +955,35 @@ pub(crate) fn record_stat_and_emit(app: &AppHandle, state: &Arc<SharedState>, it
         stats.clone()
     };
     let _ = app.emit(crate::events::STATS_UPDATED, &snapshot);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::initial_stage;
+    use crate::models::{AppConfig, ProviderId};
+
+    #[test]
+    fn initial_stage_matches_pipeline_path() {
+        let mut cfg = AppConfig::default();
+        cfg.split_providers = false;
+        cfg.active_provider = ProviderId::Gemini;
+        cfg.skip_polish = false;
+        assert_eq!(initial_stage(&cfg, false, false), None);
+
+        cfg.skip_polish = true;
+        assert_eq!(initial_stage(&cfg, false, false), Some("asr"));
+        assert_eq!(initial_stage(&cfg, false, true), Some("asr"));
+        assert_eq!(initial_stage(&cfg, true, false), None);
+
+        cfg.split_providers = true;
+        cfg.asr_provider = Some(ProviderId::Doubao);
+        cfg.llm_provider = Some(ProviderId::Gemini);
+        cfg.skip_polish = false;
+        // Offline ASR still shows "asr" before switching to "llm".
+        assert_eq!(initial_stage(&cfg, false, false), Some("asr"));
+        assert_eq!(initial_stage(&cfg, true, false), Some("asr"));
+        // Streaming live ASR already transcribed while listening -> jump straight to "llm".
+        assert_eq!(initial_stage(&cfg, false, true), Some("llm"));
+        assert_eq!(initial_stage(&cfg, true, true), Some("llm"));
+    }
 }
