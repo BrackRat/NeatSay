@@ -159,6 +159,14 @@ pub(crate) async fn process(
         prev.abort();
     }
     state.is_processing.store(true, Ordering::SeqCst);
+    let (config, dictionary) = {
+        let c = state.config.lock().unwrap().clone();
+        let style = c.polish_style.clone();
+        (config_for_style(&c, style), state.dictionary.lock().unwrap().clone())
+    };
+    let start_stage = super::initial_stage(&config, rewrite.is_some(), live.is_some());
+    let has_llm_step = !config.skip_polish || rewrite.is_some();
+
     state.hotkey_ctrl.set_active(true);
     show_overlay(
         &app,
@@ -166,6 +174,7 @@ pub(crate) async fn process(
         OverlayPayload {
             state: OverlayState::Polishing,
             duration_ms,
+            live_stage: start_stage.map(str::to_string),
             caption: live.is_some(),
             agent_target: r.to_agent.then(|| name.clone()),
             agent_window: state.press_can_flip.load(Ordering::SeqCst),
@@ -175,13 +184,24 @@ pub(crate) async fn process(
         true,
     );
 
-    let (config, dictionary) = {
-        let c = state.config.lock().unwrap().clone();
-        let style = c.polish_style.clone();
-        (config_for_style(&c, style), state.dictionary.lock().unwrap().clone())
-    };
+    let app_stage = app.clone();
+    let state_stage = state.clone();
+    let mut switched_to_llm = false;
     let task = tokio::spawn(async move {
-        pipeline::dictate_streaming_live(&config, &dictionary, &wav, live, rewrite.as_deref(), |_, _| {}).await
+        pipeline::dictate_streaming_live(
+            &config,
+            &dictionary,
+            &wav,
+            live,
+            rewrite.as_deref(),
+            |stage, _| {
+                if start_stage == Some("asr") && has_llm_step && !switched_to_llm && stage == "asr" {
+                    switched_to_llm = true;
+                    super::set_overlay_stage(&app_stage, &state_stage, my_gen, "llm");
+                }
+            },
+        )
+        .await
     });
     *state.active_pipeline.lock().unwrap() = Some(task.abort_handle());
     let joined = task.await;

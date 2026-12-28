@@ -341,7 +341,7 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
       }
     },
     /** Recording stopped: the waveform stops, so what is still in the capsule goes to the caption. */
-    flush() {
+    flush(handoff = false) {
       scrolling = false;
       engine.setHold([]);
       for (const word of words) {
@@ -351,6 +351,21 @@ export function createLiveGlyphs({ fx, wave, caption, text, engine }: LiveGlyphs
           g.cells.forEach((c) => { c.dot.ta = 0; c.dot.dead = true; });
           if (!g.shown) showGlyph(g);
         }
+      }
+      if (handoff && dots.length) {
+        const w = waveRect();
+        const seeded = [];
+        for (const d of dots) {
+          const visA = Math.min(1, d.a) * (0.55 + 0.45 * d.g);
+          if (visA < 0.02) continue;
+          const gx = (d.x - w.x - (P - d.sz) / 2) / P;
+          const gy = (d.y - w.y - (P - d.sz) / 2) / P;
+          if (gx < -0.5 || gx >= COLS + 0.5) continue;
+          seeded.push({ x: gx, y: gy, a: visA, sz: d.sz });
+        }
+        engine.seedMorphDots(seeded);
+        dots = [];
+        if (fctx) fctx.clearRect(0, 0, fx.clientWidth, fx.clientHeight);
       }
     },
     /** Caption fades out (done, error, hidden). */

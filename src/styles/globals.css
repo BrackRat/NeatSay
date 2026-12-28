@@ -406,12 +406,16 @@
 @keyframes ns-roll-out-up { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-55%); } }
 @keyframes ns-roll-in-down { from { opacity: 0; transform: translateY(-55%); } to { opacity: 1; transform: none; } }
 @keyframes ns-roll-out-down { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(55%); } }
+@keyframes ns-timer-out { from { opacity: 1; transform: translateY(0); filter: blur(0px); } to { opacity: 0; transform: translateY(75%); filter: blur(1.2px); } }
+@keyframes ns-timer-in { from { opacity: 0; transform: translateY(-75%); filter: blur(1px); } to { opacity: 1; transform: translateY(0); filter: blur(0px); } }
+@keyframes ns-timer-tint-acc { 0% { color: #FF6A2B; } 55% { color: #FF8A55; } 100% { color: inherit; } }
+@keyframes ns-timer-tint-ink { 0% { color: #F2F2F0; } 55% { color: #C8C8CE; } 100% { color: inherit; } }
 @keyframes ns-blink { 50% { opacity: 0; } }
 @keyframes ns-settle { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @keyframes ns-indeterminate { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes ns-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 @keyframes ns-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@keyframes ns-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.75); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes ns-breathe { 0%, 100% { opacity: 0.92; transform: scale(1); } 50% { opacity: 0.38; transform: scale(0.78); } }
 @keyframes ns-ellip { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0.25; } }
 
 /* Swap: old content lifts out, new rises in, in one grid cell. */
@@ -465,6 +469,7 @@
 @media (prefers-reduced-motion: reduce) {
   .print .ink-in { animation: none; clip-path: none; }
   .print .head { display: none; }
+  .ns-timer-out, .ns-timer-in, .ns-timer-tint-acc, .ns-timer-tint-ink { animation: none !important; }
   .ns-style-roll-in-up,
   .ns-style-roll-in-down { animation: none; }
   .ns-style-roll-out-up,
