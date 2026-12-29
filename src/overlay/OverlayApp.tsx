@@ -657,6 +657,22 @@ export function OverlayApp() {
   const lampOn = shownState === "listening" || shownState === "polishing";
 
   const agentView = shownState === "agent" ? shown.agent ?? null : null;
+  // In-place follow-up: the Agent panel stays open above the listening/polishing bar.
+  const docked = join && !!shown.agent;
+  const panelView = agentView ?? (docked ? shown.agent ?? null : null);
+  const wasDockedOverlayRef = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!wasDockedOverlayRef.current && docked && stackRef.current) {
+      stackRef.current.animate(
+        [
+          { opacity: 0, transform: "translateY(4px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 200, easing: "cubic-bezier(.16,1,.3,1)" },
+      );
+    }
+    wasDockedOverlayRef.current = docked;
+  }, [docked]);
 
   // The agent window is larger than what it shows: tell the backend where the
   // capsule, caption and panel are, so clicks anywhere else reach the app below.
@@ -769,17 +785,38 @@ export function OverlayApp() {
     <div className="flex h-screen w-screen flex-col items-center justify-end gap-2.5 bg-transparent pb-10 select-none">
       {devLoop ? <DevStateSwitcher dev={devLoop} /> : null}
       <canvas ref={fxRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
-      {agentView ? (
-        <AgentPanel view={agentView} visible={visible} takeHandoff={takeHandoff} onReserve={onReserve} />
+      <div
+        className="flex flex-col items-center"
+        style={
+          docked
+            ? {
+                borderRadius: 16,
+                overflow: "hidden",
+                background: card.bg,
+                boxShadow: card.ring,
+              }
+            : undefined
+        }
+      >
+      {panelView ? (
+        <AgentPanel
+          view={panelView}
+          visible={visible}
+          docked={docked}
+          dockedElRef={stackRef}
+          takeHandoff={takeHandoff}
+          onReserve={onReserve}
+        />
       ) : null}
       <div
         ref={stackRef}
-        className={cn("relative flex flex-col items-center", agentView && "hidden")}
+        className={cn("relative flex flex-col items-center", agentView && "hidden", docked && "w-[480px]")}
         style={{
           gap: join ? 0 : 10,
           // The card leaves as one piece: title, words and capsule together.
           opacity: join && !visible ? 0 : 1,
           transform: join && !visible ? "translateY(14px) scale(.94)" : undefined,
+          borderTop: docked ? `1px solid ${card.line}` : undefined,
           transition: join
             ? `gap .3s ${EASE}, opacity .2s ease-in, transform .22s cubic-bezier(.4,0,1,1)`
             : `gap .3s ${EASE}`,
@@ -791,9 +828,9 @@ export function OverlayApp() {
             className="pointer-events-none absolute inset-0"
             style={{
               background: card.bg,
-              boxShadow: card.ring,
-              borderRadius: join ? 16 : 12,
-              opacity: join && visible ? 1 : 0,
+              boxShadow: docked ? "none" : card.ring,
+              borderRadius: docked ? 0 : join ? 16 : 12,
+              opacity: !docked && join && visible ? 1 : 0,
               transition: join
                 ? `opacity .12s ease-out, background-color .24s ${EASE}, box-shadow .3s ${EASE}, border-radius .3s ${EASE}`
                 : "opacity .2s ease-in, border-radius .3s",
@@ -810,9 +847,9 @@ export function OverlayApp() {
             aria-hidden
             className="relative z-[1] flex items-end justify-center self-stretch overflow-hidden"
             style={{
-              height: join ? TITLE_H : 0,
-              opacity: join && visible ? 1 : 0,
-              transition: join ? `height .34s ${EASE}, opacity .22s ease-out .06s` : `height .26s ${EASE}, opacity .12s`,
+              height: join && !docked ? TITLE_H : 0,
+              opacity: join && !docked && visible ? 1 : 0,
+              transition: join && !docked ? `height .34s ${EASE}, opacity .22s ease-out .06s` : `height .26s ${EASE}, opacity .12s`,
             }}
           >
             <span className="inline-flex h-[22px] shrink-0 items-center gap-1.5 whitespace-nowrap px-3.5 text-[12px] leading-none">
@@ -827,8 +864,8 @@ export function OverlayApp() {
             aria-hidden
             className="relative z-[1] self-stretch overflow-hidden"
             style={{
-              height: join && shown.agent_earlier ? 24 : 0,
-              opacity: join && visible && shown.agent_earlier ? 1 : 0,
+              height: join && !docked && shown.agent_earlier ? 24 : 0,
+              opacity: join && !docked && visible && shown.agent_earlier ? 1 : 0,
               transition: `height .32s ${EASE}, opacity .2s`,
             }}
           >
@@ -1200,6 +1237,7 @@ export function OverlayApp() {
             <X size={14} />
           </button>
         </Slot>
+      </div>
       </div>
       </div>
     </div>

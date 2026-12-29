@@ -52,6 +52,9 @@ pub(crate) fn cancel_active_dictation(app: &AppHandle, state: &Arc<SharedState>)
         handle.abort();
     }
     *state.rewrite.lock().unwrap() = None;
+    if state.agent_job.lock().unwrap().take().is_some_and(|j| j.panel_before) {
+        state.agent_panel.store(true, Ordering::SeqCst);
+    }
     state.is_processing.store(false, Ordering::SeqCst);
     state.hotkey_ctrl.set_active(false);
     hide_overlay(app, state);
@@ -504,6 +507,9 @@ pub(crate) async fn process_recorded_audio(
                 p.rewrite = rewrite_info.clone();
                 // Keeps the agent window, so the capsule can morph into the panel.
                 p.agent_target = agent_job.as_ref().map(|j| j.entry.name.clone());
+                if agent_job.as_ref().is_some_and(|j| j.panel_before) {
+                    p.agent = state.agent_view.lock().unwrap().clone();
+                }
                 p.agent_window = state.press_can_flip.load(Ordering::SeqCst);
                 p
             },

@@ -49,8 +49,10 @@ pub trait HotkeyControl: Send + Sync + 'static {
     fn set_style_keys_enabled(&self, enabled: bool);
     /// A recording is in progress (not polishing), so style keys apply.
     fn set_listening(&self, listening: bool);
-    /// An agent is ready, so a right-Shift tap while listening may flip the press to it.
+    /// An agent is ready, so tapping the flip key while listening may flip the press to it.
     fn set_flip_enabled(&self, enabled: bool);
+    /// Sets the virtual-key code used to flip between dictation and the agent while listening.
+    fn set_flip_vk(&self, vk: u32);
 }
 
 pub trait Hotkeys {
@@ -65,8 +67,8 @@ pub trait TextInput {
     /// Types `text` into the foreground app, restoring the user's clipboard after.
     /// Returns a short diagnostic line.
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String>;
-    /// The right Shift key is physically held now.
-    fn right_shift_down() -> bool;
+    /// Whether the physical key `vk` is currently held down.
+    fn is_vk_down(vk: u32) -> bool;
 }
 
 /// Text selected in another app, and where it was read.
@@ -261,8 +263,8 @@ pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
     <Current as TextInput>::paste_text_preserving_clipboard(text)
 }
 
-pub fn right_shift_down() -> bool {
-    <Current as TextInput>::right_shift_down()
+pub fn is_vk_down(vk: u32) -> bool {
+    <Current as TextInput>::is_vk_down(vk)
 }
 
 pub fn read_selection() -> Option<Selection> {

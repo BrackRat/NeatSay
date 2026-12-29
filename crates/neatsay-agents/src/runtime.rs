@@ -147,6 +147,41 @@ impl AgentRuntime {
         self.0.current.lock().unwrap().as_ref().map(|c| c.cwd.clone())
     }
 
+    /// The folder of a live, still-reusable session for `agent_id`, if any.
+    pub fn reusable_cwd(&self, agent_id: &str) -> Option<PathBuf> {
+        let slot = self.0.live.lock().unwrap();
+        let (id, cell) = slot.as_ref()?;
+        if id != agent_id {
+            return None;
+        }
+        let live = cell.get()?.as_ref().ok()?;
+        let session = live.session.try_lock().ok()?;
+        let s = session.as_ref()?;
+        let reusable = match s.ended_ms {
+            None => true,
+            Some(ended) => view::should_reuse(Some(("", &s.cwd, ended)), "", &s.cwd, now_ms()),
+        };
+        reusable.then(|| s.cwd.clone())
+    }
+
+    /// Earlier turns of a live, still-reusable session for `(agent_id, cwd)`, so the
+    /// very first `Starting` frame already shows the conversation above the new turn.
+    fn reusable_turns(&self, agent_id: &str, cwd: &Path) -> Vec<PastTurn> {
+        let slot = self.0.live.lock().unwrap();
+        let Some((id, cell)) = slot.as_ref() else { return Vec::new() };
+        if id != agent_id {
+            return Vec::new();
+        }
+        let Some(Ok(live)) = cell.get() else { return Vec::new() };
+        let Ok(session) = live.session.try_lock() else { return Vec::new() };
+        let Some(s) = session.as_ref() else { return Vec::new() };
+        let reusable = match s.ended_ms {
+            None => s.cwd == cwd,
+            Some(ended) => view::should_reuse(Some(("", &s.cwd, ended)), "", cwd, now_ms()),
+        };
+        if reusable { s.turns.clone() } else { Vec::new() }
+    }
+
     /// The instruction of the turn the next task (to `agent_id` in `cwd`) would follow:
     /// the running task's, or the last turn of a session that would be reused.
     /// `None` when the next task opens a new conversation (or the session is busy being opened).
@@ -226,6 +261,7 @@ impl AgentRuntime {
         let instruction = head.instruction.clone();
         let mut v = view::new_view(&entry.id, &entry.name, &head.instruction);
         v.attention_thumb = head.thumb;
+        v.earlier = self.reusable_turns(&entry.id, &cwd);
         inner.busy.store(true, Ordering::SeqCst);
         inner.cancelled.store(false, Ordering::SeqCst);
         struct Idle<'a>(&'a Inner);
@@ -254,7 +290,12 @@ impl AgentRuntime {
             None => return self.end(&mut v, Ok(StopReason::Cancelled), None, &mut on_view),
             Some(Err(e)) => return self.end(&mut v, Err(describe(&e, entry)), None, &mut on_view),
             Some(Ok((s, earlier))) => {
-                v.earlier = earlier;
+                if v.earlier.len() != earlier.len() {
+                    v.earlier = earlier;
+                    on_view(&v);
+                } else {
+                    v.earlier = earlier;
+                }
                 s
             }
         };
@@ -800,7 +841,17 @@ mod tests {
         assert!(first.earlier.is_empty());
         let unused: Connect = Box::new(|| Box::pin(async { Err("should not reconnect".to_string()) }));
         let head = TurnHead { instruction: "b".into(), thumb: Some("VEhVTUI=".into()) };
-        let second = rt.run_with(&entry(), unused, cwd, vec![], head, answering(&rt, Some("ok"), seen.clone())).await;
+        let first_earlier = Arc::new(Mutex::new(None));
+        let first_earlier_c = first_earlier.clone();
+        let mut inner_cb = answering(&rt, Some("ok"), seen.clone());
+        let second = rt.run_with(&entry(), unused, cwd, vec![], head, move |v| {
+            let mut slot = first_earlier_c.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some((v.phase, v.earlier.len()));
+            }
+            inner_cb(v);
+        }).await;
+        assert_eq!(*first_earlier.lock().unwrap(), Some((AgentPhase::Starting, 1)));
         assert_eq!(second.attention_thumb.as_deref(), Some("VEhVTUI="));
         assert_eq!(second.earlier.len(), 1);
         assert_eq!(second.earlier[0].instruction, "a");
@@ -816,12 +867,15 @@ mod tests {
         let rt = AgentRuntime::new();
         let cwd = PathBuf::from("C:\\w");
         assert_eq!(rt.continuation(&entry().id, &cwd), None);
+        assert_eq!(rt.reusable_cwd(&entry().id), None);
         let (connect, _fake) = fake(Mode::Normal);
         let seen = Arc::new(Mutex::new(Vec::new()));
         rt.run_with(&entry(), connect, cwd.clone(), vec![], "a", answering(&rt, Some("ok"), seen)).await;
         assert_eq!(rt.continuation(&entry().id, &cwd).as_deref(), Some("a"));
+        assert_eq!(rt.reusable_cwd(&entry().id), Some(cwd.clone()));
         assert_eq!(rt.continuation(&entry().id, &PathBuf::from("D:\\x")), None);
         assert_eq!(rt.continuation("someone-else", &cwd), None);
+        assert_eq!(rt.reusable_cwd("someone-else"), None);
     }
 
     #[tokio::test]

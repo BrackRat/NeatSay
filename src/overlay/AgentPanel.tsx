@@ -609,11 +609,17 @@ type Motion = {
 export function AgentPanel({
   view,
   visible,
+  docked = false,
+  dockedElRef,
   takeHandoff,
   onReserve,
 }: {
   view: AgentView;
   visible: boolean;
+  /** Listening/polishing composer is docked beneath the panel: hide footer and outer shadow. */
+  docked?: boolean;
+  /** The docked composer element beneath the panel, observed so outer height never jumps. */
+  dockedElRef?: React.RefObject<HTMLDivElement | null>;
   /** The capsule's last place, once, if the panel is taking over from it. */
   takeHandoff?: () => Handoff | null;
   onReserve?: (r: Reserve | null) => void;
@@ -628,6 +634,7 @@ export function AgentPanel({
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const bubbleRef = React.useRef<HTMLDivElement>(null);
+  const replyRef = React.useRef<HTMLDivElement>(null);
   const ghostRef = React.useRef<HTMLDivElement>(null);
   const stickRef = React.useRef(true);
   const handoffRef = React.useRef<Handoff | null | undefined>(undefined);
@@ -647,16 +654,36 @@ export function AgentPanel({
   });
   const items = React.useMemo(() => groupTimeline(view.entries), [view.entries]);
   const ask = view.permission;
-  const elapsed = useElapsed(`${view.agent_id}\u0000${view.instruction}`, running);
+  const turnKey = `${view.agent_id}\u0000${view.earlier.length}\u0000${view.instruction}`;
+  const elapsed = useElapsed(turnKey, running);
   const onReserveRef = React.useRef(onReserve);
   onReserveRef.current = onReserve;
+  const didMountRef = React.useRef(false);
+  const wasDockedRef = React.useRef(docked);
+  const prevTurnKeyRef = React.useRef(turnKey);
+  const dockedRef = React.useRef(docked);
+  dockedRef.current = docked;
+  const dockedElRefLatest = React.useRef(dockedElRef);
+  dockedElRefLatest.current = dockedElRef;
+  // Last docked composer height we accounted for in `m.h.x`, so toggling or resizing
+  // the docked bar transfers height 1:1 with the panel without any frame-0 jump.
+  const prevDockedHRef = React.useRef(0);
+  // Monotonic outer-card height floor for this open panel session: once the chatbox
+  // grows, follow-up turns never shrink it back down only to grow again.
+  const highWaterRef = React.useRef(0);
+
+  const readDockedH = () => (dockedRef.current ? (dockedElRefLatest.current?.current?.offsetHeight ?? 84) : 0);
 
   /** How tall the panel wants to be, and the parts that size it. */
   const measure = React.useCallback(() => {
-    const chrome = (headRef.current?.offsetHeight ?? 0) + (footRef.current?.offsetHeight ?? 0);
+    const chrome = (headRef.current?.offsetHeight ?? 0) + (dockedRef.current ? 0 : (footRef.current?.offsetHeight ?? 0));
     const content = contentRef.current?.offsetHeight ?? 0;
-    const max = Math.max(160, Math.min(PANEL_MAX, window.innerHeight - PANEL_GAP));
-    return { h: Math.min(chrome + content, max), chrome, content };
+    const maxTotal = Math.max(160, Math.min(PANEL_MAX, window.innerHeight - PANEL_GAP));
+    const dockedH = readDockedH();
+    const naturalTotal = Math.min(chrome + content + dockedH, maxTotal);
+    highWaterRef.current = Math.min(Math.max(highWaterRef.current, naturalTotal), maxTotal);
+    const h = Math.max(chrome, highWaterRef.current - dockedH);
+    return { h, chrome, content, dockedH };
   }, []);
 
   // One frame loop drives the panel: its size, the timeline's scroll, the handoff.
@@ -672,11 +699,14 @@ export function AgentPanel({
       const dt = (now - m.last) / 1000;
       m.last = now;
       const t = measure();
+    prevDockedHRef.current = t.dockedH;
       m.h = stepSpring(m.h, t.h, dt, m.morph ? MORPH : CALM);
       m.w = stepSpring(m.w, PANEL_W, dt, MORPH);
       el.style.height = `${m.h.x}px`;
       el.style.width = `${m.w.x}px`;
-      el.style.borderRadius = `${lerp(12, 16, smoothstep(m.w0, PANEL_W, m.w.x))}px`;
+      el.style.borderRadius = dockedRef.current
+        ? "0px"
+        : `${m.w0 < PANEL_W - 1 ? lerp(12, 16, smoothstep(m.w0, PANEL_W, m.w.x)) : 16}px`;
 
       // Follow the timeline as it grows, unless the user scrolled up to read.
       const sc = scrollRef.current;
@@ -757,6 +787,7 @@ export function AgentPanel({
     const el = panelRef.current;
     if (!el) return;
     const t = measure();
+    prevDockedHRef.current = t.dockedH;
     // Taken once: the effect may run again (React's dev checks) and must see the same start.
     if (handoffRef.current === undefined) handoffRef.current = takeHandoff?.() ?? null;
     const from = handoffRef.current;
@@ -772,6 +803,11 @@ export function AgentPanel({
         const node = from.captionNode;
         node.classList.remove("hidden");
         node.style.transition = "none";
+        node.style.background = "transparent";
+        node.style.boxShadow = "none";
+        node.style.color = "#141517";
+        node.style.opacity = "1";
+        node.style.transform = "none";
         node.style.width = `${from.caption.width}px`;
         node.style.height = `${from.caption.height}px`;
         node.querySelectorAll(".ns-cap-g").forEach((g) => g.classList.add("snap"));
@@ -782,7 +818,7 @@ export function AgentPanel({
       }
       el.style.height = `${m.h.x}px`;
       el.style.width = `${m.w.x}px`;
-      el.style.borderRadius = "12px";
+      el.style.borderRadius = m.w0 < PANEL_W - 1 ? "12px" : "16px";
       requestAnimationFrame(() => setEntered(true));
     } else {
       m.h = { x: t.h, v: 0 };
@@ -800,8 +836,21 @@ export function AgentPanel({
       );
     }
     kick();
-    const ro = new ResizeObserver(kick);
-    for (const r of [headRef, footRef, contentRef]) if (r.current) ro.observe(r.current);
+    const ro = new ResizeObserver(() => {
+      const m = motion.current;
+      const el = panelRef.current;
+      const nextDockedH = readDockedH();
+      const delta = nextDockedH - prevDockedHRef.current;
+      if (delta !== 0 && el && m.h.x > 0) {
+        prevDockedHRef.current = nextDockedH;
+        const t = measure();
+    prevDockedHRef.current = t.dockedH;
+        m.h.x = Math.max(t.chrome, Math.min(t.h, m.h.x - delta));
+        el.style.height = `${m.h.x}px`;
+      }
+      kick();
+    });
+    for (const r of [headRef, footRef, contentRef, dockedElRefLatest.current]) if (r?.current) ro.observe(r.current);
     const onResize = () => kick();
     window.addEventListener("resize", onResize);
     return () => {
@@ -814,7 +863,68 @@ export function AgentPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  React.useLayoutEffect(kick, [view, kick]);
+  React.useLayoutEffect(() => {
+    // A new turn always glides smoothly to the bottom, and the real sent message
+    // bubble + agent reply enter with physical staggered choreography (no fake clone).
+    stickRef.current = true;
+    motion.current.syncScroll = true;
+    if (didMountRef.current) {
+      bubbleRef.current?.parentElement?.animate(
+        [
+          { opacity: 0, transform: "translateY(16px) scale(0.96)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" },
+      );
+      replyRef.current?.animate(
+        [
+          { opacity: 0, transform: "translateY(10px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 260, delay: 90, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" },
+      );
+    }
+    didMountRef.current = true;
+    kick();
+  }, [turnKey, kick]);
+
+  React.useLayoutEffect(() => {
+    // Transfer height 1:1 between the panel and the docked composer before paint so the
+    // outer card's top edge never jumps up or drops down when docked toggles.
+    const m = motion.current;
+    const el = panelRef.current;
+    const nextDockedH = readDockedH();
+    const delta = nextDockedH - prevDockedHRef.current;
+    const turnChanged = prevTurnKeyRef.current !== turnKey;
+    prevTurnKeyRef.current = turnKey;
+    if (delta !== 0 && el && m.h.x > 0) {
+      prevDockedHRef.current = nextDockedH;
+      const t = measure();
+      m.h.x = Math.max(t.chrome, m.h.x - delta);
+      m.h.v = 0;
+      el.style.height = `${m.h.x}px`;
+      const sc = scrollRef.current;
+      // Same turn (opening/closing composer): pin scroll to bottom so lines don't shift.
+      // New turn: let the CALM spring glide scrollTop smoothly down to reveal the new turn.
+      if (sc && stickRef.current && !turnChanged) {
+        const bottom = Math.max(0, t.content - (t.h - t.chrome));
+        sc.scrollTop = bottom;
+        m.s = { x: bottom, v: 0 };
+        m.written = sc.scrollTop;
+      }
+    }
+    if (wasDockedRef.current && !docked && footRef.current) {
+      footRef.current.animate(
+        [
+          { opacity: 0, transform: "translateY(4px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 200, easing: "cubic-bezier(.16,1,.3,1)" },
+      );
+    }
+    wasDockedRef.current = docked;
+    kick();
+  }, [view, docked, turnKey, measure, kick]);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -853,7 +963,8 @@ export function AgentPanel({
         style={{
           background: BG,
           color: INK,
-          boxShadow: "var(--ap-shadow)",
+          boxShadow: docked ? "none" : "var(--ap-shadow)",
+          borderRadius: docked ? 0 : undefined,
           opacity: visible ? 1 : 0,
           transform: visible ? "translateY(0) scale(1)" : "translateY(10px) scale(.97)",
           transformOrigin: "50% 100%",
@@ -910,7 +1021,7 @@ export function AgentPanel({
                   更早的 {view.dropped} 步已省略
                 </div>
               ) : null}
-              <div className="-mx-1 space-y-2 pt-2 pb-3">
+              <div ref={replyRef} className="-mx-1 space-y-2 pt-2 pb-3">
                 {items.map((it, idx) => {
                   const isLast = idx === items.length - 1;
                   switch (it.kind) {
@@ -955,7 +1066,7 @@ export function AgentPanel({
             </div>
           </div>
 
-          <div ref={footRef} className="shrink-0">
+          <div ref={footRef} className={docked ? "hidden" : "shrink-0"}>
             {ask ? (
               <div key="ask" className="ns-rise px-3 pt-1 pb-3" style={{ borderTop: `1px solid ${LINE}` }}>
                 <pre

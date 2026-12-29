@@ -118,6 +118,9 @@ pub(crate) fn listening_payload(state: &SharedState) -> OverlayPayload {
         payload.agent_target = Some(job.entry.name.clone());
         payload.agent_earlier = state.agent.continuation(&job.entry.id, &job.cwd);
         payload.agent_continuing = job.interject || payload.agent_earlier.is_some();
+        if job.panel_before {
+            payload.agent = state.agent_view.lock().unwrap().clone();
+        }
     }
     if state.rehearsal_press.lock().unwrap().is_some_and(|r| r.to_agent) {
         payload.agent_target = Some(crate::dictation::rehearsal::agent_name(state));

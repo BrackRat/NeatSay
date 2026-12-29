@@ -338,23 +338,28 @@ export function App() {
       pendingModifierChord = false;
       clearGraceTimer();
     };
-    // Right Shift tapped alone while recording flips dictation and agent. The global
+    // Flip key tapped alone while recording flips dictation and agent. The global
     // hook does this in other apps; it can't see keys while this window is in front.
-    // WebView2 often reports Shift without a side (code "", location 0: the IME re-sends
-    // it), so any Shift arms here and the backend checks the right key is really down.
-    const RIGHT_SHIFT = 0xa1;
-    const flipKeyIsHotkey = keyBelongsToHotkey(bindingKeys, RIGHT_SHIFT);
+    // WebView2 often reports modifiers without a side (code "", location 0: the IME
+    // re-sends it), so matching modifier key arms here and the backend checks the
+    // physical key state via `is_vk_down`.
+    const flipVk = state.config.flip_hotkey?.vk_code ?? 0xa1;
+    const flipKeyIsHotkey = flipVk === 0 || keyBelongsToHotkey(bindingKeys, flipVk);
+    const matchesFlipKey = (e: KeyboardEvent) => {
+      if (flipKeyIsHotkey) return false;
+      if (flipVk === 0xa1) return e.key === "Shift" && e.code !== "ShiftLeft" && e.location !== 1;
+      if (flipVk === 0xa0) return e.key === "Shift" && e.code !== "ShiftRight" && e.location !== 2;
+      if (flipVk === 0xa3) return e.key === "Control" && e.code !== "ControlLeft" && e.location !== 1;
+      if (flipVk === 0xa2) return e.key === "Control" && e.code !== "ControlRight" && e.location !== 2;
+      if (flipVk === 0xa5) return e.key === "Alt" && e.code !== "AltLeft" && e.location !== 1;
+      if (flipVk === 0xa4) return e.key === "Alt" && e.code !== "AltRight" && e.location !== 2;
+      return keymap().codeToVkAndLabel(e.code, e.key, e.keyCode, e.location)?.vk === flipVk;
+    };
     let flipArmed = false;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      if (
-        e.key === "Shift" &&
-        !flipKeyIsHotkey &&
-        isRecordingRef.current &&
-        e.code !== "ShiftLeft" &&
-        e.location !== 1
-      ) {
+      if (isRecordingRef.current && matchesFlipKey(e)) {
         if (!e.repeat) {
           cancelPending();
           flipArmed = true;
@@ -464,7 +469,7 @@ export function App() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Shift" && flipArmed) {
+      if (flipArmed && matchesFlipKey(e)) {
         flipArmed = false;
         e.preventDefault();
         if (isRecordingRef.current) void triggerWebviewHotkey("flip");
@@ -513,7 +518,12 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [Boolean(state), state?.config.hotkey, state?.config.trigger_mode]);
+  }, [
+    Boolean(state),
+    state?.config.hotkey,
+    state?.config.flip_hotkey?.vk_code,
+    state?.config.trigger_mode,
+  ]);
 
   const handleSaveConfig = async (
     next: AppConfig

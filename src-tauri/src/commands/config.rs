@@ -107,6 +107,9 @@ pub fn save_config(
     state
         .hotkey_ctrl
         .set_style_keys_enabled(config.style_hotkeys_enabled && !config.skip_polish);
+    state
+        .hotkey_ctrl
+        .set_flip_vk(config.flip_hotkey.vk_code);
     crate::overlay::sync_overlay_capture(&app, config.hide_overlay_from_capture);
     let next_retention = config.history_retention_days;
     *state.config.lock().unwrap() = config;

@@ -23,10 +23,10 @@ pub enum PressRoute {
     Dictate,
 }
 
-pub fn route_press(has_selection: bool, scene: FocusKind, agent_ready: bool) -> PressRoute {
+pub fn route_press(has_selection: bool, scene: FocusKind, agent_ready: bool, panel_open: bool) -> PressRoute {
     if has_selection {
         PressRoute::Rewrite
-    } else if scene == FocusKind::NotEditable && agent_ready {
+    } else if agent_ready && (scene == FocusKind::NotEditable || (panel_open && scene == FocusKind::Unknown)) {
         // Also while the agent works: then it is an interjection (`AgentJob::interject`).
         PressRoute::Agent
     } else {
@@ -176,7 +176,8 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene
     *state.agent_job.lock().unwrap() = None;
     let Some((entry, launch)) = ready_agent(state) else { return };
     let Some(scene) = scene else { return };
-    if route_press(false, scene.kind, true) != PressRoute::Agent {
+    let panel_open = state.agent_panel.load(Ordering::SeqCst);
+    if route_press(false, scene.kind, true, panel_open) != PressRoute::Agent {
         return;
     }
     let job = make_job(app, state, entry, launch, scene);
@@ -187,11 +188,16 @@ pub(crate) fn route_agent_press(app: &AppHandle, state: &Arc<SharedState>, scene
 fn make_job(app: &AppHandle, state: &Arc<SharedState>, entry: AgentEntry, launch: Launchable, scene: SceneInfo) -> AgentJob {
     // While the agent works the words go to its session, wherever the press was.
     let interject = state.agent.is_busy();
+    // A new task replaces the last one's panel; the capsule takes over while listening.
+    let panel_before = state.agent_panel.swap(false, Ordering::SeqCst);
     let cwd = match state.agent.current_cwd().filter(|_| interject) {
         Some(cwd) => cwd,
         None => {
-            let home = app.path().home_dir().unwrap_or_else(|_| PathBuf::from("C:\\"));
-            view::task_cwd(&scene, &home)
+            let fallback = panel_before
+                .then(|| state.agent.reusable_cwd(&entry.id))
+                .flatten()
+                .unwrap_or_else(|| app.path().home_dir().unwrap_or_else(|_| PathBuf::from("C:\\")));
+            view::task_cwd(&scene, &fallback)
         }
     };
     crate::hotkey::log_hotkey(
@@ -205,8 +211,6 @@ fn make_job(app: &AppHandle, state: &Arc<SharedState>, entry: AgentEntry, launch
             agent.prewarm(&entry, launch, cwd).await;
         });
     }
-    // A new task replaces the last one's panel; the capsule takes over while listening.
-    let panel_before = state.agent_panel.swap(false, Ordering::SeqCst);
     let attention = Some(start_capture(state));
     AgentJob { entry, launch, scene, cwd, interject, attention, panel_before }
 }
@@ -528,16 +532,20 @@ mod tests {
     #[test]
     fn route_press_table() {
         use FocusKind::*;
-        // A selection is always a rewrite.
-        assert_eq!(route_press(true, NotEditable, true), PressRoute::Rewrite);
+        // A selection is always a rewrite, even with the agent panel open.
+        assert_eq!(route_press(true, NotEditable, true, false), PressRoute::Rewrite);
+        assert_eq!(route_press(true, Unknown, true, true), PressRoute::Rewrite);
         // Outside a text field with a ready agent (also while it works: an interjection).
-        assert_eq!(route_press(false, NotEditable, true), PressRoute::Agent);
-        // In a text field dictation works even while the agent is busy.
-        assert_eq!(route_press(false, Editable, true), PressRoute::Dictate);
-        // Not sure where we are: dictate.
-        assert_eq!(route_press(false, Unknown, true), PressRoute::Dictate);
+        assert_eq!(route_press(false, NotEditable, true, false), PressRoute::Agent);
+        // In a text field dictation works even while the agent panel is open.
+        assert_eq!(route_press(false, Editable, true, false), PressRoute::Dictate);
+        assert_eq!(route_press(false, Editable, true, true), PressRoute::Dictate);
+        // Not sure where we are: dictate when no panel is open, follow up with the agent when it is.
+        assert_eq!(route_press(false, Unknown, true, false), PressRoute::Dictate);
+        assert_eq!(route_press(false, Unknown, true, true), PressRoute::Agent);
         // Agent mode off or not ready: dictate everywhere.
-        assert_eq!(route_press(false, NotEditable, false), PressRoute::Dictate);
+        assert_eq!(route_press(false, NotEditable, false, false), PressRoute::Dictate);
+        assert_eq!(route_press(false, Unknown, false, true), PressRoute::Dictate);
     }
 
     #[test]

@@ -58,6 +58,7 @@ export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 
 /** 0 below `a`, 1 above `b`, smooth in between. */
 export function smoothstep(a: number, b: number, x: number): number {
+  if (a === b) return x >= b ? 1 : 0;
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 }

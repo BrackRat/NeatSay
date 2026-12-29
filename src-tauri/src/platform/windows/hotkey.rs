@@ -57,10 +57,12 @@ struct HookRuntime {
     style_keys_enabled: AtomicBool,
     /// A recording is in progress (not polishing), so style keys apply.
     listening: AtomicBool,
-    /// Right Shift went down while listening and no other key has since.
+    /// Flip key went down while listening and no other key has since.
     flip_armed: AtomicBool,
-    /// An agent is ready: without one, right Shift is left alone.
+    /// An agent is ready: without one, the flip key is left alone.
     flip_enabled: AtomicBool,
+    /// Virtual-key code that flips dictation and agent while listening (default: Right Shift).
+    flip_vk: AtomicU32,
     tx: mpsc::Sender<HotkeyEvent>,
 }
 
@@ -122,6 +124,11 @@ impl HotkeyControl for HotkeyController {
         self.runtime.flip_enabled.store(enabled, Ordering::SeqCst);
     }
 
+    fn set_flip_vk(&self, vk: u32) {
+        self.runtime.flip_vk.store(vk, Ordering::SeqCst);
+        self.runtime.flip_armed.store(false, Ordering::SeqCst);
+    }
+
 }
 
 impl HotkeyController {
@@ -161,6 +168,7 @@ pub fn start_hotkey_listener(
         listening: AtomicBool::new(false),
         flip_armed: AtomicBool::new(false),
         flip_enabled: AtomicBool::new(false),
+        flip_vk: AtomicU32::new(VK_RSHIFT),
         tx,
     });
     let _ = HOOK_RUNTIME.set(runtime.clone());
@@ -475,7 +483,9 @@ where
         // it. Any other key in between, except the held hotkey's auto-repeat, cancels it.
         // A key the system saw go down (held from before listening) reads as down during
         // its repeats; it's left alone. Our own swallowed press never reads as down.
-        if vk == VK_RSHIFT
+        let flip_vk = rt.flip_vk.load(Ordering::Relaxed);
+        if flip_vk != 0
+            && vk == flip_vk
             && rt.listening.load(Ordering::Relaxed)
             && rt.flip_enabled.load(Ordering::Relaxed)
             && !key_belongs_to_chord(&keys, vk)
@@ -483,16 +493,19 @@ where
         {
             cancel_pending(rt, &mut outcome);
             let repeat = rt.swallowed_keys.is_down(vk)
+                && (vk as usize) < 256
                 && is_within_repeat_window(rt.swallowed_down_ms[vk as usize].load(Ordering::Relaxed), time_ms);
             if !repeat {
                 rt.flip_armed.store(true, Ordering::Relaxed);
             }
-            rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+            if (vk as usize) < 256 {
+                rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+            }
             rt.swallowed_keys.set(vk);
             outcome.swallow = true;
             return outcome;
         }
-        if vk != VK_RSHIFT && !key_belongs_to_chord(&keys, vk) {
+        if vk != flip_vk && !key_belongs_to_chord(&keys, vk) {
             rt.flip_armed.store(false, Ordering::Relaxed);
         }
 
@@ -621,7 +634,8 @@ where
     }
 
     if is_up {
-        if vk == VK_RSHIFT && rt.flip_armed.swap(false, Ordering::Relaxed) {
+        let flip_vk = rt.flip_vk.load(Ordering::Relaxed);
+        if flip_vk != 0 && vk == flip_vk && rt.flip_armed.swap(false, Ordering::Relaxed) {
             let _ = rt.tx.send(HotkeyEvent::FlipMode);
         }
         rt.pressed_keys.clear(vk);
@@ -753,6 +767,7 @@ mod tests {
             listening: AtomicBool::new(false),
             flip_armed: AtomicBool::new(false),
             flip_enabled: AtomicBool::new(false),
+            flip_vk: AtomicU32::new(VK_RSHIFT),
             tx,
         });
         (HotkeyController { runtime }, rx)
@@ -1000,6 +1015,23 @@ mod tests {
         handle_key_event(rt, 0xA1, true, false, 1000, |_| false);
         handle_key_event(rt, 0xA1, false, true, 1080, |_| false);
         assert_eq!(flips(&rx), 0);
+    }
+
+    #[test]
+    fn custom_flip_vk_flips_and_releases_right_shift() {
+        let (ctrl, rx) = test_runtime(vec![0xA5], TriggerMode::Hold);
+        ctrl.set_listening(true);
+        ctrl.set_flip_enabled(true);
+        ctrl.set_flip_vk(0x09); // Tab
+        let rt = &ctrl.runtime;
+        // Right Shift is no longer swallowed or flipping.
+        assert!(!handle_key_event(rt, 0xA1, true, false, 1000, |_| false).swallow);
+        assert!(!handle_key_event(rt, 0xA1, false, true, 1080, |_| false).swallow);
+        assert_eq!(flips(&rx), 0);
+        // Tab flips instead.
+        assert!(handle_key_event(rt, 0x09, true, false, 1100, |_| false).swallow);
+        assert!(handle_key_event(rt, 0x09, false, true, 1180, |_| false).swallow);
+        assert_eq!(flips(&rx), 1);
     }
 
     #[test]

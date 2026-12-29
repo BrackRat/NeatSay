@@ -49,6 +49,11 @@ export interface DailyStat {
   hours?: number[];
 }
 
+export interface FlipHotkey {
+  vk_code: number;
+  label: string;
+}
+
 export interface HotkeyBinding {
   keys: number[];
   vk_code: number;
@@ -96,6 +101,7 @@ export interface AppConfig {
   credentials: Partial<Record<ProviderId, ProviderCredential>>;
   skip_polish: boolean;
   hotkey: HotkeyBinding;
+  flip_hotkey: FlipHotkey;
   trigger_mode: TriggerMode;
   live_preview_mode: LivePreviewMode;
   polish_style: PolishStyle;
