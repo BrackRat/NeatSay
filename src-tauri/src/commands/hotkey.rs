@@ -34,8 +34,9 @@ pub async fn trigger_webview_hotkey(
         // right Shift, so its press arms here from the key's physical state and its
         // release flips only if it armed.
         "flip-arm" => {
+            let flip_vk = state.config.lock().unwrap().flip_hotkey.vk_code;
             let armed = crate::state::window_flip_arms(
-                crate::platform::right_shift_down(),
+                crate::platform::is_vk_down(flip_vk),
                 state.is_recording.load(std::sync::atomic::Ordering::SeqCst),
             );
             state.window_flip_armed.store(armed, std::sync::atomic::Ordering::SeqCst);

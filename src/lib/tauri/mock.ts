@@ -43,6 +43,10 @@ const DEFAULT_MOCK_STATE: BootstrapState = {
       shift: false,
       label: "右 Alt",
     },
+    flip_hotkey: {
+      vk_code: 0xa1,
+      label: "右 Shift",
+    },
     trigger_mode: "toggle",
     live_preview_mode: "asr",
     polish_style: "natural",

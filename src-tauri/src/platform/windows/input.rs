@@ -336,6 +336,6 @@ mod tests {
     }
 }
 
-pub fn right_shift_down() -> bool {
-    async_key_down(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RSHIFT)
+pub fn is_vk_down(vk: u32) -> bool {
+    async_key_down(vk as u16)
 }

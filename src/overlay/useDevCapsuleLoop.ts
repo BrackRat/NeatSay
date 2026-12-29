@@ -84,6 +84,10 @@ const TASK: [number, string, number][] = [
   [500, "把这里的", 0], [900, "把这里的 PNG 图片", 0], [1400, "把这里的 PNG 图片都转成", 0],
   [1900, "把这里的 PNG 图片都转成 JPG 格式", 0], [2400, TASK_TEXT, 99],
 ];
+const FOLLOWUP_TASK: [number, string, number][] = [
+  [400, "这张", 0], [800, "这张图片", 0], [1250, "这张图片也一起", 0],
+  [1750, "这张图片也一起转一下", 99],
+];
 
 function buildScenarios(rewriteMode: string | null): DevScenario[] {
   const base = { level: 0, duration_ms: 0, preview: null, raw_text: null, error: null };
@@ -217,9 +221,9 @@ function buildScenarios(rewriteMode: string | null): DevScenario[] {
         agentAt("删除中", { entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("in_progress")], plan: plan(3) }, 900),
         agentAt("流式回复", { entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), { type: "text", text: summary.slice(0, Math.floor(summary.length / 3)) }], plan: plan(4) }, 450),
         agentAt("已完成", { phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }, 4200),
-        { label: "续聊聆听", payload: { ...toAgent, state: "listening", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式" }, durationMs: 2600 },
-        { label: "续聊转录", settledCaption: again, payload: { ...toAgent, state: "polishing", live_stage: "asr", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式" }, durationMs: 700 },
-        { label: "续聊润色", settledCaption: again, payload: { ...toAgent, state: "polishing", live_stage: "llm", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式" }, durationMs: 900 },
+        { label: "续聊聆听", payload: { ...toAgent, state: "listening", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式", agent: view({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }) }, durationMs: 2600 },
+        { label: "续聊转录", settledCaption: again, payload: { ...toAgent, state: "polishing", live_stage: "asr", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式", agent: view({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }) }, durationMs: 700 },
+        { label: "续聊润色", settledCaption: again, payload: { ...toAgent, state: "polishing", live_stage: "llm", agent_continuing: true, agent_earlier: "把这里的 PNG 图片都转成 JPG 格式", agent: view({ phase: "done", entries: [thought, intro, ls("completed"), read, mid, edit, ffmpeg("completed"), rm("completed"), done], plan: plan(4), text: summary }) }, durationMs: 900 },
         agentAt("续聊回复", { instruction: again, attention_thumb: devThumb(), earlier: [firstTurn], phase: "working", entries: [againReply], text: againReply.text }, 1400),
         agentAt("续聊完成", { instruction: again, attention_thumb: devThumb(), earlier: [firstTurn], phase: "done", entries: [againReply, againDone], text: againDone.text }, 3600),
         { label: "拒绝翻转", payload: { ...asDictation, state: "listening", flip_refused: 1 }, durationMs: 1600 },
@@ -310,7 +314,7 @@ export function useDevCapsuleLoop(
       // Jumping directly to transcribing/polishing: show the full transcript right away.
       liveTimers.push(window.setTimeout(() => applyLiveRef.current?.(step.settledCaption!, 99), 0));
     } else if (p.caption && fresh && applyLiveRef.current) {
-      const live = scenario.id === "agent" ? TASK : scenario.id === "rewrite" ? INSTRUCTION : STREAM;
+      const live = scenario.id === "agent" ? (p.agent_continuing ? FOLLOWUP_TASK : TASK) : scenario.id === "rewrite" ? INSTRUCTION : STREAM;
       for (const [at, text, definite] of live) {
         liveTimers.push(window.setTimeout(() => applyLiveRef.current?.(text, definite), at));
       }

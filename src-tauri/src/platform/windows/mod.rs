@@ -47,8 +47,8 @@ impl TextInput for super::Windows {
     fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
         input::paste_text_preserving_clipboard(text)
     }
-    fn right_shift_down() -> bool {
-        input::right_shift_down()
+    fn is_vk_down(vk: u32) -> bool {
+        input::is_vk_down(vk)
     }
 }
 

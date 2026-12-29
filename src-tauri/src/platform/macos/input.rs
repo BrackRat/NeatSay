@@ -233,6 +233,10 @@ pub fn paste_text_preserving_clipboard(text: &str) -> Result<String, String> {
     Ok(format!("paste macOS Cmd+V flags_before={flags_before:#x}"))
 }
 
-pub fn right_shift_down() -> bool {
-    unsafe { CGEventSourceKeyState(CG_EVENT_SOURCE_STATE_HID_SYSTEM, KVK_RIGHT_SHIFT) }
+pub fn is_vk_down(vk: u32) -> bool {
+    if vk == super::keymap::VK_SHIFT_R {
+        unsafe { CGEventSourceKeyState(CG_EVENT_SOURCE_STATE_HID_SYSTEM, KVK_RIGHT_SHIFT) }
+    } else {
+        true
+    }
 }

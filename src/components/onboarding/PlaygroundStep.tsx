@@ -415,7 +415,7 @@ export function PlaygroundStep({
               steps: [
                 press,
                 <>
-                  {hold ? "不松手，" : ""}轻点<Key live={recording && flipped}>右 Shift</Key>
+                  {hold ? "不松手，" : ""}轻点<Key live={recording && flipped}>{config.flip_hotkey?.label || "右 Shift"}</Key>
                 </>,
                 say(SAY.agent),
                 end,

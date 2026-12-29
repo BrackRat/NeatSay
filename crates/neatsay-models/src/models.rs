@@ -141,6 +141,21 @@ pub enum ThemeMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlipHotkey {
+    pub vk_code: u32,
+    pub label: String,
+}
+
+impl Default for FlipHotkey {
+    fn default() -> Self {
+        Self {
+            vk_code: 0xA1,
+            label: "右 Shift".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HotkeyBinding {
     #[serde(default)]
     pub keys: Vec<u32>,
@@ -249,6 +264,9 @@ pub struct AppConfig {
     pub skip_polish: bool,
     #[serde(default)]
     pub hotkey: HotkeyBinding,
+    /// Single key tapped while listening to flip between dictation and the agent.
+    #[serde(default)]
+    pub flip_hotkey: FlipHotkey,
     pub trigger_mode: TriggerMode,
     #[serde(default)]
     pub live_preview_mode: LivePreviewMode,
@@ -346,6 +364,7 @@ impl Default for AppConfig {
             credentials: HashMap::new(),
             skip_polish: false,
             hotkey: HotkeyBinding::default(),
+            flip_hotkey: FlipHotkey::default(),
             trigger_mode: TriggerMode::Toggle,
             live_preview_mode: LivePreviewMode::Asr,
             polish_style: PolishStyle::Natural,

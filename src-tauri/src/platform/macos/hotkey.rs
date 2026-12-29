@@ -136,6 +136,7 @@ struct HookRuntime {
     listening: AtomicBool,
     flip_armed: AtomicBool,
     flip_enabled: AtomicBool,
+    flip_vk: AtomicU32,
     started_at: Instant,
     tap_port: Mutex<usize>,
     tx: mpsc::Sender<HotkeyEvent>,
@@ -192,6 +193,11 @@ impl HotkeyControl for MacHotkeyController {
 
     fn set_flip_enabled(&self, enabled: bool) {
         self.runtime.flip_enabled.store(enabled, Ordering::SeqCst);
+    }
+
+    fn set_flip_vk(&self, vk: u32) {
+        self.runtime.flip_vk.store(vk, Ordering::SeqCst);
+        self.runtime.flip_armed.store(false, Ordering::SeqCst);
     }
 }
 
@@ -305,8 +311,10 @@ where
             return true;
         }
 
-        // Right Shift tap while listening flips dictation <-> agent.
-        if vk == VK_SHIFT_R
+        // Configured flip key tap while listening flips dictation <-> agent.
+        let flip_vk = rt.flip_vk.load(Ordering::Relaxed);
+        if flip_vk != 0
+            && vk == flip_vk
             && rt.listening.load(Ordering::Relaxed)
             && rt.flip_enabled.load(Ordering::Relaxed)
             && !key_belongs_to_chord(&keys, vk)
@@ -316,11 +324,13 @@ where
             if !is_repeat {
                 rt.flip_armed.store(true, Ordering::Relaxed);
             }
-            rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+            if (vk as usize) < 256 {
+                rt.swallowed_down_ms[vk as usize].store(time_ms, Ordering::Relaxed);
+            }
             rt.swallowed_keys.set(vk);
             return true;
         }
-        if vk != VK_SHIFT_R && !key_belongs_to_chord(&keys, vk) {
+        if vk != flip_vk && !key_belongs_to_chord(&keys, vk) {
             rt.flip_armed.store(false, Ordering::Relaxed);
         }
 
@@ -416,7 +426,8 @@ where
     }
 
     if is_up {
-        if vk == VK_SHIFT_R && rt.flip_armed.swap(false, Ordering::Relaxed) {
+        let flip_vk = rt.flip_vk.load(Ordering::Relaxed);
+        if flip_vk != 0 && vk == flip_vk && rt.flip_armed.swap(false, Ordering::Relaxed) {
             let _ = rt.tx.send(HotkeyEvent::FlipMode);
         }
 
@@ -550,6 +561,7 @@ pub fn start_hotkey_listener(
         listening: AtomicBool::new(false),
         flip_armed: AtomicBool::new(false),
         flip_enabled: AtomicBool::new(false),
+        flip_vk: AtomicU32::new(VK_SHIFT_R),
         started_at: Instant::now(),
         tap_port: Mutex::new(0),
         tx,
@@ -650,6 +662,7 @@ mod tests {
             listening: AtomicBool::new(false),
             flip_armed: AtomicBool::new(false),
             flip_enabled: AtomicBool::new(true),
+            flip_vk: AtomicU32::new(VK_SHIFT_R),
             started_at: Instant::now(),
             tap_port: Mutex::new(0),
             tx,
