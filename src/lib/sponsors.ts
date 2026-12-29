@@ -181,11 +181,14 @@ export function loadCachedSponsors(origin = resolveSponsorsOrigin()): SponsorsDa
   }
 }
 
-export async function fetchSponsorsData(origin = resolveSponsorsOrigin()): Promise<SponsorsData | null> {
+const FETCH_TIMEOUT_MS = 15_000;
+const RETRY_DELAY_MS = 600;
+
+async function fetchSponsorsOnce(origin: string): Promise<SponsorsData | null> {
   try {
     const res = await fetch(`${origin}/sponsors.json`, {
       cache: "no-cache",
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const json: unknown = await res.json();
@@ -201,4 +204,11 @@ export async function fetchSponsorsData(origin = resolveSponsorsOrigin()): Promi
   } catch {
     return null;
   }
+}
+
+export async function fetchSponsorsData(origin = resolveSponsorsOrigin()): Promise<SponsorsData | null> {
+  const first = await fetchSponsorsOnce(origin);
+  if (first) return first;
+  await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+  return fetchSponsorsOnce(origin);
 }

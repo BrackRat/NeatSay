@@ -912,6 +912,7 @@ export function App() {
                 {mountedTabs.has("about") && updateStatus ? (
                   <div className={tab === "about" ? "ns-tab-active" : "hidden"} aria-hidden={tab !== "about"}>
                     <AboutView
+                      active={tab === "about"}
                       config={state.config}
                       status={updateStatus}
                       releases={releases}

@@ -53,6 +53,7 @@ const ABOUT_LINKS: { label: string; display: string; href: string; icon: Icon }[
 ];
 
 interface AboutViewProps {
+  active?: boolean;
   config: AppConfig;
   status: UpdateStatus;
   releases: Release[];
@@ -104,21 +105,52 @@ function useDownloadSpeed(status: UpdateStatus): number | null {
   return speed;
 }
 
-export function AboutView({ config, status: liveStatus, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
+export function AboutView({ active = true, config, status: liveStatus, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
   const [busy, setBusy] = React.useState(false);
   const [changelogOpen, setChangelogOpen] = React.useState(false);
   const [sponsorOpen, setSponsorOpen] = React.useState(false);
   const [sponsorsData, setSponsorsData] = React.useState<SponsorsData | null>(() => loadCachedSponsors());
+  const [sponsorsLoading, setSponsorsLoading] = React.useState(() => sponsorsData === null);
+  const sponsorsInFlight = React.useRef(false);
+  const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
-    let active = true;
-    void fetchSponsorsData().then((data) => {
-      if (active && data) setSponsorsData(data);
-    });
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
+
+  const reloadSponsors = React.useCallback(async () => {
+    if (sponsorsInFlight.current) return;
+    sponsorsInFlight.current = true;
+    setSponsorsLoading(true);
+    try {
+      const data = await fetchSponsorsData();
+      if (mountedRef.current && data) setSponsorsData(data);
+    } finally {
+      sponsorsInFlight.current = false;
+      if (mountedRef.current) setSponsorsLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void reloadSponsors();
+  }, [reloadSponsors]);
+
+  // Retry automatically when returning to About, opening the sponsor dialog, or regaining network.
+  React.useEffect(() => {
+    if (!sponsorsData && (active || sponsorOpen)) {
+      void reloadSponsors();
+    }
+  }, [active, sponsorOpen, sponsorsData, reloadSponsors]);
+
+  React.useEffect(() => {
+    if (sponsorsData) return;
+    const onOnline = () => void reloadSponsors();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [sponsorsData, reloadSponsors]);
   const status = useShownStatus(liveStatus);
   const action = primaryAction(status);
   const downloading = status.phase === "downloading";
@@ -273,6 +305,31 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
         </Card>
       </section>
 
+      {sponsorsLoading && !sponsorsData ? (
+        <section className="space-y-2" aria-busy="true" aria-label="正在加载致谢名单">
+          <h2 className="px-1 text-xs font-medium text-ink-3">致谢赞助者</h2>
+          <Card className="divide-y divide-border/70 px-4">
+            <div className="flex items-start gap-3 py-3">
+              <div className="mt-0.5 h-8 w-8 shrink-0 animate-pulse rounded-full bg-mod-2" />
+              <div className="min-w-0 flex-1 space-y-2 py-0.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-3.5 w-24 animate-pulse rounded bg-mod-2" />
+                  <div className="h-3 w-16 animate-pulse rounded bg-mod-2" />
+                </div>
+                <div className="h-3 w-3/4 animate-pulse rounded bg-mod-2/80" />
+              </div>
+            </div>
+            <div className="flex items-center gap-3 py-3">
+              <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-mod-2" />
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                <div className="h-3.5 w-20 animate-pulse rounded bg-mod-2" />
+                <div className="h-3 w-16 animate-pulse rounded bg-mod-2" />
+              </div>
+            </div>
+          </Card>
+        </section>
+      ) : null}
+
       {sponsorsData && sponsorsData.sponsors.length > 0 ? (
         <section className="space-y-2">
           <div className="flex items-center justify-between px-1">
@@ -322,6 +379,8 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
       <SponsorDialog
         open={sponsorOpen}
         data={sponsorsData}
+        loading={sponsorsLoading}
+        onRetry={() => void reloadSponsors()}
         onClose={() => setSponsorOpen(false)}
       />
     </div>
@@ -409,10 +468,14 @@ function ContributorAvatar({ contributor }: { contributor: ContributorEntry }) {
 function SponsorDialog({
   open,
   data,
+  loading,
+  onRetry,
   onClose,
 }: {
   open: boolean;
   data: SponsorsData | null;
+  loading: boolean;
+  onRetry: () => void;
   onClose: () => void;
 }) {
   const dialogRef = React.useRef<HTMLDialogElement>(null);
@@ -535,16 +598,37 @@ function SponsorDialog({
           </div>
         ) : null}
 
-        {!activeQr && linkMethods.length === 0 ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void openUrl(SPONSORS_FALLBACK_URL)}
-            className="w-full gap-1.5"
-          >
-            前往官网赞赏
-            <ArrowUpRight size={13} />
-          </Button>
+        {loading && !data ? (
+          <div className="space-y-3" aria-busy="true" aria-label="正在加载赞赏方式">
+            <div className="aspect-square w-full animate-pulse rounded-xl border border-line bg-mod-2/70" />
+            <div className="space-y-1.5">
+              <div className="h-3 w-5/6 animate-pulse rounded bg-mod-2/80" />
+              <div className="h-3 w-2/3 animate-pulse rounded bg-mod-2/60" />
+            </div>
+          </div>
+        ) : null}
+
+        {!loading && !activeQr && linkMethods.length === 0 ? (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRetry}
+              className="gap-1.5"
+            >
+              <ArrowsClockwise size={13} />
+              重试
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void openUrl(SPONSORS_FALLBACK_URL)}
+              className="flex-1 gap-1.5"
+            >
+              前往官网赞赏
+              <ArrowUpRight size={13} />
+            </Button>
+          </div>
         ) : null}
 
         {data?.noteHint ? (
