@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowUpRight,
   ArrowsClockwise,
@@ -160,6 +161,20 @@ export function AboutView({ active = true, config, status: liveStatus, releases,
   const lastProgress = React.useRef(0);
   if (downloading) lastProgress.current = status.progress ?? 0;
 
+  React.useEffect(() => {
+    if (!sponsorsData) return;
+    for (const m of sponsorsData.methods) {
+      if (m.type === "qr") {
+        const pre = new Image();
+        pre.src = m.image;
+      }
+    }
+  }, [sponsorsData]);
+
+  const hasCommunityContent = Boolean(
+    sponsorsData && (sponsorsData.sponsors.length > 0 || sponsorsData.contributors.length > 0)
+  );
+
   const run = async (fn: () => Promise<void> | void) => {
     setBusy(true);
     try {
@@ -305,64 +320,84 @@ export function AboutView({ active = true, config, status: liveStatus, releases,
         </Card>
       </section>
 
-      {sponsorsLoading && !sponsorsData ? (
-        <section className="space-y-2" aria-busy="true" aria-label="正在加载致谢名单">
-          <h2 className="px-1 text-xs font-medium text-ink-3">致谢赞助者</h2>
-          <Card className="divide-y divide-border/70 px-4">
-            <div className="flex items-start gap-3 py-3">
-              <div className="mt-0.5 h-8 w-8 shrink-0 animate-pulse rounded-full bg-mod-2" />
-              <div className="min-w-0 flex-1 space-y-2 py-0.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="h-3.5 w-24 animate-pulse rounded bg-mod-2" />
+      <AnimatePresence mode="wait" initial={false}>
+        {sponsorsLoading && !sponsorsData ? (
+          <motion.section
+            key="sponsors-skeleton"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+            className="space-y-2"
+            aria-busy="true"
+            aria-label="正在加载致谢名单"
+          >
+            <h2 className="px-1 text-xs font-medium text-ink-3">致谢赞助者</h2>
+            <Card className="divide-y divide-border/70 px-4">
+              <div className="flex items-start gap-3 py-3">
+                <div className="mt-0.5 h-8 w-8 shrink-0 animate-pulse rounded-full bg-mod-2" />
+                <div className="min-w-0 flex-1 space-y-2 py-0.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="h-3.5 w-24 animate-pulse rounded bg-mod-2" />
+                    <div className="h-3 w-16 animate-pulse rounded bg-mod-2" />
+                  </div>
+                  <div className="h-3 w-3/4 animate-pulse rounded bg-mod-2/80" />
+                </div>
+              </div>
+              <div className="flex items-center gap-3 py-3">
+                <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-mod-2" />
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                  <div className="h-3.5 w-20 animate-pulse rounded bg-mod-2" />
                   <div className="h-3 w-16 animate-pulse rounded bg-mod-2" />
                 </div>
-                <div className="h-3 w-3/4 animate-pulse rounded bg-mod-2/80" />
               </div>
-            </div>
-            <div className="flex items-center gap-3 py-3">
-              <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-mod-2" />
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                <div className="h-3.5 w-20 animate-pulse rounded bg-mod-2" />
-                <div className="h-3 w-16 animate-pulse rounded bg-mod-2" />
-              </div>
-            </div>
-          </Card>
-        </section>
-      ) : null}
+            </Card>
+          </motion.section>
+        ) : hasCommunityContent && sponsorsData ? (
+          <motion.div
+            key="sponsors-loaded"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.2, 0, 0, 1] }}
+            className="space-y-5"
+          >
+            {sponsorsData.sponsors.length > 0 ? (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-xs font-medium text-ink-3">致谢赞助者</h2>
+                  <span className="font-mono text-[11px] tabular-nums text-ink-3">
+                    {sponsorsData.sponsors.length}
+                  </span>
+                </div>
+                <Card className="divide-y divide-border/70 px-4">
+                  {sponsorsData.sponsors.map((sponsor, idx) => (
+                    <SponsorRow key={`${sponsor.name}-${sponsor.date ?? idx}`} sponsor={sponsor} />
+                  ))}
+                </Card>
+              </section>
+            ) : null}
 
-      {sponsorsData && sponsorsData.sponsors.length > 0 ? (
-        <section className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-medium text-ink-3">致谢赞助者</h2>
-            <span className="font-mono text-[11px] tabular-nums text-ink-3">
-              {sponsorsData.sponsors.length}
-            </span>
-          </div>
-          <Card className="divide-y divide-border/70 px-4">
-            {sponsorsData.sponsors.map((sponsor, idx) => (
-              <SponsorRow key={`${sponsor.name}-${sponsor.date ?? idx}`} sponsor={sponsor} />
-            ))}
-          </Card>
-        </section>
-      ) : null}
-
-      {sponsorsData && sponsorsData.contributors.length > 0 ? (
-        <section className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-medium text-ink-3">社区贡献者</h2>
-            <span className="font-mono text-[11px] tabular-nums text-ink-3">
-              {sponsorsData.contributors.length}
-            </span>
-          </div>
-          <Card className="p-3.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              {sponsorsData.contributors.map((contributor) => (
-                <ContributorAvatar key={contributor.github} contributor={contributor} />
-              ))}
-            </div>
-          </Card>
-        </section>
-      ) : null}
+            {sponsorsData.contributors.length > 0 ? (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-xs font-medium text-ink-3">社区贡献者</h2>
+                  <span className="font-mono text-[11px] tabular-nums text-ink-3">
+                    {sponsorsData.contributors.length}
+                  </span>
+                </div>
+                <Card className="p-3.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {sponsorsData.contributors.map((contributor) => (
+                      <ContributorAvatar key={contributor.github} contributor={contributor} />
+                    ))}
+                  </div>
+                </Card>
+              </section>
+            ) : null}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <footer className="pt-1 text-center text-[11px] text-ink-3">
         © 2026 BrackRat
@@ -387,36 +422,84 @@ export function AboutView({ active = true, config, status: liveStatus, releases,
   );
 }
 
+/** Renders an image with a pulsing placeholder underneath and a smooth blur-up fade on load. */
+function ProgressiveImage({
+  src,
+  alt,
+  width,
+  height,
+  className,
+  imgClassName,
+  fallback,
+}: {
+  src?: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  className?: string;
+  imgClassName?: string;
+  fallback?: React.ReactNode;
+}) {
+  const imgRef = React.useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    setFailed(false);
+    const el = imgRef.current;
+    setLoaded(Boolean(src && el?.complete && el.naturalWidth > 0));
+  }, [src]);
+
+  if (!src || failed) {
+    return <span className={className}>{fallback}</span>;
+  }
+
+  return (
+    <span className={cn("relative block overflow-hidden", className)}>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 bg-mod-2 transition-opacity duration-300 ease-out",
+          loaded ? "opacity-0" : "animate-pulse opacity-100"
+        )}
+      />
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        width={width}
+        height={height}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={cn(
+          "relative h-full w-full transition-[opacity,filter,transform] duration-300 ease-out",
+          loaded ? "scale-100 opacity-100 blur-0" : "scale-[1.04] opacity-0 blur-[4px]",
+          imgClassName
+        )}
+      />
+    </span>
+  );
+}
+
 function SponsorRow({ sponsor }: { sponsor: SponsorEntry }) {
-  const [imgFailed, setImgFailed] = React.useState(false);
   const initial = Array.from(sponsor.name.trim())[0]?.toUpperCase() ?? "?";
-  const showAvatar = Boolean(sponsor.avatar && !imgFailed);
 
   return (
     <div className={cn("flex gap-3 py-3", sponsor.note ? "items-start" : "items-center")}>
-      {showAvatar ? (
-        <img
-          src={sponsor.avatar}
-          alt={sponsor.name}
-          width={32}
-          height={32}
-          loading="lazy"
-          onError={() => setImgFailed(true)}
-          className={cn(
-            "h-8 w-8 shrink-0 rounded-full border border-line bg-mod-2 object-cover",
-            sponsor.note && "mt-0.5"
-          )}
-        />
-      ) : (
-        <span
-          className={cn(
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-acc/10 text-xs font-semibold text-acc",
-            sponsor.note && "mt-0.5"
-          )}
-        >
-          {initial}
-        </span>
-      )}
+      <ProgressiveImage
+        src={sponsor.avatar}
+        alt={sponsor.name}
+        width={32}
+        height={32}
+        className={cn(
+          "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-acc/10 text-xs font-semibold text-acc",
+          sponsor.note && "mt-0.5"
+        )}
+        imgClassName="object-cover"
+        fallback={initial}
+      />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-3">
           <span className="truncate text-[13px] font-medium text-ink">{sponsor.name}</span>
@@ -435,7 +518,6 @@ function SponsorRow({ sponsor }: { sponsor: SponsorEntry }) {
 }
 
 function ContributorAvatar({ contributor }: { contributor: ContributorEntry }) {
-  const [imgFailed, setImgFailed] = React.useState(false);
   const initial = Array.from(contributor.name.trim())[0]?.toUpperCase() ?? "?";
   const label = contributor.note ? `@${contributor.github} · ${contributor.note}` : `@${contributor.github}`;
 
@@ -447,19 +529,15 @@ function ContributorAvatar({ contributor }: { contributor: ContributorEntry }) {
         aria-label={label}
         className="inline-flex h-9 w-9 cursor-default items-center justify-center overflow-hidden rounded-full border border-line bg-mod-2 transition-colors hover:border-acc/60"
       >
-        {!imgFailed ? (
-          <img
-            src={contributor.avatar}
-            alt={contributor.name}
-            width={36}
-            height={36}
-            loading="lazy"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <span className="text-xs font-semibold text-ink-2">{initial}</span>
-        )}
+        <ProgressiveImage
+          src={contributor.avatar}
+          alt={contributor.name}
+          width={36}
+          height={36}
+          className="flex h-full w-full items-center justify-center rounded-full text-xs font-semibold text-ink-2"
+          imgClassName="object-cover"
+          fallback={initial}
+        />
       </button>
     </SimpleTooltip>
   );
@@ -547,93 +625,121 @@ function SponsorDialog({
           {data?.description ?? "NeatSay 完全开源免费。如果它帮你省下了不少打字时间，欢迎请作者喝杯咖啡。"}
         </p>
 
-        {qrMethods.length > 1 ? (
-          <div className="flex gap-1 rounded-lg border border-line bg-mod-2 p-0.5" role="tablist">
-            {qrMethods.map((m) => {
-              const selected = activeQr?.id === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveQrId(m.id)}
-                  className={cn(
-                    "flex-1 cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                    selected ? "bg-mod text-ink shadow-xs" : "text-ink-3 hover:text-ink"
-                  )}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+        <AnimatePresence mode="wait" initial={false}>
+          {loading && !data ? (
+            <motion.div
+              key="dialog-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+              className="space-y-3"
+              aria-busy="true"
+              aria-label="正在加载赞赏方式"
+            >
+              <div className="aspect-square w-full animate-pulse rounded-xl border border-line bg-mod-2/70" />
+              <div className="space-y-1.5">
+                <div className="h-3 w-5/6 animate-pulse rounded bg-mod-2/80" />
+                <div className="h-3 w-2/3 animate-pulse rounded bg-mod-2/60" />
+              </div>
+            </motion.div>
+          ) : activeQr || linkMethods.length > 0 ? (
+            <motion.div
+              key="dialog-content"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+              className="space-y-3.5"
+            >
+              {qrMethods.length > 1 ? (
+                <div className="flex gap-1 rounded-lg border border-line bg-mod-2 p-0.5" role="tablist">
+                  {qrMethods.map((m) => {
+                    const selected = activeQr?.id === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setActiveQrId(m.id)}
+                        className={cn(
+                          "flex-1 cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                          selected ? "bg-mod text-ink shadow-xs" : "text-ink-3 hover:text-ink"
+                        )}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
 
-        {activeQr ? (
-          <div className="space-y-2">
-            <div className="overflow-hidden rounded-xl border border-line bg-white">
-              <img src={activeQr.image} alt={activeQr.label} decoding="async" className="block h-auto w-full" />
-            </div>
-            {activeQr.hint ? <p className="text-center text-[11px] text-ink-3">{activeQr.hint}</p> : null}
-          </div>
-        ) : null}
+              {activeQr ? (
+                <div className="space-y-2">
+                  <ProgressiveImage
+                    src={activeQr.image}
+                    alt={activeQr.label}
+                    className="aspect-square w-full rounded-xl border border-line bg-white"
+                    imgClassName="object-contain"
+                  />
+                  {activeQr.hint ? <p className="text-center text-[11px] text-ink-3">{activeQr.hint}</p> : null}
+                </div>
+              ) : null}
 
-        {linkMethods.length > 0 ? (
-          <div className="space-y-1.5">
-            {linkMethods.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => void openUrl(m.url)}
-                className="flex w-full cursor-default items-center justify-between rounded-xl border border-line bg-mod-2/60 px-3 py-2 text-left text-xs font-medium text-ink transition-colors hover:border-line-2 hover:bg-mod-2"
+              {linkMethods.length > 0 ? (
+                <div className="space-y-1.5">
+                  {linkMethods.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => void openUrl(m.url)}
+                      className="flex w-full cursor-default items-center justify-between rounded-xl border border-line bg-mod-2/60 px-3 py-2 text-left text-xs font-medium text-ink transition-colors hover:border-line-2 hover:bg-mod-2"
+                    >
+                      <span>{m.label}</span>
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-3">
+                        {m.display ?? ""}
+                        <ArrowUpRight size={12} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {data?.noteHint ? (
+                <p className="text-[11px] leading-4 text-ink-3">{data.noteHint}</p>
+              ) : null}
+            </motion.div>
+          ) : (
+            <motion.div
+              key="dialog-fallback"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+              className="flex items-center gap-2"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+                className="gap-1.5"
               >
-                <span>{m.label}</span>
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-3">
-                  {m.display ?? ""}
-                  <ArrowUpRight size={12} />
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {loading && !data ? (
-          <div className="space-y-3" aria-busy="true" aria-label="正在加载赞赏方式">
-            <div className="aspect-square w-full animate-pulse rounded-xl border border-line bg-mod-2/70" />
-            <div className="space-y-1.5">
-              <div className="h-3 w-5/6 animate-pulse rounded bg-mod-2/80" />
-              <div className="h-3 w-2/3 animate-pulse rounded bg-mod-2/60" />
-            </div>
-          </div>
-        ) : null}
-
-        {!loading && !activeQr && linkMethods.length === 0 ? (
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onRetry}
-              className="gap-1.5"
-            >
-              <ArrowsClockwise size={13} />
-              重试
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void openUrl(SPONSORS_FALLBACK_URL)}
-              className="flex-1 gap-1.5"
-            >
-              前往官网赞赏
-              <ArrowUpRight size={13} />
-            </Button>
-          </div>
-        ) : null}
-
-        {data?.noteHint ? (
-          <p className="text-[11px] leading-4 text-ink-3">{data.noteHint}</p>
-        ) : null}
+                <ArrowsClockwise size={13} />
+                重试
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void openUrl(SPONSORS_FALLBACK_URL)}
+                className="flex-1 gap-1.5"
+              >
+                前往官网赞赏
+                <ArrowUpRight size={13} />
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </dialog>
   );
