@@ -7,6 +7,7 @@ import {
   DiscordLogo,
   GithubLogo,
   Globe,
+  Heart,
   ListBullets,
   Scales,
   X,
@@ -17,6 +18,15 @@ import { Collapse, Swap } from "@/components/Swap";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { SimpleTooltip } from "@/components/ui/tooltip";
+import {
+  SPONSORS_FALLBACK_URL,
+  fetchSponsorsData,
+  loadCachedSponsors,
+  type ContributorEntry,
+  type SponsorEntry,
+  type SponsorsData,
+} from "@/lib/sponsors";
 import { openUrl } from "@/lib/tauri";
 import type { AppConfig, Release, UpdateStatus } from "@/lib/types";
 import {
@@ -97,6 +107,18 @@ function useDownloadSpeed(status: UpdateStatus): number | null {
 export function AboutView({ config, status: liveStatus, releases, onSaveConfig, onCheck, onInstall }: AboutViewProps) {
   const [busy, setBusy] = React.useState(false);
   const [changelogOpen, setChangelogOpen] = React.useState(false);
+  const [sponsorOpen, setSponsorOpen] = React.useState(false);
+  const [sponsorsData, setSponsorsData] = React.useState<SponsorsData | null>(() => loadCachedSponsors());
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchSponsorsData().then((data) => {
+      if (active && data) setSponsorsData(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const status = useShownStatus(liveStatus);
   const action = primaryAction(status);
   const downloading = status.phase === "downloading";
@@ -212,6 +234,22 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
             </div>
           ) : null}
 
+          <div className="flex items-center justify-between gap-4 py-2.5">
+            <span className="inline-flex items-center gap-2.5 text-[13px] font-medium text-ink">
+              <Heart size={16} aria-hidden="true" className="shrink-0 text-acc" />
+              赞赏支持
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSponsorOpen(true)}
+              className="-mr-2 gap-1 font-normal text-ink-3 hover:text-ink"
+            >
+              请作者喝杯咖啡
+              <CaretRight size={13} />
+            </Button>
+          </div>
+
           {ABOUT_LINKS.map((link) => {
             const LinkIcon = link.icon;
             return (
@@ -235,6 +273,40 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
         </Card>
       </section>
 
+      {sponsorsData && sponsorsData.sponsors.length > 0 ? (
+        <section className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-medium text-ink-3">致谢赞助者</h2>
+            <span className="font-mono text-[11px] tabular-nums text-ink-3">
+              {sponsorsData.sponsors.length}
+            </span>
+          </div>
+          <Card className="divide-y divide-border/70 px-4">
+            {sponsorsData.sponsors.map((sponsor, idx) => (
+              <SponsorRow key={`${sponsor.name}-${sponsor.date ?? idx}`} sponsor={sponsor} />
+            ))}
+          </Card>
+        </section>
+      ) : null}
+
+      {sponsorsData && sponsorsData.contributors.length > 0 ? (
+        <section className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-medium text-ink-3">社区贡献者</h2>
+            <span className="font-mono text-[11px] tabular-nums text-ink-3">
+              {sponsorsData.contributors.length}
+            </span>
+          </div>
+          <Card className="p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {sponsorsData.contributors.map((contributor) => (
+                <ContributorAvatar key={contributor.github} contributor={contributor} />
+              ))}
+            </div>
+          </Card>
+        </section>
+      ) : null}
+
       <footer className="pt-1 text-center text-[11px] text-ink-3">
         © 2026 BrackRat
       </footer>
@@ -246,7 +318,240 @@ export function AboutView({ config, status: liveStatus, releases, onSaveConfig, 
           onClose={() => setChangelogOpen(false)}
         />
       ) : null}
+
+      <SponsorDialog
+        open={sponsorOpen}
+        data={sponsorsData}
+        onClose={() => setSponsorOpen(false)}
+      />
     </div>
+  );
+}
+
+function SponsorRow({ sponsor }: { sponsor: SponsorEntry }) {
+  const [imgFailed, setImgFailed] = React.useState(false);
+  const initial = Array.from(sponsor.name.trim())[0]?.toUpperCase() ?? "?";
+  const showAvatar = Boolean(sponsor.avatar && !imgFailed);
+
+  return (
+    <div className={cn("flex gap-3 py-3", sponsor.note ? "items-start" : "items-center")}>
+      {showAvatar ? (
+        <img
+          src={sponsor.avatar}
+          alt={sponsor.name}
+          width={32}
+          height={32}
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className={cn(
+            "h-8 w-8 shrink-0 rounded-full border border-line bg-mod-2 object-cover",
+            sponsor.note && "mt-0.5"
+          )}
+        />
+      ) : (
+        <span
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-acc/10 text-xs font-semibold text-acc",
+            sponsor.note && "mt-0.5"
+          )}
+        >
+          {initial}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="truncate text-[13px] font-medium text-ink">{sponsor.name}</span>
+          {sponsor.date ? (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-3">
+              {sponsor.date}
+            </span>
+          ) : null}
+        </div>
+        {sponsor.note ? (
+          <p className="mt-1 text-xs leading-5 text-ink-2">{sponsor.note}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ContributorAvatar({ contributor }: { contributor: ContributorEntry }) {
+  const [imgFailed, setImgFailed] = React.useState(false);
+  const initial = Array.from(contributor.name.trim())[0]?.toUpperCase() ?? "?";
+  const label = contributor.note ? `@${contributor.github} · ${contributor.note}` : `@${contributor.github}`;
+
+  return (
+    <SimpleTooltip content={label}>
+      <button
+        type="button"
+        onClick={() => void openUrl(contributor.url)}
+        aria-label={label}
+        className="inline-flex h-9 w-9 cursor-default items-center justify-center overflow-hidden rounded-full border border-line bg-mod-2 transition-colors hover:border-acc/60"
+      >
+        {!imgFailed ? (
+          <img
+            src={contributor.avatar}
+            alt={contributor.name}
+            width={36}
+            height={36}
+            loading="lazy"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <span className="text-xs font-semibold text-ink-2">{initial}</span>
+        )}
+      </button>
+    </SimpleTooltip>
+  );
+}
+
+function SponsorDialog({
+  open,
+  data,
+  onClose,
+}: {
+  open: boolean;
+  data: SponsorsData | null;
+  onClose: () => void;
+}) {
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const pressedOutsideRef = React.useRef(false);
+  const qrMethods = React.useMemo(
+    () => (data?.methods ?? []).filter((m): m is Extract<typeof m, { type: "qr" }> => m.type === "qr"),
+    [data]
+  );
+  const linkMethods = React.useMemo(
+    () => (data?.methods ?? []).filter((m): m is Extract<typeof m, { type: "link" }> => m.type === "link"),
+    [data]
+  );
+  const [activeQrId, setActiveQrId] = React.useState<string | null>(null);
+  const activeQr = qrMethods.find((m) => m.id === activeQrId) ?? qrMethods[0] ?? null;
+
+  React.useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.setAttribute("autofocus", "");
+      dialog.showModal();
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  const isOutside = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      closedby="any"
+      aria-labelledby="sponsor-dialog-title"
+      onClose={onClose}
+      onPointerDown={(e) => {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        pressedOutsideRef.current = isOutside(e, e.currentTarget);
+      }}
+      onPointerUp={(e) => {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        if (pressedOutsideRef.current && isOutside(e, e.currentTarget)) e.currentTarget.close();
+        pressedOutsideRef.current = false;
+      }}
+      className="ns-dialog m-auto hidden w-[min(360px,calc(100vw-2rem))] max-h-[calc(100vh-3rem)] flex-col overflow-hidden rounded-2xl border border-line-2/90 bg-mod text-ink shadow-[0_24px_60px_-16px_rgba(0,0,0,0.35)] dark:shadow-[0_28px_70px_-16px_rgba(0,0,0,0.85)] outline-none open:flex"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-acc/10 text-acc">
+            <Heart size={15} />
+          </span>
+          <h1 id="sponsor-dialog-title" className="text-sm font-semibold tracking-[-0.01em] text-ink">
+            赞赏支持
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => dialogRef.current?.close()}
+          aria-label="关闭"
+          className="inline-flex h-7 w-7 cursor-default items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-mod-2 hover:text-ink"
+        >
+          <X size={14} />
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-4">
+        <p className="text-xs leading-5 text-ink-2">
+          {data?.description ?? "NeatSay 完全开源免费。如果它帮你省下了不少打字时间，欢迎请作者喝杯咖啡。"}
+        </p>
+
+        {qrMethods.length > 1 ? (
+          <div className="flex gap-1 rounded-lg border border-line bg-mod-2 p-0.5" role="tablist">
+            {qrMethods.map((m) => {
+              const selected = activeQr?.id === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveQrId(m.id)}
+                  className={cn(
+                    "flex-1 cursor-default rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    selected ? "bg-mod text-ink shadow-xs" : "text-ink-3 hover:text-ink"
+                  )}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {activeQr ? (
+          <div className="space-y-2">
+            <div className="overflow-hidden rounded-xl border border-line bg-white">
+              <img src={activeQr.image} alt={activeQr.label} decoding="async" className="block h-auto w-full" />
+            </div>
+            {activeQr.hint ? <p className="text-center text-[11px] text-ink-3">{activeQr.hint}</p> : null}
+          </div>
+        ) : null}
+
+        {linkMethods.length > 0 ? (
+          <div className="space-y-1.5">
+            {linkMethods.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => void openUrl(m.url)}
+                className="flex w-full cursor-default items-center justify-between rounded-xl border border-line bg-mod-2/60 px-3 py-2 text-left text-xs font-medium text-ink transition-colors hover:border-line-2 hover:bg-mod-2"
+              >
+                <span>{m.label}</span>
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-3">
+                  {m.display ?? ""}
+                  <ArrowUpRight size={12} />
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {!activeQr && linkMethods.length === 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void openUrl(SPONSORS_FALLBACK_URL)}
+            className="w-full gap-1.5"
+          >
+            前往官网赞赏
+            <ArrowUpRight size={13} />
+          </Button>
+        ) : null}
+
+        {data?.noteHint ? (
+          <p className="text-[11px] leading-4 text-ink-3">{data.noteHint}</p>
+        ) : null}
+      </div>
+    </dialog>
   );
 }
 
